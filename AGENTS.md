@@ -33,6 +33,11 @@ python3 scripts/check-file-size.py
 
 ## Testing
 
+Every feature and fix starts with a failing test: write the test, run it and see it fail, then change the
+code until it passes. CI (`scripts/require-tests.py`) fails a pull request that changes production code
+without changing a test; for a change that cannot have one (a pure move, a comment), write
+`[skip-tests: <reason>]` in the pull request description.
+
 Unit tests sit in a `tests.rs` or `tests/` next to the module they cover (for example `messaging/tests.rs`); keep new tests there. Tests must not contain real paths, host names or tokens: use made-up values. Add or update tests with every behaviour change; say in the pull request why
 something cannot be tested.
 
