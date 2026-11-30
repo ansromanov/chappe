@@ -1,8 +1,14 @@
 # Changelog
-## Unreleased
+
+## v0.1.1 (2026-11-30)
 
 ### Bug fixes
 - **deps:** Update cookie and url for RUSTSEC-2026-0594 and RUSTSEC-2026-0592 (#6)
+- **ci:** An assert pattern needs a word boundary (#13)
+
+### Documentation
+- **agents:** Turn on auto-merge right after opening a pull request (#11)
+
 ## v0.1.0 (2026-11-19)
 
 ### Bug fixes
