@@ -1,20 +1,27 @@
 # Releasing
 
-A release is a Git tag. Everything else is done by `.github/workflows/release.yml`.
+Releases are automatic except the decision to publish.
 
-1. **Choose the version** from the Conventional Commits since the last tag: a `feat` is a minor
-   release, a `fix` a patch, a `!` after the type or `BREAKING CHANGE` in the body a major one
-   (while the version is `0.x`, a breaking change is a minor release).
-2. **Set it** in `Cargo.toml` under `[workspace.package]` (the three crates share it) and run
-   `cargo update --workspace` so that `Cargo.lock` follows. Open a pull request, let CI pass, merge.
-3. **Tag the merge commit** and push the tag:
+1. After every merge to `main`, `.github/workflows/release-pr.yml` runs `scripts/release-pr.sh`.
+   It takes the next version from the Conventional Commits since the last tag (`feat` bumps the
+   minor version, `fix` and `perf` the patch version; while the version is `0.x` a breaking change
+   bumps the minor version too), writes it with `scripts/set-version.sh`, adds the new section to
+   `CHANGELOG.md` with `git-cliff`, and opens or updates the pull request `chore(release): vX.Y.Z`
+   whose description is the release notes. With nothing releasable since the last tag there is
+   no such pull request.
+2. **The owner merges that pull request to publish.** `release-tag.yml` tags the merge commit,
+   and the tag starts `.github/workflows/release.yml`, which builds and publishes the release.
 
-   ```bash
-   git tag -a v0.1.0 -m "v0.1.0"
-   git push origin v0.1.0
-   ```
+Nobody bumps a version, writes release notes or pushes a tag by hand. The workflows use the
+repository secret `RELEASE_TOKEN` (a fine-grained token with contents and pull-request write
+access): a pull request or tag pushed with the default `GITHUB_TOKEN` starts no workflows.
 
-The workflow then
+If `release.yml` fails, fix the cause and re-run it from the Actions tab; release the next patch
+version if something was already published.
+
+## What `release.yml` does
+
+After the tag, the workflow
 
 - checks that the tag is `vX.Y.Z` and that every crate is at `X.Y.Z`, and runs `fmt`, `clippy`
   and the tests once more;
@@ -25,21 +32,3 @@ The workflow then
   `oci://ghcr.io/<owner>/charts/chappe-bus` (chart and app version `X.Y.Z`);
 - creates the GitHub release with the archives, `SHA256SUMS` and notes written by `git-cliff` from
   the commits (see `cliff.toml`). `install.sh` reads these files.
-
-If a job fails, fix the cause and move the tag only if nothing was published; otherwise release the
-next patch version.
-
-## Once, before the first release
-
-- In the settings of the repository, require the check **CI passed** on `main`.
-- The image and the chart are linked to the repository and were public from the first release
-  (v0.1.0). If a new package ever comes out private, change its visibility in the settings of the
-  package and link it to the repository.
-- Dependabot opens pull requests for Cargo, GitHub Actions and the Dockerfile every week; the
-  `Audit` workflow checks the dependencies against RustSec.
-
-## Publishing on crates.io
-
-The crates are not published (`publish = false`). To do it, remove that line, add a description
-and `repository` to the three crates and publish `chappe-bus`, `chappe-host` and `chappe-hooks`
-(the command `chappe` comes from `chappe-hooks`).
