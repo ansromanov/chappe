@@ -20,3 +20,6 @@ tokio = { version = "1.54.1", default-features = false, features = ["rt", "macro
 http-body-util = "0.1.5"
 tempfile = "3.27.0"
 tower = { version = "0.5.3", features = ["util"] }
+
+[lints]
+workspace = true
