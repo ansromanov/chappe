@@ -1,0 +1,35 @@
+[package]
+name = "chappe-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+chappe-bus = { path = "../crates/chappe-bus" }
+
+[[bin]]
+name = "parse_lease"
+path = "fuzz_targets/parse_lease.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_claim"
+path = "fuzz_targets/parse_claim.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_utc"
+path = "fuzz_targets/parse_utc.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

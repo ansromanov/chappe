@@ -1,0 +1,5 @@
+target
+artifacts
+/Cargo.lock
+corpus/*/*
+!corpus/*/seed-*

@@ -84,7 +84,12 @@ pub fn parse_utc(text: &str) -> Option<i64> {
         .map(|p| p.parse::<i64>().ok());
     let (y, m, d) = (nums.next()??, nums.next()??, nums.next()??);
     let (h, min) = (nums.next()??, nums.next()??);
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || h > 23 || min > 59 || y < 1970 {
+    if !(1..=12).contains(&m)
+        || !(1..=31).contains(&d)
+        || h > 23
+        || min > 59
+        || !(1970..=9999).contains(&y)
+    {
         return None;
     }
     Some(days_from_civil(y, m, d) * 86_400 + h * 3600 + min * 60)

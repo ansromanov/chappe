@@ -672,3 +672,12 @@ fn a_deleted_or_edited_claim_follows_the_comment() {
     .unwrap();
     assert!(s.claims().unwrap().is_empty());
 }
+
+#[test]
+fn a_year_with_many_digits_is_not_a_time() {
+    // Found by fuzzing (#21): the year overflowed the arithmetic.
+    assert_eq!(parse_utc("99999999999999999-01-01 00:00"), None);
+    assert_eq!(parse_utc("99999999999999999999-01-01 00:00"), None);
+    assert_eq!(parse_utc("10000-01-01 00:00"), None);
+    assert!(parse_utc("9999-12-31 23:59 UTC").is_some());
+}
