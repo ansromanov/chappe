@@ -199,7 +199,7 @@ fn valid_role(s: &str) -> bool {
     valid_name(s, |c| c.is_ascii_lowercase(), 24)
 }
 
-fn valid_project(s: &str) -> bool {
+pub(crate) fn valid_project(s: &str) -> bool {
     valid_name(s, |c| c.is_ascii_lowercase() || c.is_ascii_digit(), 32)
 }
 

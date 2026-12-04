@@ -117,12 +117,16 @@ From the command line: `chappe notice --to HANDLE --what ... --why ... --pull ac
 A `notice` (only a notice; an ask to a branch is `422`) may be addressed to a branch instead of a
 session: `branch:demo/feat/login`. The project is the chappe project of the sessions (lowercase
 letters, digits, `-`); the branch is everything after the first `/`, matched exactly as in
-`GET /v1/sessions?branch=`. The whole address is at most 160 characters.
+`GET /v1/sessions?branch=` (at most 100 characters). The whole address is at most 160 characters;
+every other form of `to` at most 40. A project that does not exist is `409` (`there is no project
+...`), so a typo does not reach the owner.
 
-- If sessions are registered on that branch in that project now (not ended, process not gone),
-  the notice goes to all of them except the sender. The message's target is the address.
+- If a session is registered on that branch in that project now (not ended, process not gone),
+  the notice goes to it: to the one with the latest signal, a working one before an idle one,
+  when there are several, never to the sender. The message's target is the address.
 - If there is none, or the session has ended or its process is gone, the notice goes to the
-  owner instead (target `owner`, shown on the owner's page), with no receivers.
+  owner instead (target `owner`, shown on the owner's page), with no receivers, and the service
+  adds the line `Meant for: branch:<project>/<branch>, where nobody works now` to the text.
 
 The reply says which happened, in a field present only for branch addresses:
 

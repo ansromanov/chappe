@@ -98,7 +98,7 @@ fn nobody_on_the_branch_or_a_session_gone_sends_it_to_the_owner_and_says_so() {
         ("branch:demo/feat/nobody", "nobody there"),
         ("branch:demo/feat/gone", "the session left"),
         ("branch:demo/feat/login", "only the sender is there"),
-        ("branch:elsewhere/feat/login", "a project nobody works in"),
+        ("branch:core/feat/login", "a project nobody works in now"),
     ] {
         let what = format!("the inbox changed ({why})");
         let o = Outgoing {
@@ -117,7 +117,17 @@ fn nobody_on_the_branch_or_a_session_gone_sends_it_to_the_owner_and_says_so() {
             )
             .unwrap();
         assert_eq!(target, OWNER, "{why}");
+        // The owner can tell which branch it was meant for.
+        assert!(
+            sent.text
+                .contains(&format!("Meant for: {to}, where nobody works now")),
+            "{why}: {}",
+            sent.text
+        );
     }
+    // A project that does not exist is a typo to correct, not a message for the owner.
+    let typo = err_text(s.send(&mac(), notice(&me, "branch:dmeo/feat/login"), T0 + 3));
+    assert!(typo.contains("no project dmeo"), "{typo}");
     // A session silent for a day is gone too.
     let idle = on(&s, &dev(), "dev", "demo", Some("feat/old"));
     let later = T0 + crate::registry::GONE_AFTER_SECS + 10;
@@ -142,6 +152,51 @@ fn nobody_on_the_branch_or_a_session_gone_sends_it_to_the_owner_and_says_so() {
         .unwrap();
     assert_eq!(sent.route, Some(BranchRoute::Owner));
     assert!(!handles(&sent).contains(&idle.as_str()));
+}
+
+#[test]
+fn two_sessions_on_the_branch_the_one_with_the_latest_signal_gets_it() {
+    let s = store();
+    let me = on(&s, &mac(), "audio", "demo", None);
+    let older = on(&s, &dev(), "dev", "demo", Some("feat/login"));
+    let newer = on(
+        &s,
+        &agent("host-b", "claude"),
+        "dev",
+        "demo",
+        Some("feat/login"),
+    );
+    s.beat(&agent("host-b", "claude"), &newer, T0 + 5).unwrap();
+    let sent = s
+        .send(&mac(), notice(&me, "branch:demo/feat/login"), T0 + 6)
+        .unwrap();
+    assert_eq!(handles(&sent), [newer.as_str()]);
+    assert!(!handles(&sent).contains(&older.as_str()));
+}
+
+#[test]
+fn a_branch_is_counted_in_characters_like_at_registration() {
+    let s = store();
+    let me = on(&s, &mac(), "audio", "demo", None);
+    let branch = format!("feat/{}", "ж".repeat(60));
+    let author = on(&s, &dev(), "dev", "demo", Some(&branch));
+    let sent = s
+        .send(&mac(), notice(&me, &format!("branch:demo/{branch}")), T0)
+        .unwrap();
+    assert_eq!(handles(&sent), [author.as_str()]);
+}
+
+#[test]
+fn only_a_branch_address_may_be_long() {
+    let s = store();
+    let me = on(&s, &mac(), "audio", "demo", None);
+    for to in [
+        format!("@{}", "a".repeat(45)),
+        format!("project:{}", "a".repeat(40)),
+    ] {
+        let text = err_text(s.send(&mac(), notice(&me, &to), T0));
+        assert!(text.contains("40 characters"), "{to}: {text}");
+    }
 }
 
 #[test]
@@ -185,8 +240,6 @@ fn only_a_notice_goes_to_a_branch_and_the_address_is_checked() {
         let text = err_text(s.send(&mac(), notice(&me, to), T0));
         assert!(text.contains("branch:"), "{to}: {text}");
     }
-    let tab = err_text(s.send(&mac(), notice(&me, "branch:demo/feat\tx"), T0));
-    assert!(tab.contains("control characters"), "{tab}");
     // A long branch name fits.
     let long = format!("branch:demo/feat/{}", "x".repeat(95));
     s.send(&mac(), notice(&me, &long), T0).unwrap();

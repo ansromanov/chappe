@@ -302,6 +302,16 @@ impl Store {
         }
         expire_wakes(&conn, now)?;
         let route = route(&conn, kind, &me, &fields, now)?;
+        let text = match &route.note {
+            Some(note) => format!("{text}\n{note}"),
+            None => text,
+        };
+        let length = text.chars().count();
+        if length > MAX_TEXT_CHARS {
+            return invalid(format!(
+                "the message is {length} characters with the address, the limit is {MAX_TEXT_CHARS}: shorten it or give a link"
+            ));
+        }
         let verdict = match &fields.pull {
             Some(key) => steward::check_budget(&conn, &me, key, now)?,
             None => check_budgets(&conn, &me, kind, &route, &text, now)?,

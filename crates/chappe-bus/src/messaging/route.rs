@@ -12,6 +12,8 @@ pub(super) struct Route {
     pub(super) receivers: Vec<Session>,
     /// For a message to a branch: who got it.
     pub(super) branch_route: Option<BranchRoute>,
+    /// A line the service adds to the text (where a message to a branch was meant to go).
+    pub(super) note: Option<String>,
 }
 
 pub(super) fn topic_exists(
@@ -69,6 +71,7 @@ pub(super) fn route(
                 answers: None,
                 receivers,
                 branch_route: None,
+                note: None,
             })
         }
         Kind::Owner => {
@@ -81,6 +84,7 @@ pub(super) fn route(
                 answers: None,
                 receivers: vec![],
                 branch_route: None,
+                note: None,
             })
         }
         Kind::Ask | Kind::Notice => {
@@ -102,6 +106,7 @@ pub(super) fn route(
                 answers: None,
                 receivers,
                 branch_route: None,
+                note: None,
             })
         }
         Kind::Answer => {
@@ -168,6 +173,7 @@ pub(super) fn route(
                 answers: Some(id),
                 receivers: vec![asker_session],
                 branch_route: None,
+                note: None,
             })
         }
     }
@@ -181,21 +187,24 @@ fn to_branch(conn: &Connection, me: &Session, f: &Fields, place: &str, now: i64)
             "--to branch:<project>/<branch>: a project (lowercase letters, digits, '-') and a branch, for example branch:demo/feat/login".into(),
         )
     };
+    // Control characters were refused with the field already.
     let (project, branch) = place.split_once('/').ok_or_else(bad)?;
-    let project_ok = project
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && project.len() <= 32
-        && project
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-    if !project_ok
+    if !crate::registry::valid_project(project)
         || branch.trim().is_empty()
-        || branch.len() > 100
-        || branch.chars().any(char::is_control)
+        || branch.chars().count() > 100
     {
         return Err(bad());
+    }
+    let known = conn
+        .query_row("SELECT 1 FROM projects WHERE name = ?1", [project], |_| {
+            Ok(())
+        })
+        .optional()?
+        .is_some();
+    if !known {
+        return Err(SendError::Unavailable(format!(
+            "there is no project {project}; nothing was posted"
+        )));
     }
     let mut there = live_sessions(
         conn,
@@ -207,15 +216,15 @@ fn to_branch(conn: &Connection, me: &Session, f: &Fields, place: &str, now: i64)
         now,
     )?;
     there.retain(|s| s.handle != me.handle);
-    let (target, to_handle, branch_route) = if there.is_empty() {
-        (OWNER.to_string(), None, BranchRoute::Owner)
-    } else {
-        let one = (there.len() == 1).then(|| there[0].handle.clone());
-        (
-            format!("branch:{project}/{branch}"),
-            one,
-            BranchRoute::Session,
-        )
+    // "The session on the branch": a working one before an idle one, the latest signal first.
+    there.truncate(1);
+    let address = format!("branch:{project}/{branch}");
+    let (target, to_handle, branch_route, note) = match there.first() {
+        Some(s) => (address, Some(s.handle.clone()), BranchRoute::Session, None),
+        None => {
+            let note = format!("Meant for: {address}, where nobody works now");
+            (OWNER.to_string(), None, BranchRoute::Owner, Some(note))
+        }
     };
     Ok(Route {
         project: me.project.clone(),
@@ -225,6 +234,7 @@ fn to_branch(conn: &Connection, me: &Session, f: &Fields, place: &str, now: i64)
         answers: None,
         receivers: there,
         branch_route: Some(branch_route),
+        note,
     })
 }
 
