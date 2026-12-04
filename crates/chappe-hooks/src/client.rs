@@ -108,6 +108,12 @@ pub(super) struct MessageBody<'a> {
     pub(super) ask: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) result: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) pull: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) head: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) reason: Option<&'a str>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) wait: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]

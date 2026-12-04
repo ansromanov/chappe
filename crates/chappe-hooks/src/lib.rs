@@ -367,6 +367,9 @@ fn message(client: &Client, m: Message, env: &Env) -> Result<Reply, String> {
         link: m.link.as_deref(),
         ask: m.ask,
         result: m.result.as_deref(),
+        pull: m.pull.as_deref(),
+        head: m.head.as_deref(),
+        reason: m.reason.as_deref(),
         wait: m.wait,
         dry_run: m.kind == "ask" && !m.send,
     };

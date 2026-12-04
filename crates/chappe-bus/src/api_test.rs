@@ -1012,3 +1012,35 @@ async fn a_long_poll_waits_and_comes_back_empty() {
     assert_eq!((status, out.as_str()), (StatusCode::OK, "[]"));
     assert!(started.elapsed() >= std::time::Duration::from_secs(1));
 }
+
+#[tokio::test]
+async fn the_steward_role_is_for_listed_bots_and_has_its_own_budget_over_http() {
+    let (app, _) = app();
+    let steward = r#"{"roles":["steward"],"project":"demo"}"#;
+    let (status, _, out) = call(
+        &app,
+        api("POST", "/v1/sessions", Some(TOKEN), Some(steward)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{out}");
+    assert!(
+        out.starts_with(r#"{"error":""#) && out.contains("CHAPPE_STEWARD_TOOLS"),
+        "{out}"
+    );
+    let bot = register(&app, TOKEN_BOT, steward).await;
+    let author = register(&app, TOKEN, r#"{"roles":["dev"],"project":"demo"}"#).await;
+    let notice = format!(
+        r#"{{"handle":"{bot}","kind":"notice","to":"{author}","what":"a required check failed","why":"you opened it","pull":"acme/app#7","head":"0123456789abcdef","reason":"checks-red"}}"#
+    );
+    let (status, out) = post(&app, TOKEN_BOT, "/v1/messages", &notice).await;
+    assert_eq!(status, StatusCode::CREATED, "{out}");
+    let (status, out) = post(&app, TOKEN_BOT, "/v1/messages", &notice).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{out}");
+    assert!(out.contains("one notice per pull request"), "{out}");
+    // The same fields from an ordinary agent are refused.
+    let forged = notice
+        .replace(&bot, &author)
+        .replace(&format!(r#""to":"{author}""#), r#""to":"@dev""#);
+    let (status, out) = post(&app, TOKEN, "/v1/messages", &forged).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{out}");
+}

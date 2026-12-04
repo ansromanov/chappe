@@ -62,6 +62,7 @@ fn session(handle: &str, project: &str, last_seen: i64) -> Session {
         last_seen,
         left_at: None,
         process_gone_at: None,
+        steward: false,
     }
 }
 

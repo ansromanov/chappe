@@ -17,6 +17,9 @@ config:
   # Address of the web pages of your forge, for links to issues, for example
   # https://git.example.com. Unset: issues are plain text.
   forgeUrl: ""
+  # Tools whose tokens may register a steward, a bot that follows pull requests, for
+  # example [lineworker]. Empty: nobody can.
+  stewardTools: []
   # More environment variables for the service (a list of `name` and `value`).
   extraEnv: []
 

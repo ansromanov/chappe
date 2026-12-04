@@ -58,7 +58,7 @@ pub(super) fn route(
         Kind::Announce => {
             ensure_topic("all")?;
             let mut receivers = live_sessions(conn, Filter::default(), now)?;
-            receivers.retain(|s| s.handle != me.handle);
+            receivers.retain(|s| s.handle != me.handle && !s.steward);
             Ok(Route {
                 project: "all".into(),
                 topic: f.topic.clone(),
@@ -186,7 +186,8 @@ pub(super) fn resolve(
             },
             now,
         )?;
-        holders.retain(|s| s.handle != me.handle);
+        // A steward is a bot: it is not offered as a receiver.
+        holders.retain(|s| s.handle != me.handle && !s.steward);
         if holders.is_empty() {
             return Err(SendError::Unavailable(format!(
                 "nobody is working on @{role} in {}; nothing was posted",
@@ -211,7 +212,7 @@ pub(super) fn resolve(
             },
             now,
         )?;
-        there.retain(|s| s.handle != me.handle);
+        there.retain(|s| s.handle != me.handle && !s.steward);
         if there.is_empty() {
             return Err(SendError::Unavailable(format!(
                 "nobody is working in the project {project}; nothing was posted"
@@ -229,6 +230,9 @@ pub(super) fn resolve(
         None => Err(SendError::Unavailable(format!("there is no session {to}"))),
         Some(s) if s.ended(now) => Err(SendError::Unavailable(format!(
             "{to} has ended; nothing was posted"
+        ))),
+        Some(s) if s.steward => Err(SendError::Unavailable(format!(
+            "{to} is a steward (a bot that follows pull requests) and takes no messages; nothing was posted"
         ))),
         Some(s) => Ok((s.handle.clone(), vec![s])),
     }

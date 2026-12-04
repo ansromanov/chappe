@@ -47,7 +47,8 @@ fn backup(dest: &Path) -> Result<(), Box<dyn std::error::Error>> {
 
 async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
-    let store = Store::open(&config.db)?;
+    let mut store = Store::open(&config.db)?;
+    store.set_steward_tools(&config.steward_tools, chappe_bus::store::now());
     store.ensure_projects(&config.projects)?;
     let tokens = match &config.tokens_dir {
         Some(dir) => {

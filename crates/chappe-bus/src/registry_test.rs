@@ -499,3 +499,114 @@ fn registry_adds_no_messages() {
     assert!(s.recent_messages("all", "general", 10).unwrap().is_empty());
     assert_eq!(s.nav().unwrap()[0].topics[0].messages, 0);
 }
+
+fn bot() -> Agent {
+    agent("ci", "lineworker")
+}
+
+fn stewards() -> Store {
+    let mut s = store();
+    s.set_steward_tools(&["lineworker".into()], T0);
+    s
+}
+
+#[test]
+fn only_a_tool_listed_as_a_steward_may_register_the_steward_role() {
+    let s = stewards();
+    match s.register(&devbox(), new("steward", "demo"), T0) {
+        Err(SessionError::NotAllowed(why)) => assert!(why.contains("steward"), "{why}"),
+        other => panic!("an ordinary agent became a steward: {other:?}"),
+    }
+    assert!(
+        s.sessions(Filter::default(), T0).unwrap().is_empty(),
+        "nothing is stored"
+    );
+    // Without the list nobody is a steward, the bot included.
+    match store().register(&bot(), new("steward", "demo"), T0) {
+        Err(SessionError::NotAllowed(_)) => {}
+        other => panic!("{other:?}"),
+    }
+    let mixed = NewSession {
+        roles: vec!["steward".into(), "dev".into()],
+        ..new("x", "demo")
+    };
+    assert!(matches!(
+        s.register(&bot(), mixed, T0),
+        Err(SessionError::Invalid(_))
+    ));
+    let steward = s.register(&bot(), new("steward", "demo"), T0).unwrap();
+    assert!(steward.steward);
+    // The bot may also work as an ordinary session, under the ordinary rules.
+    let plain = s.register(&bot(), new("dev", "demo"), T0).unwrap();
+    assert!(!plain.steward);
+}
+
+#[test]
+fn a_steward_session_does_not_expire_while_its_token_is_valid() {
+    let s = stewards();
+    s.sync_tokens(&[crate::store::TokenEntry {
+        name: "ci.lineworker".into(),
+        machine: "ci".into(),
+        tool: "lineworker".into(),
+        hash: [7; 32],
+    }])
+    .unwrap();
+    let steward = s.register(&bot(), new("steward", "demo"), T0).unwrap();
+    let later = T0 + 10 * GONE_AFTER_SECS;
+    // Other registrations clean up old records; the steward stays.
+    s.register(&devbox(), new("dev", "demo"), later).unwrap();
+    let listed = s.sessions(Filter::default(), later).unwrap();
+    let found = listed.iter().find(|x| x.handle == steward.handle).unwrap();
+    assert_eq!(found.state(later), State::Idle);
+    assert!(!found.ended(later));
+    assert_eq!(s.beat(&bot(), &steward.handle, later).unwrap(), State::Idle);
+    // The host daemon finds no process for it: that does not end a steward.
+    let mut none = std::collections::HashMap::new();
+    none.insert("lineworker".to_string(), Vec::<String>::new());
+    s.note_processes(&agent("ci", "host"), &none, later)
+        .unwrap();
+    let much_later = later + 3 * PROCESS_GONE_AFTER_SECS;
+    assert!(
+        s.sessions(Filter::default(), much_later)
+            .unwrap()
+            .iter()
+            .any(|x| x.handle == steward.handle)
+    );
+    // Its token is withdrawn: the steward session ends with it.
+    s.sync_tokens(&[]).unwrap();
+    assert!(
+        !s.sessions(Filter::default(), much_later)
+            .unwrap()
+            .iter()
+            .any(|x| x.handle == steward.handle)
+    );
+}
+
+#[test]
+fn a_new_steward_session_ends_the_old_one_of_the_same_bot() {
+    let s = stewards();
+    let old = s.register(&bot(), new("steward", "demo"), T0).unwrap();
+    let new_one = s.register(&bot(), new("steward", "core"), T0 + 5).unwrap();
+    let live: Vec<String> = s
+        .sessions(Filter::default(), T0 + 6)
+        .unwrap()
+        .into_iter()
+        .map(|x| x.handle)
+        .collect();
+    assert_eq!(live, [new_one.handle]);
+    assert!(matches!(
+        s.beat(&bot(), &old.handle, T0 + 6),
+        Err(SessionError::Gone)
+    ));
+}
+
+#[test]
+fn a_tool_taken_off_the_steward_list_loses_its_steward_sessions() {
+    let mut s = stewards();
+    let steward = s.register(&bot(), new("steward", "demo"), T0).unwrap();
+    s.set_steward_tools(&[], T0 + 1);
+    assert!(matches!(
+        s.beat(&bot(), &steward.handle, T0 + 2),
+        Err(SessionError::Gone)
+    ));
+}

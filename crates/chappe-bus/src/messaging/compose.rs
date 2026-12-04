@@ -13,6 +13,8 @@ pub(super) struct Fields {
     pub(super) link: Option<String>,
     pub(super) ask: Option<i64>,
     pub(super) result: Option<String>,
+    /// A steward's notice: what it is about.
+    pub(super) pull: Option<steward::PullKey>,
 }
 
 /// A single-line optional field: trimmed, empty means absent.
@@ -58,12 +60,17 @@ pub(super) fn check_allowed(kind: Kind, o: &Outgoing) -> Result<()> {
         ("ask", o.ask.is_some()),
         ("result", o.result.is_some()),
         ("wait", o.wait),
+        ("pull", o.pull.is_some()),
+        ("head", o.head.is_some()),
+        ("reason", o.reason.is_some()),
     ];
     let allowed: &[&str] = match kind {
         Kind::Announce => &["topic", "what", "why", "link"],
         Kind::Ask => &["to", "topic", "what", "why", "expect", "by", "link", "wait"],
         Kind::Answer => &["ask", "result", "link"],
-        Kind::Notice => &["to", "topic", "what", "why", "link"],
+        Kind::Notice => &[
+            "to", "topic", "what", "why", "link", "pull", "head", "reason",
+        ],
         Kind::Owner => &["topic", "what", "why", "expect", "link"],
     };
     for (name, used) in used {
@@ -103,6 +110,7 @@ impl Fields {
             link,
             ask: o.ask,
             result: field("result", &o.result, 500)?,
+            pull: steward::clean_pull(o)?,
         };
         let missing = |names: &[(&str, bool)]| -> Result<()> {
             let gone: Vec<_> = names
@@ -167,6 +175,9 @@ pub(super) fn compose(kind: Kind, f: &Fields, now: i64) -> (String, Option<i64>)
         Kind::Notice => {
             put("Changed", &f.what);
             put("Who needs to know", &f.why);
+            if let Some(key) = &f.pull {
+                lines.push(("Pull request", key.line()));
+            }
         }
         Kind::Owner => {
             put("Needed from the owner", &f.what);
