@@ -182,6 +182,7 @@ pub(super) fn resolve(
             Filter {
                 project: Some(&me.project),
                 role: Some(role),
+                ..Filter::default()
             },
             now,
         )?;
@@ -206,7 +207,7 @@ pub(super) fn resolve(
             conn,
             Filter {
                 project: Some(project),
-                role: None,
+                ..Filter::default()
             },
             now,
         )?;

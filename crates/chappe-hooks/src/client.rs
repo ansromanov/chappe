@@ -64,6 +64,8 @@ pub(super) struct Row {
     pub(super) agent: String,
     pub(super) project: String,
     pub(super) issue: Option<String>,
+    #[serde(default)]
+    pub(super) branch: Option<String>,
     pub(super) state: String,
     pub(super) last_seen_secs_ago: i64,
 }

@@ -166,6 +166,12 @@ fn two_machines_register_are_seen_and_leave() {
     }
     assert!(chappe(&mac, "who --role browser").out.contains(&browser));
     assert!(!chappe(&mac, "who --role browser").out.contains(&audio));
+    let on_branch = chappe(&mac, "who --project demo --branch fix/sound");
+    assert!(
+        on_branch.out.contains(&browser) && !on_branch.out.contains(&audio),
+        "{}",
+        on_branch.out
+    );
     assert!(
         chappe(&mac, "who --project nothing")
             .out

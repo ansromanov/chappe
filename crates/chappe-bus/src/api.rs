@@ -158,7 +158,7 @@ struct SessionView {
 fn briefing(state: &Shared, me: &Session, now: i64) -> Result<Option<String>, ApiError> {
     let filter = Filter {
         project: Some(&me.project),
-        role: None,
+        ..Filter::default()
     };
     let others: Vec<Session> = state
         .store
@@ -286,6 +286,8 @@ async fn leave_session(
 struct WhoQuery {
     project: Option<String>,
     role: Option<String>,
+    /// Exact match on the session's branch.
+    branch: Option<String>,
 }
 
 async fn list_sessions(
@@ -294,9 +296,19 @@ async fn list_sessions(
     Query(q): Query<WhoQuery>,
 ) -> Result<Json<Vec<SessionView>>, ApiError> {
     let now = now();
+    // Trimmed like the branch a session registers with; empty is the caller's mistake,
+    // and answering it with "nobody is there" would mislead.
+    let branch = q.branch.as_deref().map(str::trim);
+    if branch == Some("") {
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "branch: empty; leave the parameter out to list every branch".into(),
+        ));
+    }
     let filter = Filter {
         project: q.project.as_deref(),
         role: q.role.as_deref(),
+        branch,
     };
     let sessions = state.store.sessions(filter, now)?;
     let claims = state.store.claims().map_err(SessionError::Store)?;

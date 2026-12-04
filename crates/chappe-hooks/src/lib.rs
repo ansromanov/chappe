@@ -277,6 +277,15 @@ fn who_table(rows: &[Row]) -> String {
     table(&cells)
 }
 
+/// The rows on `branch`. The service filters already; a server older than the
+/// filter ignores it and sends every session, so the client checks too.
+fn on_branch(mut rows: Vec<Row>, branch: Option<&str>) -> Vec<Row> {
+    if let Some(branch) = branch.map(str::trim) {
+        rows.retain(|r| r.branch.as_deref() == Some(branch));
+    }
+    rows
+}
+
 fn topics_table(rows: &[TopicRow]) -> String {
     let mut cells = vec![
         ["PROJECT", "TOPIC", "MESSAGES", "ABOUT"]
@@ -294,7 +303,7 @@ fn topics_table(rows: &[TopicRow]) -> String {
     table(&cells)
 }
 
-fn query(project: Option<&str>, role: Option<&str>) -> String {
+fn query(project: Option<&str>, role: Option<&str>, branch: Option<&str>) -> String {
     let encode = |s: &str| -> String {
         s.bytes()
             .map(|b| {
@@ -306,7 +315,7 @@ fn query(project: Option<&str>, role: Option<&str>) -> String {
             })
             .collect()
     };
-    let parts: Vec<String> = [("project", project), ("role", role)]
+    let parts: Vec<String> = [("project", project), ("role", role), ("branch", branch)]
         .into_iter()
         .filter_map(|(k, v)| v.map(|v| format!("{k}={}", encode(v))))
         .collect();
@@ -470,6 +479,10 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
     let client = Client::new(&url, token);
 
     let mut registered_session: Option<String> = None;
+    let who_branch = match &command {
+        Command::Who { branch, .. } => branch.clone(),
+        _ => None,
+    };
     let reply = match command {
         Command::Register(r) => {
             registered_session = r
@@ -484,9 +497,13 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
         Command::Leave { handle } => {
             handle_of(handle, env).map(|h| client.delete(&format!("/v1/sessions/{h}")))
         }
-        Command::Who { project, role } => Ok(client.get(&format!(
+        Command::Who {
+            project,
+            role,
+            branch,
+        } => Ok(client.get(&format!(
             "/v1/sessions{}",
-            query(project.as_deref(), role.as_deref())
+            query(project.as_deref(), role.as_deref(), branch.as_deref())
         ))),
         Command::TopicCreate {
             name,
@@ -503,7 +520,7 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
             )
         }),
         Command::Topics { project } => {
-            let q = query(project.as_deref(), None);
+            let q = query(project.as_deref(), None, None);
             Ok(client.get(&format!("/v1/topics{q}")))
         }
         Command::Message(m) => message(&client, m, env),
@@ -554,6 +571,7 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                 },
                 Some("who") => match serde_json::from_str::<Vec<Row>>(&body) {
                     Ok(rows) => {
+                        let rows = on_branch(rows, who_branch.as_deref());
                         let _ = write!(out, "{}", who_table(&rows));
                     }
                     Err(_) => return unexpected(err),
