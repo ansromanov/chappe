@@ -432,6 +432,10 @@ struct SentView {
     /// For an ask that only looks: earlier asks about the same and their answers.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     similar: Vec<SimilarView>,
+    /// For a message to `branch:<project>/<branch>`: `session` (it reached the
+    /// sessions on the branch) or `owner` (nobody works there now).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    route: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -458,6 +462,7 @@ fn sent_view(s: Sent) -> SentView {
         receivers: s.receivers.into_iter().map(receiver).collect(),
         wake: s.wake.map(|w| w.as_str()),
         dry_run: s.dry_run,
+        route: s.route.map(|r| r.as_str()),
         similar: s
             .similar
             .into_iter()

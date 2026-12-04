@@ -61,7 +61,8 @@ pub struct Outgoing {
     /// The sending session.
     pub handle: String,
     pub kind: String,
-    /// `@role` (in the sender's project) or a session handle.
+    /// `@role` (in the sender's project), a session handle, `project:<name>`, or
+    /// (a notice only) `branch:<project>/<branch>`.
     pub to: Option<String>,
     /// The topic; `general` when not given.
     pub topic: Option<String>,
@@ -131,6 +132,24 @@ fn invalid<T>(why: impl Into<String>) -> Result<T> {
     Err(SendError::Invalid(why.into()))
 }
 
+/// Where a message to `branch:<project>/<branch>` went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BranchRoute {
+    /// To the sessions registered on the branch.
+    Session,
+    /// Nobody works on the branch now (none, or the session is gone): to the owner.
+    Owner,
+}
+
+impl BranchRoute {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BranchRoute::Session => "session",
+            BranchRoute::Owner => "owner",
+        }
+    }
+}
+
 /// A session that gets the message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receiver {
@@ -155,6 +174,8 @@ pub struct Sent {
     pub dry_run: bool,
     /// For an ask that only looks: earlier asks about the same, with their answers.
     pub similar: Vec<Similar>,
+    /// For a message to a branch: whether it reached a session or the owner.
+    pub route: Option<BranchRoute>,
 }
 
 /// An earlier ask and the answer it got.
@@ -328,6 +349,7 @@ impl Store {
                 wake,
                 dry_run: true,
                 similar,
+                route: route.branch_route,
             });
         }
         conn.execute(
@@ -363,6 +385,7 @@ impl Store {
             wake,
             dry_run: false,
             similar: vec![],
+            route: route.branch_route,
         })
     }
 

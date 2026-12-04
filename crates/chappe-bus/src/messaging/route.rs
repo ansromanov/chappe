@@ -10,6 +10,8 @@ pub(super) struct Route {
     pub(super) to_handle: Option<String>,
     pub(super) answers: Option<i64>,
     pub(super) receivers: Vec<Session>,
+    /// For a message to a branch: who got it.
+    pub(super) branch_route: Option<BranchRoute>,
 }
 
 pub(super) fn topic_exists(
@@ -66,6 +68,7 @@ pub(super) fn route(
                 to_handle: None,
                 answers: None,
                 receivers,
+                branch_route: None,
             })
         }
         Kind::Owner => {
@@ -77,11 +80,18 @@ pub(super) fn route(
                 to_handle: None,
                 answers: None,
                 receivers: vec![],
+                branch_route: None,
             })
         }
         Kind::Ask | Kind::Notice => {
             ensure_topic(&me.project)?;
             let to = f.to.as_deref().unwrap_or_default();
+            if let Some(place) = to.strip_prefix("branch:") {
+                if kind != Kind::Notice {
+                    return invalid("--to branch:... is for a notice only");
+                }
+                return to_branch(conn, me, f, place, now);
+            }
             let (target, receivers) = resolve(conn, kind, me, to, now)?;
             let to_handle = (receivers.len() == 1).then(|| receivers[0].handle.clone());
             Ok(Route {
@@ -91,6 +101,7 @@ pub(super) fn route(
                 to_handle,
                 answers: None,
                 receivers,
+                branch_route: None,
             })
         }
         Kind::Answer => {
@@ -156,9 +167,65 @@ pub(super) fn route(
                 to_handle: Some(asker_session.handle.clone()),
                 answers: Some(id),
                 receivers: vec![asker_session],
+                branch_route: None,
             })
         }
     }
+}
+
+/// `branch:<project>/<branch>`: the sessions registered on that branch, or the owner
+/// when there is none (or it has ended, or its process is gone).
+fn to_branch(conn: &Connection, me: &Session, f: &Fields, place: &str, now: i64) -> Result<Route> {
+    let bad = || {
+        SendError::Invalid(
+            "--to branch:<project>/<branch>: a project (lowercase letters, digits, '-') and a branch, for example branch:demo/feat/login".into(),
+        )
+    };
+    let (project, branch) = place.split_once('/').ok_or_else(bad)?;
+    let project_ok = project
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && project.len() <= 32
+        && project
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !project_ok
+        || branch.trim().is_empty()
+        || branch.len() > 100
+        || branch.chars().any(char::is_control)
+    {
+        return Err(bad());
+    }
+    let mut there = live_sessions(
+        conn,
+        Filter {
+            project: Some(project),
+            branch: Some(branch),
+            ..Filter::default()
+        },
+        now,
+    )?;
+    there.retain(|s| s.handle != me.handle);
+    let (target, to_handle, branch_route) = if there.is_empty() {
+        (OWNER.to_string(), None, BranchRoute::Owner)
+    } else {
+        let one = (there.len() == 1).then(|| there[0].handle.clone());
+        (
+            format!("branch:{project}/{branch}"),
+            one,
+            BranchRoute::Session,
+        )
+    };
+    Ok(Route {
+        project: me.project.clone(),
+        topic: f.topic.clone(),
+        target,
+        to_handle,
+        answers: None,
+        receivers: there,
+        branch_route: Some(branch_route),
+    })
 }
 
 /// `@role` (in the sender's project) or a handle, to the sessions that get it.
@@ -346,3 +413,6 @@ pub(super) fn check_budgets(
     }
     Ok(None)
 }
+
+#[cfg(test)]
+mod tests;

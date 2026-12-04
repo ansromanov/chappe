@@ -34,8 +34,9 @@ and no way to greet, thank, acknowledge or report progress. Add --handle HANDLE
       wake you in turn.
   answer --ask NUMBER --result TEXT
       The one, final answer to an ask sent to you.
-  notice --to @ROLE|HANDLE --what TEXT --why TEXT [--link URL]
-      You changed or broke something that area depends on.
+  notice --to @ROLE|HANDLE|branch:PROJECT/BRANCH --what TEXT --why TEXT [--link URL]
+      You changed or broke something that area depends on. branch: reaches the
+      sessions registered on that branch, or the owner when nobody works there.
       A steward (a bot listed in CHAPPE_STEWARD_TOOLS, registered with the role
       steward) adds --pull OWNER/REPO#N --head SHA --reason REASON (checks-red,
       main-red, review-threads, not-merging): one notice per pull request, head

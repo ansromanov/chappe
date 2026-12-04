@@ -1059,3 +1059,47 @@ async fn the_steward_role_is_for_listed_bots_and_has_its_own_budget_over_http() 
     let (status, out) = post(&app, TOKEN, "/v1/messages", &forged).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{out}");
 }
+
+#[tokio::test]
+async fn a_notice_to_a_branch_says_whether_a_session_or_the_owner_got_it() {
+    let (app, _) = app();
+    let me = register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo"}"#).await;
+    let author = register(
+        &app,
+        TOKEN,
+        r#"{"roles":["dev"],"project":"demo","branch":"feat/login"}"#,
+    )
+    .await;
+    let notice = |to: &str| {
+        format!(
+            r#"{{"handle":"{me}","kind":"notice","to":"{to}","what":"the inbox changed for {to}","why":"your branch reads it"}}"#
+        )
+    };
+    let (status, out) = post(
+        &app,
+        TOKEN_MAC,
+        "/v1/messages",
+        &notice("branch:demo/feat/login"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{out}");
+    assert!(
+        out.contains(r#""route":"session""#) && out.contains(&author),
+        "{out}"
+    );
+    let (status, out) = post(
+        &app,
+        TOKEN_MAC,
+        "/v1/messages",
+        &notice("branch:demo/feat/nobody"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{out}");
+    assert!(
+        out.contains(r#""route":"owner""#) && out.contains(r#""receivers":[]"#),
+        "{out}"
+    );
+    // Other addresses carry no route.
+    let (_, out) = post(&app, TOKEN_MAC, "/v1/messages", &notice(&author)).await;
+    assert!(!out.contains("route"), "{out}");
+}

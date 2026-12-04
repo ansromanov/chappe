@@ -101,7 +101,8 @@ impl Fields {
             return invalid("--topic: events is where the service writes the events of the forge");
         }
         let f = Fields {
-            to: field("to", &o.to, 40)?,
+            // `branch:<project>/<branch>` is the longest form.
+            to: field("to", &o.to, 160)?,
             topic,
             what: field("what", &o.what, 300)?,
             why: field("why", &o.why, 200)?,
