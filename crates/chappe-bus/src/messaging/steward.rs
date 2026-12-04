@@ -68,19 +68,28 @@ pub(super) fn clean_pull(o: &Outgoing) -> Result<Option<PullKey>> {
             ));
         }
     };
-    let shape_ok = pull.split_once('#').is_some_and(|(repo, number)| {
-        repo.split_once('/')
-            .is_some_and(|(owner, name)| valid_repo_part(owner) && valid_repo_part(name))
-            && !number.is_empty()
-            && number.len() <= 9
-            && number.chars().all(|c| c.is_ascii_digit())
+    // One pull request, one key: owner and repo in lowercase (forges compare them so),
+    // the number without leading zeros.
+    let canonical = pull.split_once('#').and_then(|(repo, number)| {
+        let (owner, name) = repo.split_once('/')?;
+        let ok = valid_repo_part(owner)
+            && valid_repo_part(name)
+            && (1..=9).contains(&number.len())
+            && number.chars().all(|c| c.is_ascii_digit());
+        let number: u32 = number.parse().ok().filter(|n| ok && *n > 0)?;
+        Some(format!(
+            "{}/{}#{number}",
+            owner.to_ascii_lowercase(),
+            name.to_ascii_lowercase()
+        ))
     });
-    if !shape_ok {
+    let Some(pull) = canonical else {
         return invalid("--pull: owner/repo#number, for example acme/app#7");
-    }
+    };
+    // The full commit id, so that one commit is one key.
     let head = head.to_ascii_lowercase();
-    if !(7..=64).contains(&head.len()) || !head.chars().all(|c| c.is_ascii_hexdigit()) {
-        return invalid("--head: the head commit, 7 to 64 hex digits");
+    if !matches!(head.len(), 40 | 64) || !head.chars().all(|c| c.is_ascii_hexdigit()) {
+        return invalid("--head: the full head commit id, 40 (or 64) hex digits");
     }
     let Some((reason, _)) = REASONS.iter().find(|(r, _)| *r == reason) else {
         let all: Vec<&str> = REASONS.iter().map(|(r, _)| *r).collect();
@@ -89,8 +98,19 @@ pub(super) fn clean_pull(o: &Outgoing) -> Result<Option<PullKey>> {
     Ok(Some(PullKey { pull, head, reason }))
 }
 
-/// A steward sends only notices about pull requests; nobody else names one.
-pub(super) fn check_sender(kind: Kind, me: &Session, key: Option<&PullKey>) -> Result<()> {
+/// A steward sends only notices about pull requests, each to one session; nobody
+/// else names a pull request.
+pub(super) fn check_sender(
+    kind: Kind,
+    me: &Session,
+    key: Option<&PullKey>,
+    to: Option<&str>,
+) -> Result<()> {
+    if me.steward && to.is_some_and(|t| t.starts_with('@') || t.starts_with("project:")) {
+        return invalid(
+            "a steward's notice goes to one session: the author's handle, not a role or a project",
+        );
+    }
     match (me.steward, kind, key) {
         (true, Kind::Notice, Some(_)) | (false, _, None) => Ok(()),
         (true, Kind::Notice, None) => {
@@ -162,5 +182,4 @@ pub(super) fn record(
 }
 
 #[cfg(test)]
-#[path = "steward_test.rs"]
 mod tests;

@@ -177,6 +177,11 @@ pub(super) fn resolve(
         if !valid {
             return invalid("--to: @role (lowercase letters, digits, '-') or a session handle");
         }
+        if role == crate::registry::STEWARD {
+            return Err(SendError::Unavailable(
+                "@steward: stewards are bots that follow pull requests and take no messages; nothing was posted".into(),
+            ));
+        }
         let mut holders = live_sessions(
             conn,
             Filter {

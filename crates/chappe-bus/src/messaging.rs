@@ -255,7 +255,7 @@ impl Store {
             return Err(SessionError::Gone.into());
         }
         let fields = Fields::clean(kind, &o)?;
-        steward::check_sender(kind, &me, fields.pull.as_ref())?;
+        steward::check_sender(kind, &me, fields.pull.as_ref(), fields.to.as_deref())?;
         let (text, reply_by) = compose(kind, &fields, now);
         let length = text.chars().count();
         if length > MAX_TEXT_CHARS {
@@ -264,7 +264,8 @@ impl Store {
             ));
         }
         let refuse = |code: &str, reason: String| -> Result<Sent> {
-            if !o.dry_run {
+            // A steward that polls repeats a used key all day: not noise to count.
+            if !o.dry_run && code != "steward-repeat" {
                 conn.execute(
                     "INSERT INTO rejections (at, sender, project, kind, reason) VALUES (?1, ?2, ?3, ?4, ?5)",
                     params![now, me.handle, me.project, kind.as_str(), code],
@@ -373,7 +374,9 @@ impl Store {
             project: (message.project != "all").then_some(message.project.as_str()),
             ..Filter::default()
         };
-        let sessions = live_sessions(&conn, filter, now).map_err(SendError::Session)?;
+        let mut sessions = live_sessions(&conn, filter, now).map_err(SendError::Session)?;
+        // A steward is a bot that does not read; its queue would only grow.
+        sessions.retain(|s| !s.steward);
         for s in &sessions {
             conn.execute(
                 "INSERT OR IGNORE INTO deliveries (message_id, handle, state) VALUES (?1, ?2, 'queued')",

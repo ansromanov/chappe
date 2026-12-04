@@ -506,7 +506,7 @@ fn bot() -> Agent {
 
 fn stewards() -> Store {
     let mut s = store();
-    s.set_steward_tools(&["lineworker".into()], T0);
+    s.set_steward_tools(&["lineworker".into()], T0).unwrap();
     s
 }
 
@@ -604,7 +604,7 @@ fn a_new_steward_session_ends_the_old_one_of_the_same_bot() {
 fn a_tool_taken_off_the_steward_list_loses_its_steward_sessions() {
     let mut s = stewards();
     let steward = s.register(&bot(), new("steward", "demo"), T0).unwrap();
-    s.set_steward_tools(&[], T0 + 1);
+    s.set_steward_tools(&[], T0 + 1).unwrap();
     assert!(matches!(
         s.beat(&bot(), &steward.handle, T0 + 2),
         Err(SessionError::Gone)

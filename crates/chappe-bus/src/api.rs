@@ -164,7 +164,8 @@ fn briefing(state: &Shared, me: &Session, now: i64) -> Result<Option<String>, Ap
         .store
         .sessions(filter, now)?
         .into_iter()
-        .filter(|s| s.handle != me.handle)
+        // A steward is a bot, not someone working in the project.
+        .filter(|s| s.handle != me.handle && !s.steward)
         .collect();
     let claims = state.store.claims().map_err(SessionError::Store)?;
     let leases = state.store.leases(now).map_err(SessionError::Store)?;

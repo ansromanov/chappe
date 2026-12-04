@@ -32,7 +32,7 @@ fn session(s: &Store, a: &Agent, role: &str, now: i64) -> String {
 fn world() -> (Store, String, String, String) {
     let mut s = Store::open_in_memory().unwrap();
     s.ensure_projects(&["all".into(), "demo".into()]).unwrap();
-    s.set_steward_tools(&["lineworker".into()], T0);
+    s.set_steward_tools(&["lineworker".into()], T0).unwrap();
     let steward = session(&s, &bot(), "steward", T0);
     let author = session(&s, &dev(), "dev", T0);
     let other = session(&s, &agent("mac", "codex"), "audio", T0);
@@ -96,6 +96,18 @@ fn a_steward_sends_one_notice_per_pull_request_head_and_reason() {
         again.contains("one notice per pull request, head commit and reason"),
         "{again}"
     );
+    // A bot that polls repeats itself all day: that is not noise to count.
+    let rejections = |s: &Store| -> i64 {
+        s.conn()
+            .query_row("SELECT COUNT(*) FROM rejections", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(rejections(&s), 0);
+    // The same pull request written another way is the same key.
+    for pull in ["Acme/App#7", "acme/app#07"] {
+        let text = err_text(send(pull, HEAD, "checks-red", T0 + 1));
+        assert!(text.contains("one notice per"), "{pull}: {text}");
+    }
     // A new head, another reason or another pull request is a new key. The ordinary
     // budgets (six an hour, four between two sessions, the same text) do not apply.
     for i in 0..10 {
@@ -180,6 +192,9 @@ fn the_pull_request_fields_are_for_a_stewards_notice_only_and_are_checked() {
         ("acme/app#x", HEAD, "checks-red", "--pull"),
         ("ac me/app#7", HEAD, "checks-red", "--pull"),
         ("acme/app#7", "abc", "checks-red", "--head"),
+        ("acme/app#7", "0123abc", "checks-red", "--head"),
+        ("acme/app#7", "acme/app#0", "checks-red", "--head"),
+        ("acme/app#0", HEAD, "checks-red", "--pull"),
         ("acme/app#7", "zzzzzzzz", "checks-red", "--head"),
         ("acme/app#7", HEAD, "feeling-chatty", "--reason"),
     ] {
@@ -206,7 +221,16 @@ fn a_steward_is_not_a_receiver_of_asks_or_other_messages() {
         ..Outgoing::default()
     };
     assert!(err_text(s.send(&dev(), ask(&steward), T0)).contains("steward"));
-    assert!(err_text(s.send(&dev(), ask("@steward"), T0)).contains("nobody"));
+    assert!(err_text(s.send(&dev(), ask("@steward"), T0)).contains("steward"));
+    // Not even a session from before the rules that merely holds a role named steward.
+    s.conn()
+        .execute(
+            "INSERT INTO sessions (handle, machine, tool, roles, project, registered_at, last_seen)
+             VALUES ('steward-0000', 'old', 'claude', 'steward', 'demo', ?1, ?1)",
+            [T0],
+        )
+        .unwrap();
+    assert!(err_text(s.send(&dev(), ask("@steward"), T0)).contains("steward"));
     // A question to the project goes to someone else.
     let to_project = s.send(&dev(), ask("project:demo"), T0).unwrap();
     assert!(to_project.receivers.iter().all(|r| r.handle != steward));
@@ -223,4 +247,42 @@ fn a_steward_is_not_a_receiver_of_asks_or_other_messages() {
         )
         .unwrap();
     assert!(announced.receivers.iter().all(|r| r.handle != steward));
+}
+
+#[test]
+fn a_stewards_notice_goes_to_one_session_not_to_a_role_or_a_project() {
+    let (s, steward, _, _) = world();
+    for to in ["@dev", "project:demo"] {
+        let text = err_text(s.send(
+            &bot(),
+            pull_notice(&steward, to, "acme/app#7", HEAD, "checks-red"),
+            T0,
+        ));
+        assert!(text.contains("one session"), "{to}: {text}");
+    }
+}
+
+#[test]
+fn the_owners_posts_are_not_queued_for_a_steward_that_never_reads() {
+    let (s, steward, author, _) = world();
+    let m = s
+        .add_message(&crate::chat::NewMessage {
+            project: "demo",
+            topic: "general",
+            sender: OWNER,
+            kind: Kind::Announce,
+            text: "freeze until noon",
+        })
+        .unwrap();
+    s.deliver_owner_message(&m, T0).unwrap();
+    let queued = |h: &str| -> i64 {
+        s.conn()
+            .query_row(
+                "SELECT COUNT(*) FROM deliveries WHERE handle = ?1",
+                [h],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!((queued(&steward), queued(&author)), (0, 1));
 }

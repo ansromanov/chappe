@@ -226,6 +226,7 @@ const MIGRATIONS: &[&str] = &[
         at INTEGER NOT NULL,
         PRIMARY KEY (agent, pull, head, reason)
     ) STRICT;
+    CREATE INDEX steward_notices_by_time ON steward_notices (agent, at);
 ",
 ];
 
@@ -341,27 +342,22 @@ impl Store {
 
     /// Sets the tools that may register a steward. Steward sessions of a tool that
     /// is no longer listed end now.
-    pub fn set_steward_tools(&mut self, tools: &[String], now: i64) {
+    pub fn set_steward_tools(&mut self, tools: &[String], now: i64) -> Result<()> {
         self.steward_tools = tools.to_vec();
         let conn = self.conn();
-        let ended = (|| -> rusqlite::Result<()> {
-            let mut stmt = conn.prepare(
-                "SELECT DISTINCT tool FROM sessions WHERE steward = 1 AND left_at IS NULL",
+        let mut stmt = conn
+            .prepare("SELECT DISTINCT tool FROM sessions WHERE steward = 1 AND left_at IS NULL")?;
+        let present: Vec<String> = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        drop(stmt);
+        for tool in present.iter().filter(|t| !tools.contains(t)) {
+            conn.execute(
+                "UPDATE sessions SET left_at = ?2 WHERE steward = 1 AND left_at IS NULL AND tool = ?1",
+                params![tool, now],
             )?;
-            let present: Vec<String> = stmt
-                .query_map([], |r| r.get(0))?
-                .collect::<std::result::Result<_, _>>()?;
-            for tool in present.iter().filter(|t| !tools.contains(t)) {
-                conn.execute(
-                    "UPDATE sessions SET left_at = ?2 WHERE steward = 1 AND left_at IS NULL AND tool = ?1",
-                    params![tool, now],
-                )?;
-            }
-            Ok(())
-        })();
-        if let Err(e) = ended {
-            eprintln!("chappe-bus: ending steward sessions: {e}");
         }
+        Ok(())
     }
 
     /// Whether tokens of `tool` may register a steward session.
@@ -498,5 +494,4 @@ fn migrate(conn: &mut Connection) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "store_test.rs"]
 mod tests;

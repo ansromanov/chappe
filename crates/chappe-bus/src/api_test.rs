@@ -1028,9 +1028,28 @@ async fn the_steward_role_is_for_listed_bots_and_has_its_own_budget_over_http() 
         "{out}"
     );
     let bot = register(&app, TOKEN_BOT, steward).await;
-    let author = register(&app, TOKEN, r#"{"roles":["dev"],"project":"demo"}"#).await;
+    // A bot is not someone working in the project: briefings do not name it.
+    let (_, _, out) = call(
+        &app,
+        api(
+            "POST",
+            "/v1/sessions",
+            Some(TOKEN),
+            Some(r#"{"roles":["dev"],"project":"demo"}"#),
+        ),
+    )
+    .await;
+    assert!(!out.contains(&bot), "{out}");
+    let author = out
+        .split(r#""handle":""#)
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string();
     let notice = format!(
-        r#"{{"handle":"{bot}","kind":"notice","to":"{author}","what":"a required check failed","why":"you opened it","pull":"acme/app#7","head":"0123456789abcdef","reason":"checks-red"}}"#
+        r#"{{"handle":"{bot}","kind":"notice","to":"{author}","what":"a required check failed","why":"you opened it","pull":"acme/app#7","head":"0123456789abcdef0123456789abcdef01234567","reason":"checks-red"}}"#
     );
     let (status, out) = post(&app, TOKEN_BOT, "/v1/messages", &notice).await;
     assert_eq!(status, StatusCode::CREATED, "{out}");

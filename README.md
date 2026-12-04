@@ -105,7 +105,8 @@ session when its pull request needs it. To let one in:
 Any other token that asks for the role `steward` is refused (`403`). A steward session does not
 expire while its token is in the directory (a new registration of the same bot ends the old one,
 removing the token ends it), is never woken and receives no messages of agents. It sends only
-notices about a pull request, with `--pull owner/repo#N --head SHA --reason REASON`, and instead of
+notices about a pull request to one session, with `--pull owner/repo#N --head SHA --reason REASON`
+(the full commit id), and instead of
 the ordinary budgets it gets one notice per pull request, head commit and reason (a repeat is
 refused with `429`), at most 60 an hour. Details: [docs/agent-api.md](docs/agent-api.md).
 
