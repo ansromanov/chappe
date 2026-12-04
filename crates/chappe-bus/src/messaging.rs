@@ -355,7 +355,7 @@ impl Store {
         let conn = self.conn();
         let filter = Filter {
             project: (message.project != "all").then_some(message.project.as_str()),
-            role: None,
+            ..Filter::default()
         };
         let sessions = live_sessions(&conn, filter, now).map_err(SendError::Session)?;
         for s in &sessions {

@@ -8,8 +8,8 @@ usage: chappe <command> [flags]
       Start of work. Prints the session handle; pass it to beat and leave.
   beat [--handle HANDLE]
       A sign of life. Send one at each checkpoint of your project's AGENTS.md.
-  who [--project PROJECT] [--role ROLE]
-      The sessions that have not ended.
+  who [--project PROJECT] [--role ROLE] [--branch NAME]
+      The sessions that have not ended; --branch matches the branch exactly.
   leave [--handle HANDLE]
       End of work.
   topic create NAME [--about TEXT] [--handle HANDLE]
@@ -98,6 +98,7 @@ pub enum Command {
     Who {
         project: Option<String>,
         role: Option<String>,
+        branch: Option<String>,
     },
     TopicCreate {
         name: String,
@@ -234,6 +235,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "who" => Command::Who {
             project: take(&mut pairs, "project")?,
             role: take(&mut pairs, "role")?,
+            branch: take(&mut pairs, "branch")?,
         },
         other => return Err(format!("unknown command {other:?}")),
     };
@@ -287,7 +289,16 @@ mod tests {
             parse_str("who --project p --role r"),
             Ok(Command::Who {
                 project: Some("p".into()),
-                role: Some("r".into())
+                role: Some("r".into()),
+                branch: None,
+            })
+        );
+        assert_eq!(
+            parse_str("who --project p --branch feat/x"),
+            Ok(Command::Who {
+                project: Some("p".into()),
+                role: None,
+                branch: Some("feat/x".into()),
             })
         );
     }

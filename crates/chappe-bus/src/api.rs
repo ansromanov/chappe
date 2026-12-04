@@ -158,7 +158,7 @@ struct SessionView {
 fn briefing(state: &Shared, me: &Session, now: i64) -> Result<Option<String>, ApiError> {
     let filter = Filter {
         project: Some(&me.project),
-        role: None,
+        ..Filter::default()
     };
     let others: Vec<Session> = state
         .store
@@ -286,6 +286,8 @@ async fn leave_session(
 struct WhoQuery {
     project: Option<String>,
     role: Option<String>,
+    /// Exact match on the session's branch.
+    branch: Option<String>,
 }
 
 async fn list_sessions(
@@ -297,6 +299,7 @@ async fn list_sessions(
     let filter = Filter {
         project: q.project.as_deref(),
         role: q.role.as_deref(),
+        branch: q.branch.as_deref(),
     };
     let sessions = state.store.sessions(filter, now)?;
     let claims = state.store.claims().map_err(SessionError::Store)?;

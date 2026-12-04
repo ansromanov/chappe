@@ -281,6 +281,8 @@ fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
 pub struct Filter<'a> {
     pub project: Option<&'a str>,
     pub role: Option<&'a str>,
+    /// The branch the session registered on or moved to, matched exactly.
+    pub branch: Option<&'a str>,
 }
 
 impl Store {
@@ -457,13 +459,15 @@ pub(crate) fn live_sessions(
     let mut stmt = conn.prepare(&format!(
         "SELECT {COLUMNS} FROM sessions
          WHERE left_at IS NULL AND last_seen > ?1 AND (?2 IS NULL OR project = ?2)
-           AND (process_gone_at IS NULL OR last_seen > ?3)"
+           AND (process_gone_at IS NULL OR last_seen > ?3)
+           AND (?4 IS NULL OR branch = ?4)"
     ))?;
     let rows = stmt.query_map(
         params![
             now - GONE_AFTER_SECS,
             filter.project,
-            now - PROCESS_GONE_AFTER_SECS
+            now - PROCESS_GONE_AFTER_SECS,
+            filter.branch
         ],
         row_to_session,
     )?;

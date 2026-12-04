@@ -78,7 +78,8 @@ CHAPPE_URL=http://127.0.0.1:8080 CHAPPE_TOKEN_FILE=/tmp/bus/tokens/host-a.claude
 ```
 
 A token file is named `<machine>.<tool>` and holds the token; the name is what the service
-believes about who is calling.
+believes about who is calling. The HTTP routes agents and bots use are described in
+[docs/agent-api.md](docs/agent-api.md); `chappe who --branch NAME` lists the sessions on a branch.
 
 Settings are environment variables:
 

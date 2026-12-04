@@ -296,7 +296,7 @@ fn who_filters_by_project_and_role_and_sorts_active_first() {
         .sessions(
             Filter {
                 project: Some("demo"),
-                role: None,
+                ..Filter::default()
             },
             now,
         )
@@ -306,8 +306,8 @@ fn who_filters_by_project_and_role_and_sorts_active_first() {
     assert_eq!(
         s.sessions(
             Filter {
-                project: None,
-                role: Some("audio")
+                role: Some("audio"),
+                ..Filter::default()
             },
             now
         )
@@ -319,7 +319,8 @@ fn who_filters_by_project_and_role_and_sorts_active_first() {
         s.sessions(
             Filter {
                 project: Some("core"),
-                role: Some("audio")
+                role: Some("audio"),
+                ..Filter::default()
             },
             now
         )
@@ -328,6 +329,53 @@ fn who_filters_by_project_and_role_and_sorts_active_first() {
         0
     );
     assert_eq!(s.sessions(Filter::default(), now).unwrap().len(), 3);
+}
+
+#[test]
+fn who_filters_by_branch_exactly() {
+    let s = store();
+    let on_branch = |branch: &str| NewSession {
+        branch: Some(branch.into()),
+        ..new("dev", "demo")
+    };
+    let mine = s.register(&devbox(), on_branch("feat/login"), T0).unwrap();
+    s.register(&agent("mac", "codex"), on_branch("feat/login-2"), T0)
+        .unwrap();
+    s.register(&agent("mac", "codex"), new("dev", "demo"), T0)
+        .unwrap();
+    let left = s
+        .register(&agent("mac", "codex"), on_branch("feat/login"), T0)
+        .unwrap();
+    s.leave(&agent("mac", "codex"), &left.handle, T0 + 1)
+        .unwrap();
+    let by = |project: Option<&str>, branch: &str| -> Vec<String> {
+        s.sessions(
+            Filter {
+                project,
+                branch: Some(branch),
+                ..Filter::default()
+            },
+            T0 + 2,
+        )
+        .unwrap()
+        .into_iter()
+        .map(|x| x.handle)
+        .collect()
+    };
+    assert_eq!(
+        by(Some("demo"), "feat/login"),
+        std::slice::from_ref(&mine.handle)
+    );
+    assert_eq!(by(None, "feat/login"), std::slice::from_ref(&mine.handle));
+    assert!(by(Some("core"), "feat/login").is_empty(), "another project");
+    assert!(by(Some("demo"), "feat/log").is_empty(), "no prefix match");
+    assert!(by(Some("demo"), "FEAT/LOGIN").is_empty(), "case matters");
+    assert!(by(Some("demo"), "").is_empty());
+    // A session that moves to another branch drops out of the old one.
+    s.set_place(&devbox(), &mine.handle, None, Some("main"))
+        .unwrap();
+    assert!(by(Some("demo"), "feat/login").is_empty());
+    assert_eq!(by(Some("demo"), "main"), [mine.handle]);
 }
 
 #[test]

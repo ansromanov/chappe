@@ -65,9 +65,16 @@ fn a_look_before_asking_shows_what_was_answered_before() {
 
 #[test]
 fn query_string() {
-    assert_eq!(query(None, None), "");
-    assert_eq!(query(Some("demo"), None), "?project=demo");
-    assert_eq!(query(Some("a b&c"), Some("x")), "?project=a%20b%26c&role=x");
+    assert_eq!(query(None, None, None), "");
+    assert_eq!(query(Some("demo"), None, None), "?project=demo");
+    assert_eq!(
+        query(Some("a b&c"), Some("x"), None),
+        "?project=a%20b%26c&role=x"
+    );
+    assert_eq!(
+        query(Some("demo"), None, Some("feat/x")),
+        "?project=demo&branch=feat%2Fx"
+    );
 }
 
 #[test]
