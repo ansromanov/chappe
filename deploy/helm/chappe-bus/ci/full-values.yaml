@@ -1,4 +1,4 @@
-config: {projects: [all, demo], forgeUrl: "https://git.example.com"}
+config: {projects: [all, demo], forgeUrl: "https://git.example.com", stewardTools: [lineworker]}
 tokens: {values: {"laptop.claude": "tok-0123456789abcdef0123456789abcdef"}}
 webhook: {secret: "hook-secret-0123456789"}
 ingress:

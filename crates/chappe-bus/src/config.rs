@@ -19,6 +19,9 @@ pub struct Config {
     /// The address of the forge's web pages (`CHAPPE_FORGE_URL`), for links to
     /// issues. Unset: issues are shown as plain text.
     pub forge_url: Option<String>,
+    /// Tools whose tokens may register a `steward` session, a bot that follows
+    /// pull requests (`CHAPPE_STEWARD_TOOLS=lineworker`). Empty: nobody can.
+    pub steward_tools: Vec<String>,
 }
 
 impl Config {
@@ -41,6 +44,7 @@ impl Config {
             projects: parse_projects(&projects)?,
             webhook_secret: webhook_secret(&get)?,
             forge_url: get("CHAPPE_FORGE_URL").filter(|u| !u.trim().is_empty()),
+            steward_tools: parse_tools(&get("CHAPPE_STEWARD_TOOLS").unwrap_or_default())?,
         })
     }
 }
@@ -69,6 +73,21 @@ fn valid_project(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// `lineworker,other`: tool names as in the token file names (`<machine>.<tool>`).
+/// The host daemon's tool cannot be a steward.
+fn parse_tools(list: &str) -> Result<Vec<String>, String> {
+    let mut tools: Vec<String> = Vec::new();
+    for name in list.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        if crate::auth::parse_name(&format!("m.{name}")).is_none() || name == "host" {
+            return Err(format!("CHAPPE_STEWARD_TOOLS: bad tool name {name:?}"));
+        }
+        if !tools.iter().any(|t| t == name) {
+            tools.push(name.to_string());
+        }
+    }
+    Ok(tools)
 }
 
 /// `all,demo`; `all` is always present.
@@ -105,6 +124,7 @@ mod tests {
         assert_eq!(c.projects, ["all"]);
         assert!(c.tokens_dir.is_none());
         assert!(c.webhook_secret.is_none(), "the webhook is off by default");
+        assert!(c.steward_tools.is_empty(), "nobody is a steward by default");
     }
 
     #[test]
@@ -131,6 +151,16 @@ mod tests {
     fn all_is_always_first_and_not_duplicated() {
         let c = config(&[("CHAPPE_PROJECTS", "demo, all ,extra,extra")]).unwrap();
         assert_eq!(c.projects, ["all", "demo", "extra"]);
+    }
+
+    #[test]
+    fn steward_tools_are_tool_names() {
+        let c = config(&[("CHAPPE_STEWARD_TOOLS", " lineworker, other ,lineworker")]).unwrap();
+        assert_eq!(c.steward_tools, ["lineworker", "other"]);
+        for bad in ["Line Worker", "a.b", "host"] {
+            let c = Config::from_lookup(|k| (k == "CHAPPE_STEWARD_TOOLS").then(|| bad.to_string()));
+            assert!(c.is_err(), "{bad}");
+        }
     }
 
     #[test]

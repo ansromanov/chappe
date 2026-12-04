@@ -211,6 +211,22 @@ const MIGRATIONS: &[&str] = &[
     UPDATE topics SET about = 'Forge events: leases, red main, releases, daily summary'
         WHERE name = 'events' AND about = 'Gitea events: leases, red main, releases, daily summary';
 ",
+    "
+    -- Stewards: bots that follow pull requests (a tool listed in CHAPPE_STEWARD_TOOLS).
+    -- The flag is set only at registration, by the service; an older session that
+    -- merely has a role named steward stays an ordinary one.
+    ALTER TABLE sessions ADD COLUMN steward INTEGER NOT NULL DEFAULT 0;
+    -- A steward's budget: one notice per pull request, head commit and reason, per bot.
+    CREATE TABLE steward_notices (
+        agent TEXT NOT NULL,
+        pull TEXT NOT NULL,
+        head TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        message_id INTEGER NOT NULL REFERENCES messages(id),
+        at INTEGER NOT NULL,
+        PRIMARY KEY (agent, pull, head, reason)
+    ) STRICT;
+",
 ];
 
 /// `last_used_at` is refreshed at most this often, so polling does not write.
@@ -291,6 +307,8 @@ pub struct TokenSync {
 
 pub struct Store {
     conn: Mutex<Connection>,
+    /// Tools whose tokens may register a `steward` session (`CHAPPE_STEWARD_TOOLS`).
+    steward_tools: Vec<String>,
 }
 
 pub fn now() -> i64 {
@@ -317,7 +335,38 @@ impl Store {
         migrate(&mut conn)?;
         Ok(Store {
             conn: Mutex::new(conn),
+            steward_tools: Vec::new(),
         })
+    }
+
+    /// Sets the tools that may register a steward. Steward sessions of a tool that
+    /// is no longer listed end now.
+    pub fn set_steward_tools(&mut self, tools: &[String], now: i64) {
+        self.steward_tools = tools.to_vec();
+        let conn = self.conn();
+        let ended = (|| -> rusqlite::Result<()> {
+            let mut stmt = conn.prepare(
+                "SELECT DISTINCT tool FROM sessions WHERE steward = 1 AND left_at IS NULL",
+            )?;
+            let present: Vec<String> = stmt
+                .query_map([], |r| r.get(0))?
+                .collect::<std::result::Result<_, _>>()?;
+            for tool in present.iter().filter(|t| !tools.contains(t)) {
+                conn.execute(
+                    "UPDATE sessions SET left_at = ?2 WHERE steward = 1 AND left_at IS NULL AND tool = ?1",
+                    params![tool, now],
+                )?;
+            }
+            Ok(())
+        })();
+        if let Err(e) = ended {
+            eprintln!("chappe-bus: ending steward sessions: {e}");
+        }
+    }
+
+    /// Whether tokens of `tool` may register a steward session.
+    pub fn is_steward_tool(&self, tool: &str) -> bool {
+        self.steward_tools.iter().any(|t| t == tool)
     }
 
     pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
@@ -382,6 +431,12 @@ impl Store {
                 .collect::<std::result::Result<_, _>>()?
         };
         for name in current.iter().filter(|n| !keep.contains(&n.as_str())) {
+            // A steward session lives as long as its token: it ends with it.
+            tx.execute(
+                "UPDATE sessions SET left_at = ?2 WHERE steward = 1 AND left_at IS NULL
+                   AND (machine, tool) = (SELECT machine, tool FROM tokens WHERE name = ?1)",
+                params![name, ts],
+            )?;
             tx.execute("DELETE FROM tokens WHERE name = ?1", [name])?;
             sync.removed += 1;
         }
@@ -443,314 +498,5 @@ fn migrate(conn: &mut Connection) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn store() -> Store {
-        Store::open_in_memory().unwrap()
-    }
-
-    fn entry(name: &str, byte: u8) -> TokenEntry {
-        let (machine, tool) = name.split_once('.').unwrap();
-        TokenEntry {
-            name: name.into(),
-            machine: machine.into(),
-            tool: tool.into(),
-            hash: [byte; 32],
-        }
-    }
-
-    #[test]
-    fn new_database_is_at_the_latest_schema() {
-        assert_eq!(store().schema_version().unwrap(), MIGRATIONS.len());
-    }
-
-    #[test]
-    fn the_names_of_gitea_become_the_names_of_the_forge() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("bus.db");
-        {
-            let conn = old_database(&path, MIGRATIONS.len() - 1);
-            conn.execute("INSERT INTO projects (name) VALUES ('demo')", [])
-                .unwrap();
-            conn.execute(
-                "INSERT INTO topics (project, name, about, created_by, created_at)
-                 VALUES ('demo', 'events', 'Gitea events: leases, red main, releases, daily summary', 'system', 0)",
-                [],
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO messages (project, topic, sender, kind, text, created_at)
-                 VALUES ('demo', 'events', 'gitea', 'notice', 'Lease taken', 1)",
-                [],
-            )
-            .unwrap();
-            conn.execute("INSERT INTO gitea_deliveries (id, at) VALUES ('d1', 1)", [])
-                .unwrap();
-        }
-        let s = Store::open(&path).unwrap();
-        let conn = s.conn();
-        let delivery: String = conn
-            .query_row("SELECT id FROM forge_deliveries", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(delivery, "d1");
-        let sender: String = conn
-            .query_row("SELECT sender FROM messages", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(sender, "forge");
-        let about: String = conn
-            .query_row("SELECT about FROM topics WHERE name = 'events'", [], |r| {
-                r.get(0)
-            })
-            .unwrap();
-        assert!(about.starts_with("Forge events"));
-    }
-
-    #[test]
-    fn migrations_are_applied_once_and_survive_reopen() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("bus.db");
-        {
-            let s = Store::open(&path).unwrap();
-            s.ensure_project("all").unwrap();
-            s.post_for_test("all", "hello");
-        }
-        let s = Store::open(&path).unwrap();
-        assert_eq!(s.schema_version().unwrap(), MIGRATIONS.len());
-        assert_eq!(s.recent_messages("all", "general", 10).unwrap().len(), 1);
-    }
-
-    /// A database as an older version left it: the first `version` migrations applied.
-    fn old_database(path: &Path, version: usize) -> Connection {
-        let conn = Connection::open(path).unwrap();
-        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
-        for sql in &MIGRATIONS[..version] {
-            conn.execute_batch(sql).unwrap();
-        }
-        conn.pragma_update(None, "user_version", version as i64)
-            .unwrap();
-        conn
-    }
-
-    #[test]
-    fn a_v1_database_is_upgraded_and_keeps_its_data() {
-        // What was deployed first: schema v1 (rooms, messages, tokens), with a message.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("bus.db");
-        {
-            let conn = old_database(&path, 1);
-            conn.execute("INSERT INTO rooms (name) VALUES ('all')", [])
-                .unwrap();
-            conn.execute(
-                "INSERT INTO messages (room, topic, sender, kind, text, created_at)
-                 VALUES ('all', 'laptop', 'owner', 'announce', 'kept', 1)",
-                [],
-            )
-            .unwrap();
-        }
-        let s = Store::open(&path).unwrap();
-        assert_eq!(s.schema_version().unwrap(), MIGRATIONS.len());
-        let sessions: i64 = s
-            .conn()
-            .query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(sessions, 0);
-        let messages = s.recent_messages("all", "general", 10).unwrap();
-        assert_eq!(messages.len(), 1);
-        assert_eq!(
-            messages[0].text, "[laptop] kept",
-            "the old topic is kept as a prefix"
-        );
-    }
-
-    #[test]
-    fn a_v2_database_gets_general_in_every_project() {
-        // What is deployed now: schema v2, rooms all and demo, no messages.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("bus.db");
-        {
-            let conn = old_database(&path, 2);
-            conn.execute("INSERT INTO rooms (name) VALUES ('all'), ('demo')", [])
-                .unwrap();
-            conn.execute(
-                "INSERT INTO sessions (handle, machine, tool, roles, project, registered_at, last_seen)
-                 VALUES ('audio-1', 'mac', 'codex', 'audio', 'demo', 5, 5)",
-                [],
-            )
-            .unwrap();
-        }
-        let s = Store::open(&path).unwrap();
-        assert_eq!(s.schema_version().unwrap(), MIGRATIONS.len());
-        let nav = s.nav().unwrap();
-        let names: Vec<_> = nav.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["all", "demo"]);
-        for project in &nav {
-            let topics: Vec<_> = project.topics.iter().map(|t| t.name.as_str()).collect();
-            assert_eq!(topics, ["general", "events"], "{}", project.name);
-        }
-        let sessions: i64 = s
-            .conn()
-            .query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(sessions, 1, "sessions survive");
-    }
-
-    #[test]
-    fn a_v3_database_gets_the_message_tables_and_keeps_its_messages() {
-        // What is deployed now: schema v3, a message of the owner in a topic.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("bus.db");
-        {
-            let conn = old_database(&path, 3);
-            conn.execute("INSERT INTO projects (name) VALUES ('demo')", [])
-                .unwrap();
-            conn.execute(
-                "INSERT INTO topics (project, name, created_by, created_at) VALUES ('demo', 'general', 'system', 0)",
-                [],
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO messages (project, topic, sender, kind, text, created_at)
-                 VALUES ('demo', 'general', 'owner', 'announce', 'kept', 1)",
-                [],
-            )
-            .unwrap();
-        }
-        let s = Store::open(&path).unwrap();
-        assert_eq!(s.schema_version().unwrap(), MIGRATIONS.len());
-        let kept = s.recent_messages("demo", "general", 10).unwrap();
-        assert_eq!(
-            (kept[0].text.as_str(), kept[0].target.as_deref()),
-            ("kept", None)
-        );
-        for table in ["deliveries", "rejections"] {
-            let n: i64 = s
-                .conn()
-                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
-                .unwrap();
-            assert_eq!(n, 0, "{table}");
-        }
-        assert!(
-            s.counters(10).unwrap().is_empty(),
-            "old messages have no sender project"
-        );
-    }
-
-    #[test]
-    fn newer_schema_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("bus.db");
-        Store::open(&path).unwrap();
-        let conn = Connection::open(&path).unwrap();
-        conn.pragma_update(None, "user_version", (MIGRATIONS.len() + 1) as i64)
-            .unwrap();
-        drop(conn);
-        assert!(matches!(
-            Store::open(&path),
-            Err(StoreError::NewerSchema { .. })
-        ));
-    }
-
-    #[test]
-    fn tokens_authenticate_by_hash() {
-        let s = store();
-        let sync = s
-            .sync_tokens(&[entry("host-a.claude", 1), entry("mac.codex", 2)])
-            .unwrap();
-        assert_eq!(
-            sync,
-            TokenSync {
-                added: 2,
-                rotated: 0,
-                removed: 0
-            }
-        );
-        let agent = s.authenticate(&[1; 32]).unwrap().unwrap();
-        assert_eq!(
-            agent,
-            Agent {
-                machine: "host-a".into(),
-                tool: "claude".into()
-            }
-        );
-        assert_eq!(s.authenticate(&[9; 32]).unwrap(), None);
-    }
-
-    #[test]
-    fn sync_rotates_and_removes() {
-        let s = store();
-        s.sync_tokens(&[entry("a.claude", 1), entry("b.codex", 2)])
-            .unwrap();
-        let sync = s.sync_tokens(&[entry("a.claude", 3)]).unwrap();
-        assert_eq!(
-            sync,
-            TokenSync {
-                added: 0,
-                rotated: 1,
-                removed: 1
-            }
-        );
-        assert_eq!(
-            s.authenticate(&[1; 32]).unwrap(),
-            None,
-            "old token no longer works"
-        );
-        assert!(s.authenticate(&[3; 32]).unwrap().is_some());
-        assert_eq!(
-            s.authenticate(&[2; 32]).unwrap(),
-            None,
-            "removed name no longer works"
-        );
-    }
-
-    #[test]
-    fn sync_unchanged_is_a_no_op() {
-        let s = store();
-        let entries = [entry("a.claude", 1)];
-        s.sync_tokens(&entries).unwrap();
-        assert_eq!(s.sync_tokens(&entries).unwrap(), TokenSync::default());
-    }
-
-    #[test]
-    fn last_use_is_recorded_once_per_interval() {
-        let s = store();
-        s.sync_tokens(&[entry("a.claude", 1)]).unwrap();
-        let last = |s: &Store| -> Option<i64> {
-            s.conn()
-                .query_row("SELECT last_used_at FROM tokens", [], |r| r.get(0))
-                .unwrap()
-        };
-        assert_eq!(last(&s), None);
-        s.authenticate(&[1; 32]).unwrap();
-        let first = last(&s).unwrap();
-        s.conn()
-            .execute("UPDATE tokens SET last_used_at = ?1", [first + 1_000])
-            .unwrap();
-        s.authenticate(&[1; 32]).unwrap();
-        assert_eq!(
-            last(&s),
-            Some(first + 1_000),
-            "a recent value is not overwritten"
-        );
-    }
-
-    #[test]
-    fn backup_is_a_readable_copy() {
-        let dir = tempfile::tempdir().unwrap();
-        let src = dir.path().join("bus.db");
-        let copy = dir.path().join("copy.db");
-        let s = Store::open(&src).unwrap();
-        s.ensure_project("all").unwrap();
-        s.post_for_test("all", "kept");
-        s.backup_to(&copy).unwrap();
-        let restored = Store::open(&copy).unwrap();
-        assert_eq!(
-            restored.recent_messages("all", "general", 10).unwrap()[0].text,
-            "kept"
-        );
-        assert!(
-            s.backup_to(&copy).is_err(),
-            "never overwrites an existing file"
-        );
-    }
-}
+#[path = "store_test.rs"]
+mod tests;

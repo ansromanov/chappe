@@ -86,7 +86,7 @@ impl From<SessionError> for ApiError {
         let status = match &e {
             SessionError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
             SessionError::NotFound => StatusCode::NOT_FOUND,
-            SessionError::Forbidden => StatusCode::FORBIDDEN,
+            SessionError::Forbidden | SessionError::NotAllowed(_) => StatusCode::FORBIDDEN,
             SessionError::Gone => StatusCode::GONE,
             SessionError::Store(inner) => return internal(inner),
         };

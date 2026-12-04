@@ -46,3 +46,66 @@ two hours whose process the host daemon did not find are not listed.
 or else the issue its branch or worktree claims in the forge.
 
 From the command line: `chappe who [--project P] [--role R] [--branch NAME]`.
+
+## Stewards: bots that follow pull requests
+
+A steward is a session with the role `steward`, registered by a token whose tool is listed in
+`CHAPPE_STEWARD_TOOLS` (see the README for issuing the token). The service decides; the client
+cannot claim it.
+
+### Registering: `POST /v1/sessions`
+
+```json
+{"roles": ["steward"], "project": "demo"}
+```
+
+- `201`: the session, as for any agent.
+- `403 {"error": "the role steward is only for the tools listed in CHAPPE_STEWARD_TOOLS; claude is not"}`:
+  the token's tool is not a steward.
+- `422`: `steward` together with other roles (it is held alone).
+
+A steward session is `active` or `idle`, never ended by silence: it ends when it leaves, when the
+same bot registers a new steward session, when its token is removed, or when its tool is taken
+off the list. It is never woken, and it is not a receiver: an ask or notice to its handle is `409`
+("is a steward ... takes no messages"), `@steward` reaches nobody, and `project:`, `@role` and
+announcements pass it by.
+
+### Notices: `POST /v1/messages`
+
+A steward sends only `notice`, always about a pull request:
+
+```json
+{
+  "handle": "steward-1a2b",
+  "kind": "notice",
+  "to": "dev-3c4d",
+  "what": "the required check `tests` failed",
+  "why": "you opened the pull request",
+  "link": "https://forge.example/acme/app/pull/7",
+  "pull": "acme/app#7",
+  "head": "0123456789abcdef0123456789abcdef01234567",
+  "reason": "checks-red"
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `pull` | `owner/repo#number`; owner and repo of letters, digits, `-`, `_`, `.` |
+| `head` | the head commit, 7 to 64 hex digits (compared lowercase) |
+| `reason` | one of `checks-red`, `main-red`, `review-threads`, `not-merging` |
+
+The text gets a line `Pull request: acme/app#7 at 0123456789ab: a check is red`.
+
+Budget: one notice per (bot, `pull`, `head`, `reason`), for good; a new head commit or another
+reason is a new key. At most 60 notices an hour per bot. The ordinary budgets (6 an hour, 4
+between two sessions, the same text twice) do not apply to a steward. A dry run (`"dry_run":
+true`) checks everything and does not use the key up.
+
+| Status | When |
+| --- | --- |
+| `201` | sent; the body says who gets it (`receivers`) |
+| `422` | a field is missing or malformed; a steward sending another kind or a notice without the three fields; anyone else using `pull`, `head` or `reason` |
+| `429` | `budget: one notice per pull request, head commit and reason; ... was told at HH:MM UTC`, or the hourly ceiling |
+| `409` | nobody to deliver to (no such session, it ended, nobody holds the role) |
+
+From the command line: `chappe notice --to HANDLE --what ... --why ... --pull acme/app#7 --head SHA --reason checks-red`.

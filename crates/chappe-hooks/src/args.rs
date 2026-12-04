@@ -36,6 +36,10 @@ and no way to greet, thank, acknowledge or report progress. Add --handle HANDLE
       The one, final answer to an ask sent to you.
   notice --to @ROLE|HANDLE --what TEXT --why TEXT [--link URL]
       You changed or broke something that area depends on.
+      A steward (a bot listed in CHAPPE_STEWARD_TOOLS, registered with the role
+      steward) adds --pull OWNER/REPO#N --head SHA --reason REASON (checks-red,
+      main-red, review-threads, not-merging): one notice per pull request, head
+      and reason.
   owner --what TEXT --why TEXT --expect TEXT
       You are blocked on a decision or permission only the owner can give.
   inbox
@@ -73,6 +77,10 @@ pub struct Message {
     pub link: Option<String>,
     pub ask: Option<i64>,
     pub result: Option<String>,
+    /// A steward's notice: `owner/repo#N`, the head commit, the reason.
+    pub pull: Option<String>,
+    pub head: Option<String>,
+    pub reason: Option<String>,
     /// `ask` only: really send, after looking.
     pub send: bool,
     /// `ask` only: the answer may wake the sender, if it is idle by then.
@@ -211,6 +219,9 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 })
                 .transpose()?,
             result: take(&mut pairs, "result")?,
+            pull: take(&mut pairs, "pull")?,
+            head: take(&mut pairs, "head")?,
+            reason: take(&mut pairs, "reason")?,
             send: take(&mut pairs, "send")?.is_some(),
             wait: take(&mut pairs, "wait")?.is_some(),
         }),
@@ -381,6 +392,19 @@ mod tests {
             parse_str("announce --what")
                 .unwrap_err()
                 .contains("needs a value")
+        );
+    }
+
+    #[test]
+    fn a_stewards_notice_names_the_pull_request_its_head_and_the_reason() {
+        let Ok(Command::Message(m)) = parse_str(
+            "notice --to dev-1 --what x --why y --pull acme/app#7 --head 0123abcd --reason checks-red",
+        ) else {
+            panic!("not a message")
+        };
+        assert_eq!(
+            (m.pull.as_deref(), m.head.as_deref(), m.reason.as_deref()),
+            (Some("acme/app#7"), Some("0123abcd"), Some("checks-red"))
         );
     }
 

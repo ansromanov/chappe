@@ -27,6 +27,8 @@ pub const PROCESS_GONE_AFTER_SECS: i64 = 2 * 60 * 60;
 const KEEP_GONE_SECS: i64 = 7 * 24 * 60 * 60;
 
 const MAX_ROLES: usize = 8;
+/// The role of a bot that follows pull requests; see [`Session::steward`].
+pub const STEWARD: &str = "steward";
 /// Characters in a session name.
 pub const MAX_NAME: usize = 60;
 
@@ -107,12 +109,23 @@ pub struct Session {
     pub left_at: Option<i64>,
     /// When the host daemon last found no process for the session.
     pub process_gone_at: Option<i64>,
+    /// A steward: a bot that follows pull requests, registered with the role
+    /// `steward` by a tool listed in `CHAPPE_STEWARD_TOOLS`. It does not expire while
+    /// its token is valid, is never woken, and receives no messages of agents.
+    pub steward: bool,
 }
 
 impl Session {
     /// `gone` also for a session silent for two hours whose process the host daemon
     /// did not find.
     pub fn state(&self, now: i64) -> State {
+        if self.steward {
+            return match (self.left_at, now - self.last_seen < ACTIVE_WINDOW_SECS) {
+                (Some(_), _) => State::Gone,
+                (None, true) => State::Active,
+                (None, false) => State::Idle,
+            };
+        }
         if self.process_gone_at.is_some() && now - self.last_seen >= PROCESS_GONE_AFTER_SECS {
             return State::Gone;
         }
@@ -121,6 +134,9 @@ impl Session {
 
     /// See [`ended`].
     pub fn ended(&self, now: i64) -> bool {
+        if self.steward {
+            return self.left_at.is_some();
+        }
         ended(self.last_seen, self.left_at, now)
     }
 
@@ -137,6 +153,8 @@ pub enum SessionError {
     NotFound,
     /// The session belongs to another machine or tool.
     Forbidden,
+    /// The caller may not do this; the text says why.
+    NotAllowed(String),
     /// The session has left or expired; register again.
     Gone,
     Store(StoreError),
@@ -145,7 +163,7 @@ pub enum SessionError {
 impl fmt::Display for SessionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SessionError::Invalid(why) => f.write_str(why),
+            SessionError::Invalid(why) | SessionError::NotAllowed(why) => f.write_str(why),
             SessionError::NotFound => f.write_str("no such session"),
             SessionError::Forbidden => {
                 f.write_str("the session belongs to another machine or tool")
@@ -223,6 +241,9 @@ impl NewSession {
         if roles.is_empty() {
             return invalid("at least one role is required (browser, audio, kernel, ...)");
         }
+        if roles.iter().any(|r| r == STEWARD) && roles.len() > 1 {
+            return invalid("the role steward is held alone, without other roles");
+        }
         if roles.len() > MAX_ROLES {
             return invalid(format!("at most {MAX_ROLES} roles"));
         }
@@ -253,7 +274,7 @@ fn short_id(extra: usize) -> String {
     )
 }
 
-const COLUMNS: &str = "handle, machine, tool, roles, project, issue, branch, worktree, session_id, transcript, registered_at, last_seen, left_at, name, process_gone_at";
+const COLUMNS: &str = "handle, machine, tool, roles, project, issue, branch, worktree, session_id, transcript, registered_at, last_seen, left_at, name, process_gone_at, steward";
 
 fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
     let roles: String = row.get(3)?;
@@ -273,6 +294,7 @@ fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
         left_at: row.get(12)?,
         name: row.get(13)?,
         process_gone_at: row.get(14)?,
+        steward: row.get(15)?,
     })
 }
 
@@ -291,9 +313,17 @@ impl Store {
     /// twice) gets its record back, updated, not a second one.
     pub fn register(&self, agent: &Agent, new: NewSession, now: i64) -> Result<Session> {
         let new = new.clean()?;
+        let steward = new.roles.iter().any(|r| r == STEWARD);
+        if steward && !self.is_steward_tool(&agent.tool) {
+            return Err(SessionError::NotAllowed(format!(
+                "the role steward is only for the tools listed in CHAPPE_STEWARD_TOOLS; {} is not",
+                agent.tool
+            )));
+        }
         let conn = self.conn();
         conn.execute(
-            "DELETE FROM sessions WHERE last_seen < ?1 AND (left_at IS NOT NULL OR last_seen < ?2)",
+            "DELETE FROM sessions WHERE last_seen < ?1
+               AND (left_at IS NOT NULL OR (last_seen < ?2 AND steward = 0))",
             params![now - KEEP_GONE_SECS, now - GONE_AFTER_SECS],
         )?;
         let roles = new.roles.join(",");
@@ -304,7 +334,7 @@ impl Store {
                 .query_row(
                     "SELECT handle FROM sessions
                      WHERE machine = ?1 AND tool = ?2 AND session_id = ?3
-                       AND left_at IS NULL AND last_seen > ?4",
+                       AND left_at IS NULL AND (last_seen > ?4 OR steward = 1)",
                     params![agent.machine, agent.tool, session_id, now - GONE_AFTER_SECS],
                     |r| r.get(0),
                 )
@@ -313,7 +343,7 @@ impl Store {
                 conn.execute(
                     "UPDATE sessions SET roles = ?2, project = ?3, issue = ?4, branch = ?5,
                          worktree = ?6, transcript = ?7, last_seen = ?8, name = COALESCE(?9, name),
-                         process_gone_at = NULL
+                         process_gone_at = NULL, steward = ?10
                      WHERE handle = ?1",
                     params![
                         handle,
@@ -324,9 +354,13 @@ impl Store {
                         new.worktree,
                         new.transcript,
                         now,
-                        new.name
+                        new.name,
+                        steward
                     ],
                 )?;
+                if steward {
+                    end_other_stewards(&conn, agent, &handle, now)?;
+                }
                 return load(&conn, &handle)?.ok_or(SessionError::NotFound);
             }
         }
@@ -349,8 +383,8 @@ impl Store {
         };
         conn.execute(
             "INSERT INTO sessions (handle, machine, tool, roles, project, issue, branch, worktree,
-                                   session_id, transcript, registered_at, last_seen, name)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12)",
+                                   session_id, transcript, registered_at, last_seen, name, steward)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13)",
             params![
                 handle,
                 agent.machine,
@@ -363,9 +397,13 @@ impl Store {
                 new.session_id,
                 new.transcript,
                 now,
-                new.name
+                new.name,
+                steward
             ],
         )?;
+        if steward {
+            end_other_stewards(&conn, agent, &handle, now)?;
+        }
         load(&conn, &handle)?.ok_or(SessionError::NotFound)
     }
 
@@ -458,8 +496,8 @@ pub(crate) fn live_sessions(
 ) -> Result<Vec<Session>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {COLUMNS} FROM sessions
-         WHERE left_at IS NULL AND last_seen > ?1 AND (?2 IS NULL OR project = ?2)
-           AND (process_gone_at IS NULL OR last_seen > ?3)
+         WHERE left_at IS NULL AND (last_seen > ?1 OR steward = 1) AND (?2 IS NULL OR project = ?2)
+           AND (process_gone_at IS NULL OR last_seen > ?3 OR steward = 1)
            AND (?4 IS NULL OR branch = ?4)"
     ))?;
     let rows = stmt.query_map(
@@ -488,6 +526,22 @@ pub(crate) fn live_sessions(
             ))
     });
     Ok(sessions)
+}
+
+/// One live steward session per bot: a new one ends the ones before it, so that
+/// sessions that never expire do not pile up.
+fn end_other_stewards(
+    conn: &rusqlite::Connection,
+    agent: &Agent,
+    keep: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE sessions SET left_at = ?4
+         WHERE machine = ?1 AND tool = ?2 AND steward = 1 AND left_at IS NULL AND handle <> ?3",
+        params![agent.machine, agent.tool, keep, now],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn load(conn: &rusqlite::Connection, handle: &str) -> rusqlite::Result<Option<Session>> {

@@ -31,6 +31,9 @@ use route::*;
 mod compose;
 use compose::*;
 
+mod steward;
+pub use steward::{MAX_STEWARD_PER_HOUR, REASONS};
+
 /// Messages per session per hour.
 pub const MAX_PER_HOUR: i64 = 6;
 /// Asks per session per hour.
@@ -74,6 +77,11 @@ pub struct Outgoing {
     /// `ask` only: the sender waits for the answer, so the answer may wake it.
     #[serde(default)]
     pub wait: bool,
+    /// A steward's notice: the pull request (`owner/repo#7`), its head commit and
+    /// the reason (one of [`REASONS`]). The steward's budget is one notice per key.
+    pub pull: Option<String>,
+    pub head: Option<String>,
+    pub reason: Option<String>,
     /// Check everything and say who would get it, but send nothing.
     #[serde(default)]
     pub dry_run: bool,
@@ -247,6 +255,7 @@ impl Store {
             return Err(SessionError::Gone.into());
         }
         let fields = Fields::clean(kind, &o)?;
+        steward::check_sender(kind, &me, fields.pull.as_ref())?;
         let (text, reply_by) = compose(kind, &fields, now);
         let length = text.chars().count();
         if length > MAX_TEXT_CHARS {
@@ -271,7 +280,11 @@ impl Store {
         }
         expire_wakes(&conn, now)?;
         let route = route(&conn, kind, &me, &fields, now)?;
-        if let Some((code, reason)) = check_budgets(&conn, &me, kind, &route, &text, now)? {
+        let verdict = match &fields.pull {
+            Some(key) => steward::check_budget(&conn, &me, key, now)?,
+            None => check_budgets(&conn, &me, kind, &route, &text, now)?,
+        };
+        if let Some((code, reason)) = verdict {
             return refuse(code, reason);
         }
         // Does the receiver have to be woken? An ask wakes; an answer only if
@@ -325,6 +338,9 @@ impl Store {
             ],
         )?;
         let id = conn.last_insert_rowid();
+        if let Some(key) = &fields.pull {
+            steward::record(&conn, &me, key, id, now)?;
+        }
         for s in &route.receivers {
             conn.execute(
                 "INSERT INTO deliveries (message_id, handle, state) VALUES (?1, ?2, 'queued')",

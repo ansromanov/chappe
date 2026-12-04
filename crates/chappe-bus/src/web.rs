@@ -184,9 +184,12 @@ pub(crate) mod testutil {
     pub const TOKEN: &str = "a-token-that-is-long-enough-0123456789";
     pub const TOKEN_MAC: &str = "b-token-that-is-long-enough-0123456789";
     pub const TOKEN_HOST: &str = "c-token-that-is-long-enough-0123456789";
+    /// A bot listed as a steward (`ci.lineworker`).
+    pub const TOKEN_BOT: &str = "d-token-that-is-long-enough-0123456789";
 
     pub fn app() -> (Router, Shared) {
-        let store = Store::open_in_memory().unwrap();
+        let mut store = Store::open_in_memory().unwrap();
+        store.set_steward_tools(&["lineworker".into()], 0);
         store
             .ensure_projects(&["all".into(), "demo".into()])
             .unwrap();
@@ -201,6 +204,7 @@ pub(crate) mod testutil {
                 entry("host-a.claude", "host-a", "claude", TOKEN),
                 entry("mac.codex", "mac", "codex", TOKEN_MAC),
                 entry("mac.host", "mac", "host", TOKEN_HOST),
+                entry("ci.lineworker", "ci", "lineworker", TOKEN_BOT),
             ])
             .unwrap();
         let state = AppState::new(store, watch::channel(false).1);

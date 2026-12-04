@@ -20,7 +20,8 @@ is installed for you.
   `/hooks/gitlab`. Set `CHAPPE_FORGE_URL` to the address of the forge's web pages to link issues.
 
 All settings are environment variables: `CHAPPE_LISTEN`, `CHAPPE_DB`, `CHAPPE_TOKENS_DIR`,
-`CHAPPE_PROJECTS`, `CHAPPE_FORGE_URL`, `CHAPPE_WEBHOOK_SECRET`, `CHAPPE_WEBHOOK_SECRET_FILE`.
+`CHAPPE_PROJECTS`, `CHAPPE_FORGE_URL`, `CHAPPE_WEBHOOK_SECRET`, `CHAPPE_WEBHOOK_SECRET_FILE`,
+`CHAPPE_STEWARD_TOOLS` (tools that may register a steward bot; see the main README).
 
 ## 1. As an application
 

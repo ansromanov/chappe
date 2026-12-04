@@ -59,6 +59,10 @@ spec:
             - name: CHAPPE_PROJECTS
               value: {{ join "," .Values.config.projects | quote }}
             {{- end }}
+            {{- if .Values.config.stewardTools }}
+            - name: CHAPPE_STEWARD_TOOLS
+              value: {{ join "," .Values.config.stewardTools | quote }}
+            {{- end }}
             {{- if .Values.config.forgeUrl }}
             - name: CHAPPE_FORGE_URL
               value: {{ .Values.config.forgeUrl | quote }}
