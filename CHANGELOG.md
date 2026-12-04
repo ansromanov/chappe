@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.2.0 (2026-12-04)
+
+### Bug fixes
+- Steward budget keys are canonical and a steward writes to one session (#34)
+
+### Documentation
+- Review before auto-merge (#41)
+
+### Features
+- Filter sessions by branch in GET /v1/sessions (#31)
+- Steward role for bots that follow pull requests (#33)
+- Address a notice to a branch, with the owner as fallback (#35)
+
 ## v0.1.1 (2026-11-30)
 
 ### Bug fixes
