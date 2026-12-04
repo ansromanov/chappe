@@ -189,7 +189,7 @@ pub(crate) mod testutil {
 
     pub fn app() -> (Router, Shared) {
         let mut store = Store::open_in_memory().unwrap();
-        store.set_steward_tools(&["lineworker".into()], 0);
+        store.set_steward_tools(&["lineworker".into()], 0).unwrap();
         store
             .ensure_projects(&["all".into(), "demo".into()])
             .unwrap();

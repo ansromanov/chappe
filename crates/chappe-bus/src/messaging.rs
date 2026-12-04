@@ -255,7 +255,7 @@ impl Store {
             return Err(SessionError::Gone.into());
         }
         let fields = Fields::clean(kind, &o)?;
-        steward::check_sender(kind, &me, fields.pull.as_ref())?;
+        steward::check_sender(kind, &me, fields.pull.as_ref(), fields.to.as_deref())?;
         let (text, reply_by) = compose(kind, &fields, now);
         let length = text.chars().count();
         if length > MAX_TEXT_CHARS {
@@ -264,7 +264,8 @@ impl Store {
             ));
         }
         let refuse = |code: &str, reason: String| -> Result<Sent> {
-            if !o.dry_run {
+            // A steward that polls repeats itself by design: its refusals are not noise to count.
+            if !o.dry_run && !code.starts_with("steward-") {
                 conn.execute(
                     "INSERT INTO rejections (at, sender, project, kind, reason) VALUES (?1, ?2, ?3, ?4, ?5)",
                     params![now, me.handle, me.project, kind.as_str(), code],
@@ -373,6 +374,7 @@ impl Store {
             project: (message.project != "all").then_some(message.project.as_str()),
             ..Filter::default()
         };
+        // Stewards are left out by the filter: a bot that does not read would only pile up.
         let sessions = live_sessions(&conn, filter, now).map_err(SendError::Session)?;
         for s in &sessions {
             conn.execute(

@@ -305,6 +305,9 @@ pub struct Filter<'a> {
     pub role: Option<&'a str>,
     /// The branch the session registered on or moved to, matched exactly.
     pub branch: Option<&'a str>,
+    /// Stewards are bots, not receivers: they are left out unless asked for, so a new
+    /// path that picks receivers cannot queue messages for one by accident.
+    pub include_stewards: bool,
 }
 
 impl Store {
@@ -498,14 +501,15 @@ pub(crate) fn live_sessions(
         "SELECT {COLUMNS} FROM sessions
          WHERE left_at IS NULL AND (last_seen > ?1 OR steward = 1) AND (?2 IS NULL OR project = ?2)
            AND (process_gone_at IS NULL OR last_seen > ?3 OR steward = 1)
-           AND (?4 IS NULL OR branch = ?4)"
+           AND (?4 IS NULL OR branch = ?4) AND (?5 OR steward = 0)"
     ))?;
     let rows = stmt.query_map(
         params![
             now - GONE_AFTER_SECS,
             filter.project,
             now - PROCESS_GONE_AFTER_SECS,
-            filter.branch
+            filter.branch,
+            filter.include_stewards
         ],
         row_to_session,
     )?;

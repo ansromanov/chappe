@@ -309,6 +309,7 @@ async fn list_sessions(
         project: q.project.as_deref(),
         role: q.role.as_deref(),
         branch,
+        include_stewards: true,
     };
     let sessions = state.store.sessions(filter, now)?;
     let claims = state.store.claims().map_err(SessionError::Store)?;
