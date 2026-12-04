@@ -211,6 +211,15 @@ async fn who_filters_by_branch_with_the_state_of_each_session() {
     assert_eq!(none, "[]");
     let (_, _, any) = call(&app, get("?branch=feat%2Fa")).await;
     assert_eq!(any.matches(r#""handle""#).count(), 1, "{any}");
+    // Surrounding blanks are trimmed, as they are when a session registers.
+    let (_, _, padded) = call(&app, get("?branch=%20feat%2Fa%0A")).await;
+    assert_eq!(padded.matches(r#""handle""#).count(), 1, "{padded}");
+    // An empty branch is a mistake of the caller, not "nobody is there".
+    for q in ["?branch=", "?project=demo&branch=%20"] {
+        let (status, _, out) = call(&app, get(q)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{q}: {out}");
+        assert!(out.contains("branch"), "{out}");
+    }
 }
 
 #[tokio::test]

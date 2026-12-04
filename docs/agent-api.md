@@ -12,11 +12,13 @@ Query parameters, all optional and combined with AND:
 | --- | --- |
 | `project` | the session's project, exactly |
 | `role` | one of the session's roles |
-| `branch` | the session's branch, exactly (case-sensitive, no prefix match); URL-encode it, `feat%2Flogin` |
+| `branch` | the session's branch, exactly (case-sensitive, no prefix match, surrounding blanks trimmed); URL-encode it, `feat%2Flogin` |
 
-The branch of a session is what it gave at registration (`--branch`) or what its hook reported
-later (the inbox call carries the current branch), so a session that switches branches moves with
-it.
+An empty `branch` is refused with `422`. The branch of a session is what it gave at registration
+(`--branch`) or what its hook last reported (the inbox call at each checkpoint carries the current
+branch): it is where the session was at its last checkpoint, not necessarily this minute. A hook
+that reports no branch (detached HEAD) keeps the last one. The filter matches only this field, not
+the branch an issue claim in the forge names.
 
 Response `200`: a JSON array, active sessions first, then by the latest signal. An empty array
 means nobody works there now. Ended sessions (left, or silent for a day) and sessions silent for

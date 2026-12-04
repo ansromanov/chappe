@@ -277,6 +277,15 @@ fn who_table(rows: &[Row]) -> String {
     table(&cells)
 }
 
+/// The rows on `branch`. The service filters already; a server older than the
+/// filter ignores it and sends every session, so the client checks too.
+fn on_branch(mut rows: Vec<Row>, branch: Option<&str>) -> Vec<Row> {
+    if let Some(branch) = branch.map(str::trim) {
+        rows.retain(|r| r.branch.as_deref() == Some(branch));
+    }
+    rows
+}
+
 fn topics_table(rows: &[TopicRow]) -> String {
     let mut cells = vec![
         ["PROJECT", "TOPIC", "MESSAGES", "ABOUT"]
@@ -470,6 +479,10 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
     let client = Client::new(&url, token);
 
     let mut registered_session: Option<String> = None;
+    let who_branch = match &command {
+        Command::Who { branch, .. } => branch.clone(),
+        _ => None,
+    };
     let reply = match command {
         Command::Register(r) => {
             registered_session = r
@@ -558,6 +571,7 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                 },
                 Some("who") => match serde_json::from_str::<Vec<Row>>(&body) {
                     Ok(rows) => {
+                        let rows = on_branch(rows, who_branch.as_deref());
                         let _ = write!(out, "{}", who_table(&rows));
                     }
                     Err(_) => return unexpected(err),

@@ -78,6 +78,32 @@ fn query_string() {
 }
 
 #[test]
+fn who_keeps_only_the_branch_asked_for_even_from_an_old_server() {
+    let row = |handle: &str, branch: Option<&str>| Row {
+        handle: handle.into(),
+        name: None,
+        roles: vec!["dev".into()],
+        agent: "claude@host-a".into(),
+        project: "demo".into(),
+        issue: None,
+        branch: branch.map(str::to_string),
+        state: "active".into(),
+        last_seen_secs_ago: 0,
+    };
+    let rows = vec![
+        row("a-1", Some("feat/x")),
+        row("b-1", Some("feat/y")),
+        row("c-1", None),
+    ];
+    let kept: Vec<String> = on_branch(rows, Some(" feat/x "))
+        .into_iter()
+        .map(|r| r.handle)
+        .collect();
+    assert_eq!(kept, ["a-1"]);
+    assert_eq!(on_branch(vec![row("c-1", None)], None).len(), 1);
+}
+
+#[test]
 fn who_output_is_aligned() {
     let rows = vec![
         Row {
@@ -87,6 +113,7 @@ fn who_output_is_aligned() {
             agent: "claude@host-a".into(),
             project: "demo".into(),
             issue: None,
+            branch: None,
             state: "active".into(),
             last_seen_secs_ago: 5,
         },
@@ -97,6 +124,7 @@ fn who_output_is_aligned() {
             agent: "codex@mac".into(),
             project: "p".into(),
             issue: Some("#471 svcd".into()),
+            branch: Some("fix/x".into()),
             state: "idle".into(),
             last_seen_secs_ago: 7300,
         },
