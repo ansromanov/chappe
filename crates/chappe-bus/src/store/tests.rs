@@ -340,4 +340,12 @@ fn the_steward_column_is_added_and_no_old_session_becomes_a_steward() {
         .query_row("SELECT COUNT(*) FROM steward_notices", [], |r| r.get(0))
         .unwrap();
     assert_eq!(keys, 0);
+    let index: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'steward_notices_by_time'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(index, 1, "the hourly ceiling has its index");
 }

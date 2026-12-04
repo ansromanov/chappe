@@ -226,6 +226,9 @@ const MIGRATIONS: &[&str] = &[
         at INTEGER NOT NULL,
         PRIMARY KEY (agent, pull, head, reason)
     ) STRICT;
+",
+    "
+    -- The hourly ceiling of a steward counts its notices of the last hour.
     CREATE INDEX steward_notices_by_time ON steward_notices (agent, at);
 ",
 ];
