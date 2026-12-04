@@ -164,8 +164,7 @@ fn briefing(state: &Shared, me: &Session, now: i64) -> Result<Option<String>, Ap
         .store
         .sessions(filter, now)?
         .into_iter()
-        // A steward is a bot, not someone working in the project.
-        .filter(|s| s.handle != me.handle && !s.steward)
+        .filter(|s| s.handle != me.handle)
         .collect();
     let claims = state.store.claims().map_err(SessionError::Store)?;
     let leases = state.store.leases(now).map_err(SessionError::Store)?;
@@ -310,6 +309,7 @@ async fn list_sessions(
         project: q.project.as_deref(),
         role: q.role.as_deref(),
         branch,
+        include_stewards: true,
     };
     let sessions = state.store.sessions(filter, now)?;
     let claims = state.store.claims().map_err(SessionError::Store)?;

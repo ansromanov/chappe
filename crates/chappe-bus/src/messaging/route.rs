@@ -58,7 +58,7 @@ pub(super) fn route(
         Kind::Announce => {
             ensure_topic("all")?;
             let mut receivers = live_sessions(conn, Filter::default(), now)?;
-            receivers.retain(|s| s.handle != me.handle && !s.steward);
+            receivers.retain(|s| s.handle != me.handle);
             Ok(Route {
                 project: "all".into(),
                 topic: f.topic.clone(),
@@ -191,8 +191,8 @@ pub(super) fn resolve(
             },
             now,
         )?;
-        // A steward is a bot: it is not offered as a receiver.
-        holders.retain(|s| s.handle != me.handle && !s.steward);
+        // Stewards are left out by the filter: a bot is not offered as a receiver.
+        holders.retain(|s| s.handle != me.handle);
         if holders.is_empty() {
             return Err(SendError::Unavailable(format!(
                 "nobody is working on @{role} in {}; nothing was posted",
@@ -217,7 +217,7 @@ pub(super) fn resolve(
             },
             now,
         )?;
-        there.retain(|s| s.handle != me.handle && !s.steward);
+        there.retain(|s| s.handle != me.handle);
         if there.is_empty() {
             return Err(SendError::Unavailable(format!(
                 "nobody is working in the project {project}; nothing was posted"

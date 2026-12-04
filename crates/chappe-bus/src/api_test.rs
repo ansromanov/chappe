@@ -1040,12 +1040,8 @@ async fn the_steward_role_is_for_listed_bots_and_has_its_own_budget_over_http() 
     )
     .await;
     assert!(!out.contains(&bot), "{out}");
-    let author = out
-        .split(r#""handle":""#)
-        .nth(1)
-        .unwrap()
-        .split('"')
-        .next()
+    let author = serde_json::from_str::<serde_json::Value>(&out).unwrap()["handle"]
+        .as_str()
         .unwrap()
         .to_string();
     let notice = format!(

@@ -230,6 +230,8 @@ const MIGRATIONS: &[&str] = &[
     "
     -- The hourly ceiling of a steward counts its notices of the last hour.
     CREATE INDEX steward_notices_by_time ON steward_notices (agent, at);
+    -- Keys name a pull request in lowercase now, as the forges compare them.
+    UPDATE OR IGNORE steward_notices SET pull = lower(pull);
 ",
 ];
 
@@ -346,20 +348,25 @@ impl Store {
     /// Sets the tools that may register a steward. Steward sessions of a tool that
     /// is no longer listed end now.
     pub fn set_steward_tools(&mut self, tools: &[String], now: i64) -> Result<()> {
-        self.steward_tools = tools.to_vec();
-        let conn = self.conn();
-        let mut stmt = conn
-            .prepare("SELECT DISTINCT tool FROM sessions WHERE steward = 1 AND left_at IS NULL")?;
-        let present: Vec<String> = stmt
-            .query_map([], |r| r.get(0))?
-            .collect::<std::result::Result<_, _>>()?;
-        drop(stmt);
-        for tool in present.iter().filter(|t| !tools.contains(t)) {
-            conn.execute(
-                "UPDATE sessions SET left_at = ?2 WHERE steward = 1 AND left_at IS NULL AND tool = ?1",
-                params![tool, now],
+        {
+            let mut conn = self.conn();
+            let tx = conn.transaction()?;
+            let mut stmt = tx.prepare(
+                "SELECT DISTINCT tool FROM sessions WHERE steward = 1 AND left_at IS NULL",
             )?;
+            let present: Vec<String> = stmt
+                .query_map([], |r| r.get(0))?
+                .collect::<std::result::Result<_, _>>()?;
+            drop(stmt);
+            for tool in present.iter().filter(|t| !tools.contains(t)) {
+                tx.execute(
+                    "UPDATE sessions SET left_at = ?2 WHERE steward = 1 AND left_at IS NULL AND tool = ?1",
+                    params![tool, now],
+                )?;
+            }
+            tx.commit()?;
         }
+        self.steward_tools = tools.to_vec();
         Ok(())
     }
 

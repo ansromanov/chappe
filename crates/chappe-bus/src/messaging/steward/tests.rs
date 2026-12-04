@@ -104,7 +104,7 @@ fn a_steward_sends_one_notice_per_pull_request_head_and_reason() {
     };
     assert_eq!(rejections(&s), 0);
     // The same pull request written another way is the same key.
-    for pull in ["Acme/App#7", "acme/app#07"] {
+    for pull in ["Acme/App#7", "acme/app#07", "acme/app#0000000007"] {
         let text = err_text(send(pull, HEAD, "checks-red", T0 + 1));
         assert!(text.contains("one notice per"), "{pull}: {text}");
     }
@@ -151,6 +151,14 @@ fn a_steward_has_an_hourly_ceiling_all_the_same() {
         T0 + 100,
     ));
     assert!(over.contains("per hour"), "{over}");
+    let rejections: i64 = s
+        .conn()
+        .query_row("SELECT COUNT(*) FROM rejections", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        rejections, 0,
+        "a bot at its ceiling is not counted as noise either"
+    );
     s.send(
         &bot(),
         pull_notice(&steward, &author, "acme/app#999", HEAD, "not-merging"),
@@ -180,24 +188,39 @@ fn the_pull_request_fields_are_for_a_stewards_notice_only_and_are_checked() {
         by: some("30m"),
         ..Outgoing::default()
     };
-    assert!(err_text(s.send(&bot(), ask, T0)).contains("steward"));
+    assert!(err_text(s.send(&bot(), ask.clone(), T0)).contains("only notices"));
+    // The kind is the first thing wrong, whatever the address.
+    let to_role = Outgoing {
+        to: some("@dev"),
+        ..ask
+    };
+    assert!(err_text(s.send(&bot(), to_role, T0)).contains("only notices"));
     let bare = Outgoing {
         pull: None,
         ..pull_notice(&steward, &author, "acme/app#7", HEAD, "checks-red")
     };
     assert!(err_text(s.send(&bot(), bare, T0)).contains("--pull"));
-    for (pull, head, reason, word) in [
+    let (long, sha256_short, not_hex) = (
+        format!("{HEAD}0"),
+        format!("{HEAD}{}", &HEAD[..23]),
+        format!("{}g", &HEAD[..39]),
+    );
+    let cases: Vec<(&str, &str, &str, &str)> = vec![
         ("acme/app", HEAD, "checks-red", "--pull"),
         ("acme#7", HEAD, "checks-red", "--pull"),
         ("acme/app#x", HEAD, "checks-red", "--pull"),
         ("ac me/app#7", HEAD, "checks-red", "--pull"),
         ("acme/app#7", "abc", "checks-red", "--head"),
         ("acme/app#7", "0123abc", "checks-red", "--head"),
-        ("acme/app#7", "acme/app#0", "checks-red", "--head"),
+        ("acme/app#7", &HEAD[..39], "checks-red", "--head"),
+        ("acme/app#7", &long, "checks-red", "--head"),
+        ("acme/app#7", &sha256_short, "checks-red", "--head"),
+        ("acme/app#7", &not_hex, "checks-red", "--head"),
         ("acme/app#0", HEAD, "checks-red", "--pull"),
         ("acme/app#7", "zzzzzzzz", "checks-red", "--head"),
         ("acme/app#7", HEAD, "feeling-chatty", "--reason"),
-    ] {
+    ];
+    for (pull, head, reason, word) in cases {
         let text = err_text(s.send(
             &bot(),
             pull_notice(&steward, &author, pull, head, reason),

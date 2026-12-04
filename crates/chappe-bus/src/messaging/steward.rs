@@ -72,11 +72,13 @@ pub(super) fn clean_pull(o: &Outgoing) -> Result<Option<PullKey>> {
     // the number without leading zeros.
     let canonical = pull.split_once('#').and_then(|(repo, number)| {
         let (owner, name) = repo.split_once('/')?;
+        let digits = number.trim_start_matches('0');
         let ok = valid_repo_part(owner)
             && valid_repo_part(name)
-            && (1..=9).contains(&number.len())
-            && number.chars().all(|c| c.is_ascii_digit());
-        let number: u32 = number.parse().ok().filter(|n| ok && *n > 0)?;
+            && !number.is_empty()
+            && number.chars().all(|c| c.is_ascii_digit())
+            && (1..=9).contains(&digits.len());
+        let number: u32 = digits.parse().ok().filter(|_| ok)?;
         Some(format!(
             "{}/{}#{number}",
             owner.to_ascii_lowercase(),
@@ -106,12 +108,14 @@ pub(super) fn check_sender(
     key: Option<&PullKey>,
     to: Option<&str>,
 ) -> Result<()> {
-    if me.steward && to.is_some_and(|t| t.starts_with('@') || t.starts_with("project:")) {
-        return invalid(
-            "a steward's notice goes to one session: the author's handle, not a role or a project",
-        );
-    }
     match (me.steward, kind, key) {
+        (true, Kind::Notice, Some(_))
+            if to.is_some_and(|t| t.starts_with('@') || t.starts_with("project:")) =>
+        {
+            invalid(
+                "a steward's notice goes to one session: the author's handle, not a role or a project",
+            )
+        }
         (true, Kind::Notice, Some(_)) | (false, _, None) => Ok(()),
         (true, Kind::Notice, None) => {
             invalid("a steward's notice needs --pull, --head and --reason")

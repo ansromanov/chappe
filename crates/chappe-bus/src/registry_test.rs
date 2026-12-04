@@ -504,6 +504,14 @@ fn bot() -> Agent {
     agent("ci", "lineworker")
 }
 
+/// Every session, the stewards too.
+fn everyone() -> Filter<'static> {
+    Filter {
+        include_stewards: true,
+        ..Filter::default()
+    }
+}
+
 fn stewards() -> Store {
     let mut s = store();
     s.set_steward_tools(&["lineworker".into()], T0).unwrap();
@@ -518,7 +526,7 @@ fn only_a_tool_listed_as_a_steward_may_register_the_steward_role() {
         other => panic!("an ordinary agent became a steward: {other:?}"),
     }
     assert!(
-        s.sessions(Filter::default(), T0).unwrap().is_empty(),
+        s.sessions(everyone(), T0).unwrap().is_empty(),
         "nothing is stored"
     );
     // Without the list nobody is a steward, the bot included.
@@ -555,7 +563,7 @@ fn a_steward_session_does_not_expire_while_its_token_is_valid() {
     let later = T0 + 10 * GONE_AFTER_SECS;
     // Other registrations clean up old records; the steward stays.
     s.register(&devbox(), new("dev", "demo"), later).unwrap();
-    let listed = s.sessions(Filter::default(), later).unwrap();
+    let listed = s.sessions(everyone(), later).unwrap();
     let found = listed.iter().find(|x| x.handle == steward.handle).unwrap();
     assert_eq!(found.state(later), State::Idle);
     assert!(!found.ended(later));
@@ -567,7 +575,7 @@ fn a_steward_session_does_not_expire_while_its_token_is_valid() {
         .unwrap();
     let much_later = later + 3 * PROCESS_GONE_AFTER_SECS;
     assert!(
-        s.sessions(Filter::default(), much_later)
+        s.sessions(everyone(), much_later)
             .unwrap()
             .iter()
             .any(|x| x.handle == steward.handle)
@@ -575,7 +583,7 @@ fn a_steward_session_does_not_expire_while_its_token_is_valid() {
     // Its token is withdrawn: the steward session ends with it.
     s.sync_tokens(&[]).unwrap();
     assert!(
-        !s.sessions(Filter::default(), much_later)
+        !s.sessions(everyone(), much_later)
             .unwrap()
             .iter()
             .any(|x| x.handle == steward.handle)
@@ -588,7 +596,7 @@ fn a_new_steward_session_ends_the_old_one_of_the_same_bot() {
     let old = s.register(&bot(), new("steward", "demo"), T0).unwrap();
     let new_one = s.register(&bot(), new("steward", "core"), T0 + 5).unwrap();
     let live: Vec<String> = s
-        .sessions(Filter::default(), T0 + 6)
+        .sessions(everyone(), T0 + 6)
         .unwrap()
         .into_iter()
         .map(|x| x.handle)
@@ -609,4 +617,14 @@ fn a_tool_taken_off_the_steward_list_loses_its_steward_sessions() {
         s.beat(&bot(), &steward.handle, T0 + 2),
         Err(SessionError::Gone)
     ));
+}
+
+#[test]
+fn stewards_are_listed_only_when_asked_for() {
+    let s = stewards();
+    s.register(&bot(), new("steward", "demo"), T0).unwrap();
+    s.register(&devbox(), new("dev", "demo"), T0).unwrap();
+    // Whoever looks for receivers gets no steward without asking for one.
+    assert_eq!(s.sessions(Filter::default(), T0).unwrap().len(), 1);
+    assert_eq!(s.sessions(everyone(), T0).unwrap().len(), 2);
 }

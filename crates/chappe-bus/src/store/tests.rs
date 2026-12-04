@@ -309,6 +309,33 @@ fn backup_is_a_readable_copy() {
 }
 
 #[test]
+fn the_pull_requests_of_steward_keys_become_lowercase() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bus.db");
+    {
+        let conn = old_database(&path, 12);
+        conn.execute("INSERT INTO projects (name) VALUES ('demo')", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO messages (project, topic, sender, kind, text, created_at) VALUES ('demo', 'general', 'steward-1', 'notice', 'x', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO steward_notices (agent, pull, head, reason, message_id, at) VALUES ('lineworker@ci', 'Acme/App#7', 'ab', 'checks-red', 1, 1)",
+            [],
+        )
+        .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    let pull: String = s
+        .conn()
+        .query_row("SELECT pull FROM steward_notices", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(pull, "acme/app#7");
+}
+
+#[test]
 fn the_steward_column_is_added_and_no_old_session_becomes_a_steward() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("bus.db");
