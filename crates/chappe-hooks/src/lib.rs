@@ -387,7 +387,7 @@ fn who(receivers: &[ReceiverRow]) -> String {
 /// What to print for a message that was sent, or only looked at.
 fn sent_report(row: &SentRow, kind: &str) -> String {
     if !row.dry_run {
-        let to = if kind == "owner" {
+        let to = if kind == "owner" || row.route.as_deref() == Some("owner") {
             "the owner".to_string()
         } else {
             who(&row.receivers)
@@ -407,8 +407,13 @@ fn sent_report(row: &SentRow, kind: &str) -> String {
             }
             _ => "",
         };
+        let fallback = if row.route.as_deref() == Some("owner") {
+            "Nobody works on that branch now (no session, or it has ended): the owner gets it.\n"
+        } else {
+            ""
+        };
         return format!(
-            "sent #{} to {} in {}/{}\n{wake}",
+            "sent #{} to {} in {}/{}\n{fallback}{wake}",
             row.id.unwrap_or(0),
             to,
             row.project,

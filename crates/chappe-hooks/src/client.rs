@@ -140,6 +140,9 @@ pub(super) struct SentRow {
     pub(super) dry_run: bool,
     #[serde(default)]
     pub(super) similar: Vec<SimilarRow>,
+    /// For a notice to `branch:<project>/<branch>`: `session` or `owner`.
+    #[serde(default)]
+    pub(super) route: Option<String>,
 }
 
 #[derive(Deserialize)]

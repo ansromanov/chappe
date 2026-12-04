@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn the_report_of_a_notice_to_a_branch_says_whether_a_session_or_the_owner_got_it() {
+    let row = |route: &str, receivers: Vec<ReceiverRow>| SentRow {
+        id: Some(9),
+        project: "demo".into(),
+        topic: "general".into(),
+        text: "x".into(),
+        receivers,
+        wake: None,
+        dry_run: false,
+        similar: vec![],
+        route: Some(route.into()),
+    };
+    let owner = sent_report(&row("owner", vec![]), "notice");
+    assert!(
+        owner.starts_with("sent #9 to the owner in demo/general\n")
+            && owner.contains("Nobody works on that branch now"),
+        "{owner}"
+    );
+    let author = ReceiverRow {
+        handle: "dev-1a2b".into(),
+        agent: "claude@host-a".into(),
+        roles: vec!["dev".into()],
+        issue: None,
+        active: true,
+    };
+    let session = sent_report(&row("session", vec![author]), "notice");
+    assert_eq!(session, "sent #9 to dev-1a2b in demo/general\n");
+}
+
+#[test]
 fn the_report_of_a_sent_ask_says_what_became_of_the_wake() {
     let row = |wake: Option<&str>| SentRow {
         id: Some(5),
@@ -17,6 +47,7 @@ fn the_report_of_a_sent_ask_says_what_became_of_the_wake() {
         wake: wake.map(String::from),
         dry_run: false,
         similar: vec![],
+        route: None,
     };
     let first = "sent #5 to audio-1a2b in demo/general\n";
     assert_eq!(sent_report(&row(None), "ask"), first);
@@ -42,6 +73,7 @@ fn the_report_of_a_sent_ask_says_what_became_of_the_wake() {
 #[test]
 fn a_look_before_asking_shows_what_was_answered_before() {
     let row = SentRow {
+        route: None,
         id: None,
         project: "p".into(),
         topic: "general".into(),

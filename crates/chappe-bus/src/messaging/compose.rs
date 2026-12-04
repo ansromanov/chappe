@@ -100,8 +100,16 @@ impl Fields {
         if topic == crate::forge::EVENTS {
             return invalid("--topic: events is where the service writes the events of the forge");
         }
+        let to = field("to", &o.to, 160)?;
+        if to
+            .as_deref()
+            .is_some_and(|t| !t.starts_with("branch:") && t.chars().count() > 40)
+        {
+            return invalid("--to: longer than 40 characters");
+        }
         let f = Fields {
-            to: field("to", &o.to, 40)?,
+            // `branch:<project>/<branch>` is the one form longer than 40 characters.
+            to,
             topic,
             what: field("what", &o.what, 300)?,
             why: field("why", &o.why, 200)?,

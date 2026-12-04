@@ -90,7 +90,7 @@ A steward sends only `notice`, always about a pull request:
 
 | Field | Rule |
 | --- | --- |
-| `to` | one session: the author's handle (not `@role` or `project:`) |
+| `to` | the author's handle, or `branch:<project>/<branch>` (not `@role` or `project:`) |
 | `pull` | `owner/repo#number`; owner and repo of letters, digits, `-`, `_`, `.`; kept as lowercase `owner/repo#N` without leading zeros |
 | `head` | the full head commit id, 40 (SHA-1) or 64 (SHA-256) hex digits, compared lowercase |
 | `reason` | one of `checks-red`, `main-red`, `review-threads`, `not-merging` |
@@ -111,3 +111,35 @@ counted as noise on the owner's page, since a polling bot repeats itself by desi
 | `409` | nobody to deliver to (no such session, it ended, nobody holds the role) |
 
 From the command line: `chappe notice --to HANDLE --what ... --why ... --pull acme/app#7 --head SHA --reason checks-red`.
+
+## Addressing a branch: `"to": "branch:<project>/<branch>"`
+
+A `notice` (only a notice; an ask to a branch is `422`) may be addressed to a branch instead of a
+session: `branch:demo/feat/login`. The project is the chappe project of the sessions (lowercase
+letters, digits, `-`); the branch is everything after the first `/`, matched exactly as in
+`GET /v1/sessions?branch=` (at most 100 characters). The whole address is at most 160 characters;
+every other form of `to` at most 40. A project that does not exist is `409` (`there is no project
+...`), so a typo does not reach the owner.
+
+- If a session is registered on that branch in that project now (not ended, process not gone),
+  the notice goes to it: to the one with the latest signal, a working one before an idle one,
+  when there are several, never to the sender. The message's target is the address.
+- If there is none, or the session has ended or its process is gone, the notice goes to the
+  owner instead (target `owner`, shown on the owner's page), with no receivers, and the service
+  adds the line `Meant for: branch:<project>/<branch>, where nobody works now` to the text.
+
+The reply says which happened, in a field present only for branch addresses:
+
+```json
+{"id": 41, "project": "demo", "topic": "general", "kind": "notice", "text": "...",
+ "receivers": [{"handle": "dev-3c4d", "agent": "claude@host-a", "roles": ["dev"], "issue": null, "active": true}],
+ "wake": null, "dry_run": false, "route": "session"}
+```
+
+`"route": "owner"` comes with `"receivers": []`. A dry run gives the same answer without sending.
+The usual budgets apply (a steward's budget for a steward: one notice per pull request, head and
+reason, whichever way it was routed). A notice does not wake an idle session; it reads it at its
+next checkpoint. Errors: `422` for a malformed address (`--to branch:<project>/<branch>: ...`) or
+an ask; the other statuses as for any message.
+
+From the command line: `chappe notice --to branch:demo/feat/login --what ... --why ...`.

@@ -10,6 +10,10 @@ pub(super) struct Route {
     pub(super) to_handle: Option<String>,
     pub(super) answers: Option<i64>,
     pub(super) receivers: Vec<Session>,
+    /// For a message to a branch: who got it.
+    pub(super) branch_route: Option<BranchRoute>,
+    /// A line the service adds to the text (where a message to a branch was meant to go).
+    pub(super) note: Option<String>,
 }
 
 pub(super) fn topic_exists(
@@ -66,6 +70,8 @@ pub(super) fn route(
                 to_handle: None,
                 answers: None,
                 receivers,
+                branch_route: None,
+                note: None,
             })
         }
         Kind::Owner => {
@@ -77,11 +83,19 @@ pub(super) fn route(
                 to_handle: None,
                 answers: None,
                 receivers: vec![],
+                branch_route: None,
+                note: None,
             })
         }
         Kind::Ask | Kind::Notice => {
             ensure_topic(&me.project)?;
             let to = f.to.as_deref().unwrap_or_default();
+            if let Some(place) = to.strip_prefix("branch:") {
+                if kind != Kind::Notice {
+                    return invalid("--to branch:... is for a notice only");
+                }
+                return to_branch(conn, me, f, place, now);
+            }
             let (target, receivers) = resolve(conn, kind, me, to, now)?;
             let to_handle = (receivers.len() == 1).then(|| receivers[0].handle.clone());
             Ok(Route {
@@ -91,6 +105,8 @@ pub(super) fn route(
                 to_handle,
                 answers: None,
                 receivers,
+                branch_route: None,
+                note: None,
             })
         }
         Kind::Answer => {
@@ -156,9 +172,70 @@ pub(super) fn route(
                 to_handle: Some(asker_session.handle.clone()),
                 answers: Some(id),
                 receivers: vec![asker_session],
+                branch_route: None,
+                note: None,
             })
         }
     }
+}
+
+/// `branch:<project>/<branch>`: the sessions registered on that branch, or the owner
+/// when there is none (or it has ended, or its process is gone).
+fn to_branch(conn: &Connection, me: &Session, f: &Fields, place: &str, now: i64) -> Result<Route> {
+    let bad = || {
+        SendError::Invalid(
+            "--to branch:<project>/<branch>: a project (lowercase letters, digits, '-') and a branch, for example branch:demo/feat/login".into(),
+        )
+    };
+    // Control characters were refused with the field already.
+    let (project, branch) = place.split_once('/').ok_or_else(bad)?;
+    if !crate::registry::valid_project(project)
+        || branch.trim().is_empty()
+        || branch.chars().count() > 100
+    {
+        return Err(bad());
+    }
+    let known = conn
+        .query_row("SELECT 1 FROM projects WHERE name = ?1", [project], |_| {
+            Ok(())
+        })
+        .optional()?
+        .is_some();
+    if !known {
+        return Err(SendError::Unavailable(format!(
+            "there is no project {project}; nothing was posted"
+        )));
+    }
+    let mut there = live_sessions(
+        conn,
+        Filter {
+            project: Some(project),
+            branch: Some(branch),
+            ..Filter::default()
+        },
+        now,
+    )?;
+    there.retain(|s| s.handle != me.handle);
+    // "The session on the branch": a working one before an idle one, the latest signal first.
+    there.truncate(1);
+    let address = format!("branch:{project}/{branch}");
+    let (target, to_handle, branch_route, note) = match there.first() {
+        Some(s) => (address, Some(s.handle.clone()), BranchRoute::Session, None),
+        None => {
+            let note = format!("Meant for: {address}, where nobody works now");
+            (OWNER.to_string(), None, BranchRoute::Owner, Some(note))
+        }
+    };
+    Ok(Route {
+        project: me.project.clone(),
+        topic: f.topic.clone(),
+        target,
+        to_handle,
+        answers: None,
+        receivers: there,
+        branch_route: Some(branch_route),
+        note,
+    })
 }
 
 /// `@role` (in the sender's project) or a handle, to the sessions that get it.
@@ -346,3 +423,6 @@ pub(super) fn check_budgets(
     }
     Ok(None)
 }
+
+#[cfg(test)]
+mod tests;
