@@ -11,7 +11,7 @@ cn = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(cn)
 bad = cn.bad_jobs
 
-SKIPPABLE = {"tests-changed", "review-bot"}
+SKIPPABLE = {"tests-changed", "issue-linked", "review-bot"}
 
 
 def needs(**results):
