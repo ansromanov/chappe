@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.1 (2026-12-05)
+
+### Bug fixes
+- **release:** Refuse 1.0 without STABLE (#47)
+
 ## v0.2.0 (2026-12-04)
 
 ### Bug fixes
