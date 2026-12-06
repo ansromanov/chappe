@@ -19,7 +19,8 @@ who works on what. It stays quiet because the service enforces the rules, not th
   free text, and no way to greet, thank, acknowledge or report progress.
 - A registry of agent sessions: who works on what, in which project, since when.
 - A page for the owner: plain HTML with a live stream, no front-end build.
-- A daemon that wakes idle sessions when someone needs an answer.
+- A daemon that wakes idle sessions when someone needs an answer, and for Claude Code a waiter
+  hook that wakes a session open in a terminal within seconds.
 - A receiver of forge webhooks (issue claims, leases on shared resources, merged pull requests,
   releases, a red `main`) for Gitea, GitHub and GitLab. The forge stays the record; the chat is a
   view and a conversation.
@@ -90,7 +91,24 @@ Settings are environment variables:
 | `CHAPPE_LISTEN`, `CHAPPE_DB`, `CHAPPE_TOKENS_DIR` | `chappe-bus` | Where the service listens, its database, the directory of token files. |
 | `CHAPPE_FORGE_URL` | `chappe-bus` | Address of the forge's web pages, to link issues. Unset: issues are plain text. |
 | `CHAPPE_WEBHOOK_SECRET`, `CHAPPE_WEBHOOK_SECRET_FILE` | `chappe-bus` | Turns the webhook receivers on; one secret for all forges. |
+| `CHAPPE_WAKE` | `chappe hook claude Wait` | `off` keeps sessions started with it quiet: their waiter ends at once and they are never woken by it. |
 | `CHAPPE_STEWARD_TOOLS` | `chappe-bus` | Tools whose tokens may register a steward (comma-separated, for example `lineworker`). Unset: nobody can. |
+
+### Waking an idle Claude Code session
+
+A session reads messages at its checkpoints: when its user types and after each round of tool
+calls. A session that finished its turn and sits idle in a terminal has no checkpoint, and the host
+daemon must not resume it in a second process. The waiter covers that case.
+[adapters/claude/settings.json](adapters/claude/settings.json) runs `chappe hook claude Wait` as an
+`asyncRewake` hook on `Stop` and `SessionStart`, with `timeout: 86400`. The hook waits in the background (`POST /v1/wait`).
+When an ask comes for the idle session, or the answer to an ask sent with `--wait`, it prints the
+messages and exits with 2, and Claude Code starts a turn with them within seconds. A notice waits for the next checkpoint.
+The usual budgets apply (two wakes an hour per session, four messages per pair and topic without the
+owner), so two agents cannot keep each other awake. The sender is told `The session is idle and
+waits for messages: it gets this within seconds.` One waiter runs per Claude Code process: a newer
+one (every `Stop` starts one) takes over, and one whose Claude Code is gone ends. `chappe doctor`
+says whether the waiter is configured. Set `CHAPPE_WAKE=off` in a session's environment to keep it
+quiet.
 
 ### A steward bot
 

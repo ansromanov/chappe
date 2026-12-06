@@ -186,8 +186,13 @@ pub(super) struct ErrorBody {
 
 impl Client {
     pub(crate) fn new(base: &str, token: String) -> Client {
+        Client::with_timeout(base, token, TIMEOUT)
+    }
+
+    /// A client whose requests may take up to `timeout` (a waiting read).
+    pub(crate) fn with_timeout(base: &str, token: String, timeout: Duration) -> Client {
         let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(TIMEOUT))
+            .timeout_global(Some(timeout))
             .http_status_as_error(false)
             .build()
             .into();

@@ -908,9 +908,20 @@ fn the_template_of_the_claude_hooks_runs_the_command_that_exists() {
         );
         assert_eq!(settings["hooks"][event][0]["hooks"][0]["type"], "command");
     }
+    // The waiter: in the background on Stop and SessionStart, with the same PATH.
+    let waiter =
+        "PATH=$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH chappe hook claude Wait";
+    for (event, at) in [("Stop", 0), ("SessionStart", 1)] {
+        let hook = &settings["hooks"][event][0]["hooks"][at];
+        assert_eq!(hook["command"], waiter, "{event}");
+        assert_eq!(hook["asyncRewake"], true, "{event}");
+        assert_eq!(hook["timeout"], 86_400, "{event}");
+    }
+    let mut events: Vec<&String> = settings["hooks"].as_object().unwrap().keys().collect();
+    events.sort();
     assert_eq!(
-        settings["hooks"].as_object().unwrap().len(),
-        3,
+        events,
+        ["PostToolBatch", "SessionStart", "Stop", "UserPromptSubmit"],
         "no hook for SessionEnd: a closed terminal is an idle session, not an ended one"
     );
     assert!(

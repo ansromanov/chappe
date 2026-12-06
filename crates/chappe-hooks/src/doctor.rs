@@ -15,6 +15,8 @@ use serde_json::Value;
 
 use crate::{Client, Env, Reply, hook};
 
+mod waiter;
+
 /// The commands of the bus that a session or a machine needs; only the first is
 /// needed by a hook.
 const COMMANDS: [(&str, bool); 2] = [("chappe", true), ("chappe-host", false)];
@@ -25,7 +27,7 @@ const BARE_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 #[cfg(not(target_os = "macos"))]
 const BARE_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Level {
     Ok,
     Warn,
@@ -632,6 +634,7 @@ pub fn run(env: &Env, out: &mut dyn Write) -> i32 {
     };
     let _ = writeln!(report.out, "chappe doctor");
     commands(&mut report, env);
+    waiter::check(&mut report, env);
     report.heading("Tokens");
     let token_ok = agent_token(&mut report, env);
     other_tokens(&mut report, env);
