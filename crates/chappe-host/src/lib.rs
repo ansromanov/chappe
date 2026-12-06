@@ -104,13 +104,14 @@ impl Config {
 
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
         let get = |k: &str| get(k).filter(|v| !v.is_empty());
-        let home = get("HOME");
+        let home = get("HOME").or_else(|| get("USERPROFILE"));
         let token = match (get("CHAPPE_HOST_TOKEN"), get("CHAPPE_HOST_TOKEN_FILE")) {
             (Some(t), _) => t,
             (None, file) => {
                 let path = file
                     .or_else(|| {
                         get("XDG_CONFIG_HOME")
+                            .or_else(|| get("APPDATA"))
                             .map(|d| format!("{d}/chappe/host-token"))
                             .or_else(|| {
                                 home.as_ref()
@@ -326,6 +327,19 @@ mod tests {
             PathBuf::from("/home/u/.codex/thread-writer-locks")
         );
         assert_eq!(c.wake_timeout, Duration::from_secs(900));
+        // On Windows there is no HOME: the home is USERPROFILE, and the token is
+        // under %APPDATA%, as the agent's.
+        let c = config(Box::leak(Box::new([
+            ("APPDATA", d),
+            ("USERPROFILE", "/profile/u"),
+            ("CHAPPE_URL", "http://bus.invalid"),
+        ])))
+        .unwrap();
+        assert_eq!(c.token, "tok-from-file");
+        assert_eq!(
+            c.claude_sessions,
+            PathBuf::from("/profile/u/.claude/sessions")
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

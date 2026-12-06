@@ -1,0 +1,317 @@
+use super::*;
+
+const HOME: &str = "/Users/dev";
+
+#[test]
+fn variables_and_the_tilde_are_expanded_in_a_hook_command() {
+    let base = "/usr/bin:/bin";
+    assert_eq!(expand("~/bin", HOME, base), "/Users/dev/bin");
+    assert_eq!(expand("~other", HOME, base), "~other");
+    assert_eq!(
+        expand("$HOME/.local/bin:${HOME}/x:$PATH", HOME, base),
+        "/Users/dev/.local/bin:/Users/dev/x:/usr/bin:/bin"
+    );
+}
+
+#[test]
+fn a_hook_command_is_read_for_its_program_and_the_path_it_sets() {
+    let base = "/usr/bin:/bin";
+    assert_eq!(
+        parse_hook_command("chappe hook claude SessionStart", HOME, base),
+        Some(HookCall {
+            program: "chappe".into(),
+            path: None
+        })
+    );
+    assert_eq!(
+        parse_hook_command(
+            "PATH=$HOME/.local/bin:/opt/homebrew/bin:$PATH chappe hook claude SessionStart",
+            HOME,
+            base
+        ),
+        Some(HookCall {
+            program: "chappe".into(),
+            path: Some("/Users/dev/.local/bin:/opt/homebrew/bin:/usr/bin:/bin".into())
+        })
+    );
+    assert_eq!(
+        parse_hook_command(
+            r#"FOO=1 "$HOME/.local/bin/chappe" hook claude PostToolBatch"#,
+            HOME,
+            base
+        ),
+        Some(HookCall {
+            program: "/Users/dev/.local/bin/chappe".into(),
+            path: None
+        })
+    );
+    assert_eq!(parse_hook_command("PATH=/x", HOME, base), None);
+    assert_eq!(parse_hook_command("", HOME, base), None);
+}
+
+#[test]
+fn hooks_of_claude_code_are_found_in_a_settings_file() {
+    let text = r#"{"hooks": {
+        "SessionStart": [{"hooks": [{"type": "command", "command": "chappe hook claude SessionStart"}]}],
+        "PostToolBatch": [{"hooks": [{"type": "command", "command": "chappe hook claude PostToolBatch"},
+                                     {"type": "command", "command": "notify-send done"}]}],
+        "Stop": [{"hooks": [{"type": "command", "command": "chappe hook claude SessionStart"}]}]
+    }}"#;
+    assert_eq!(
+        {
+            let mut found = hook_commands_in(text);
+            found.sort();
+            found
+        },
+        [
+            "chappe hook claude PostToolBatch",
+            "chappe hook claude SessionStart"
+        ],
+        "other hooks are not ours and a repeated command is listed once"
+    );
+    assert!(hook_commands_in("not json").is_empty());
+    assert!(hook_commands_in("{}").is_empty());
+}
+
+fn temp_dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("doctor-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[cfg(unix)]
+fn executable(dir: &Path, name: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join(name);
+    std::fs::write(&p, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_is_found_in_the_first_directory_that_has_it_as_an_executable() {
+    let (a, b) = (temp_dir("find-a"), temp_dir("find-b"));
+    std::fs::write(a.join("chappe"), "not executable").unwrap();
+    let in_b = executable(&b, "chappe");
+    let path = format!("{}::{}", a.display(), b.display());
+    assert_eq!(find_in_path("chappe", &path, false), Some(in_b.clone()));
+    assert_eq!(
+        find_in_path("chappe", &a.display().to_string(), false),
+        None
+    );
+    assert_eq!(find_in_path("missing", &path, false), None);
+    assert_eq!(resolve_program(&in_b.display().to_string(), ""), Some(in_b));
+    assert_eq!(resolve_program("/nonexistent/chappe", &path), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_doctor_says_that_a_hook_cannot_find_the_command_and_which_hook_can() {
+    let home = temp_dir("home");
+    let bin = temp_dir("bin");
+    executable(&bin, "chappe");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    let settings = |command: &str| {
+        format!(
+            r#"{{"hooks": {{"SessionStart": [{{"hooks": [{{"type": "command", "command": "{command}"}}]}}]}}}}"#
+        )
+    };
+    let env = |home: &Path| {
+        let mut vars = std::collections::HashMap::new();
+        vars.insert("HOME".to_string(), home.display().to_string());
+        // What a hook of a session not started from a terminal has.
+        vars.insert("CHAPPE_DOCTOR_HOOK_PATH".into(), "/usr/bin:/bin".into());
+        vars.insert("PATH".into(), bin.display().to_string());
+        vars.insert("CHAPPE_TOKEN".into(), "x".repeat(40));
+        vars.insert("CHAPPE_URL".into(), "http://127.0.0.1:1".into());
+        Env {
+            vars,
+            cwd: Some(home.display().to_string()),
+        }
+    };
+    let doctor = |env: &Env| {
+        let mut out = Vec::new();
+        let code = run(env, &mut out);
+        (code, String::from_utf8(out).unwrap())
+    };
+
+    // The old template: bare `chappe`; the shell finds it, the hook does not.
+    std::fs::write(
+        home.join(".claude/settings.json"),
+        settings("chappe hook claude SessionStart"),
+    )
+    .unwrap();
+    let (code, text) = doctor(&env(&home));
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("FAIL  hook in ~/.claude/settings.json")
+            && text.contains("`chappe` is not found with PATH=/usr/bin:/bin"),
+        "{text}"
+    );
+    assert!(text.contains("chappe (PATH of a hook)"), "{text}");
+
+    // The new template: the command sets its own PATH.
+    std::fs::write(
+        home.join(".claude/settings.json"),
+        settings(&format!(
+            "PATH={}:$PATH chappe hook claude SessionStart",
+            bin.display()
+        )),
+    )
+    .unwrap();
+    let (_, text) = doctor(&env(&home));
+    assert!(
+        text.contains(&format!(
+            "ok    hook in ~/.claude/settings.json  {}/chappe",
+            bin.display()
+        )) || text.contains(&format!("{}/chappe", bin.display())),
+        "{text}"
+    );
+    assert!(!text.contains("FAIL  hook in"), "{text}");
+
+    // A full path needs no PATH at all.
+    std::fs::write(
+        home.join(".claude/settings.json"),
+        settings(&format!(
+            "{}/chappe hook claude SessionStart",
+            bin.display()
+        )),
+    )
+    .unwrap();
+    let (_, text) = doctor(&env(&home));
+    assert!(!text.contains("FAIL  hook in"), "{text}");
+}
+
+#[test]
+fn a_windows_path_is_split_on_semicolons_and_on_the_colons_git_bash_adds() {
+    assert_eq!(
+        path_dirs(
+            r"C:\Users\dev/.local/bin:/usr/bin:C:\Windows;C:\Users\dev\.cargo\bin",
+            true
+        ),
+        [
+            r"C:\Users\dev/.local/bin",
+            "/usr/bin",
+            r"C:\Windows",
+            r"C:\Users\dev\.cargo\bin"
+        ]
+    );
+    assert_eq!(path_dirs("/a::/b", false), ["/a", "/b"]);
+}
+
+/// A file a `PATH` search accepts: on Unix it also needs the execute bit.
+fn runnable(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join(name);
+    std::fs::write(&p, "x").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    p
+}
+
+#[test]
+fn on_windows_a_command_is_found_with_its_exe_extension() {
+    let bin = temp_dir("win-exe");
+    let exe = runnable(&bin, "chappe.exe");
+    let path = format!("/usr/bin;{}", bin.display());
+    assert_eq!(find_in_path("chappe", &path, true), Some(exe));
+    assert_eq!(find_in_path("chappe", &path, false), None);
+    assert_eq!(find_in_path("missing", &path, true), None);
+}
+
+#[test]
+fn the_settings_of_a_home_above_the_working_directory_are_read_once() {
+    let home = std::env::temp_dir().join("settings-once");
+    let env = Env {
+        vars: [("HOME".to_string(), home.display().to_string())].into(),
+        cwd: Some(home.join("projects").display().to_string()),
+    };
+    let files = settings_files(&env);
+    let user = home.join(".claude/settings.json");
+    assert_eq!(files.iter().filter(|f| **f == user).count(), 1, "{files:?}");
+}
+
+#[test]
+fn on_windows_a_hook_inherits_the_users_path() {
+    let env = |pairs: &[(&str, &str)]| Env {
+        vars: pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+        cwd: None,
+    };
+    let shell = env(&[("PATH", r"C:\Windows;C:\bin")]);
+    assert_eq!(bare_path(&shell, true), r"C:\Windows;C:\bin");
+    assert_eq!(bare_path(&shell, false), BARE_PATH);
+    let set = env(&[("PATH", r"C:\bin"), ("CHAPPE_DOCTOR_HOOK_PATH", "/x")]);
+    assert_eq!(bare_path(&set, true), "/x");
+}
+
+#[test]
+fn without_home_the_doctor_uses_userprofile_and_appdata() {
+    let profile = temp_dir("profile");
+    let appdata = temp_dir("appdata");
+    std::fs::create_dir_all(appdata.join("chappe")).unwrap();
+    std::fs::write(appdata.join("chappe/host-token"), "h".repeat(40)).unwrap();
+    std::fs::create_dir_all(profile.join(".claude")).unwrap();
+    std::fs::write(
+        profile.join(".claude/settings.json"),
+        r#"{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "PATH=$HOME/.local/bin:$PATH chappe hook claude SessionStart"}]}]}}"#,
+    )
+    .unwrap();
+    let mut vars = std::collections::HashMap::new();
+    vars.insert("USERPROFILE".to_string(), profile.display().to_string());
+    vars.insert("APPDATA".into(), appdata.display().to_string());
+    vars.insert("PATH".into(), String::new());
+    vars.insert("CHAPPE_DOCTOR_HOOK_PATH".into(), "/nonexistent".into());
+    let env = Env { vars, cwd: None };
+    let mut out = Vec::new();
+    run(&env, &mut out);
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("hook in ~/.claude/settings.json"), "{text}");
+    assert!(
+        text.contains(&format!("PATH={}/.local/bin:", profile.display())),
+        "{text}"
+    );
+    assert!(!text.contains("no place to look"), "{text}");
+    assert!(
+        text.contains(&format!("{}/chappe/host-token", appdata.display())),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_doctor_without_hooks_or_tokens_says_what_is_missing_and_never_prints_a_token() {
+    let home = temp_dir("bare");
+    let mut vars = std::collections::HashMap::new();
+    vars.insert("HOME".to_string(), home.display().to_string());
+    vars.insert("PATH".into(), String::new());
+    vars.insert("CHAPPE_DOCTOR_HOOK_PATH".into(), "/nonexistent".into());
+    let env = Env {
+        vars,
+        cwd: Some(home.display().to_string()),
+    };
+    let mut out = Vec::new();
+    let code = run(&env, &mut out);
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("no hook `chappe hook claude <Event>`"),
+        "{text}"
+    );
+    assert!(text.contains("FAIL  agent token"), "{text}");
+    assert!(
+        text.contains("host token") && text.contains("FAIL  service address"),
+        "{text}"
+    );
+    assert!(
+        text.contains("project of this directory")
+            && text.contains("CHAPPE_PROJECTS_ROOT is not set"),
+        "{text}"
+    );
+    assert!(text.contains("not working"), "{text}");
+}
