@@ -26,6 +26,7 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/topics", post(create_topic).get(list_topics))
         .route("/v1/messages", post(send_message))
         .route("/v1/inbox", post(read_inbox))
+        .route("/v1/wait", post(wait_for_wake))
         .route("/v1/host/status", get(host_status))
         .route("/v1/host/claim", post(host_claim))
         .route("/v1/host/wakes/{id}", post(host_report))
@@ -426,7 +427,7 @@ struct SentView {
     kind: &'static str,
     text: String,
     receivers: Vec<ReceiverView>,
-    /// For an ask: `requested`, `pending`, `limit`, `no_host` or `not_needed`.
+    /// For an ask: `requested`, `waiter`, `pending`, `limit`, `no_host` or `not_needed`.
     wake: Option<&'static str>,
     dry_run: bool,
     /// For an ask that only looks: earlier asks about the same and their answers.
@@ -588,6 +589,59 @@ async fn read_inbox(
         waiting: inbox.waiting,
         next_in_secs: inbox.next_in_secs,
     }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WaitRequest {
+    handle: String,
+    /// The first call of a waiter: the session's turn has just ended.
+    #[serde(default)]
+    start: bool,
+    /// Seconds to wait for something to wake the session (at most 25).
+    wait_secs: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct WaitView {
+    /// The messages to wake the session with; none when nothing came in time.
+    text: Option<String>,
+    message_ids: Vec<i64>,
+}
+
+/// The waiting read of the waiter of a session (`chappe hook claude Wait`).
+async fn wait_for_wake(
+    State(state): State<Shared>,
+    Authenticated(agent): Authenticated,
+    body: Result<Json<WaitRequest>, JsonRejection>,
+) -> Result<Json<WaitView>, ApiError> {
+    let Json(req) = body.map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.body_text()))?;
+    let wait = req.wait_secs.unwrap_or(0).min(25);
+    let mut start = req.start;
+    let mut waited = 0;
+    loop {
+        if let Some(woken) = state
+            .store
+            .wait_for_wake(&agent, &req.handle, start, now())?
+        {
+            for topic in woken.topics {
+                state.notify(topic);
+            }
+            return Ok(Json(WaitView {
+                text: Some(woken.text),
+                message_ids: woken.message_ids,
+            }));
+        }
+        if waited >= wait || *state.shutdown.borrow() {
+            return Ok(Json(WaitView {
+                text: None,
+                message_ids: vec![],
+            }));
+        }
+        start = false;
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        waited += 1;
+    }
 }
 
 /// The host daemon of a machine: a token named `<machine>.host`.

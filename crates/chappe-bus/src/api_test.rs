@@ -1103,3 +1103,41 @@ async fn a_notice_to_a_branch_says_whether_a_session_or_the_owner_got_it() {
     let (_, out) = post(&app, TOKEN_MAC, "/v1/messages", &notice(&author)).await;
     assert!(!out.contains("route"), "{out}");
 }
+
+#[tokio::test]
+async fn the_waiter_of_an_idle_session_gets_an_ask_over_http() {
+    let (app, _) = app();
+    let browser = register(&app, TOKEN, r#"{"roles":["browser"],"project":"demo"}"#).await;
+    let audio = register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo"}"#).await;
+    let start = format!(r#"{{"handle":"{audio}","start":true,"wait_secs":0}}"#);
+    let (status, out) = post(&app, TOKEN_MAC, "/v1/wait", &start).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out, r#"{"text":null,"message_ids":[]}"#);
+    let ask = format!(
+        r#"{{"handle":"{browser}","kind":"ask","to":"{audio}","what":"check the sound","why":"updated the driver","expect":"works or not","by":"30m"}}"#
+    );
+    let (status, sent) = post(&app, TOKEN, "/v1/messages", &ask).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert!(sent.contains(r#""wake":"waiter""#), "{sent}");
+    let poll = format!(r#"{{"handle":"{audio}","wait_secs":3}}"#);
+    let (status, out) = post(&app, TOKEN_MAC, "/v1/wait", &poll).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert!(out.contains("check the sound"), "{out}");
+    // Someone else's session, an unknown field, and a session that left.
+    let theirs = format!(r#"{{"handle":"{browser}","wait_secs":0}}"#);
+    assert_eq!(
+        post(&app, TOKEN_MAC, "/v1/wait", &theirs).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let odd = format!(r#"{{"handle":"{audio}","later":1}}"#);
+    assert_eq!(
+        post(&app, TOKEN_MAC, "/v1/wait", &odd).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let leave = format!("/v1/sessions/{audio}");
+    call(&app, api("DELETE", &leave, Some(TOKEN_MAC), None)).await;
+    assert_eq!(
+        post(&app, TOKEN_MAC, "/v1/wait", &poll).await.0,
+        StatusCode::GONE
+    );
+}
