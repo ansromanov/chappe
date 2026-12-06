@@ -58,6 +58,7 @@ fn the_report_of_a_sent_ask_says_what_became_of_the_wake() {
     );
     for (wake, says) in [
         ("requested", "the host of its machine was asked to wake it"),
+        ("waiter", "it gets this within seconds"),
         ("pending", "a wake is already on its way"),
         ("limit", "woken twice in the last hour"),
         ("no_host", "No host daemon is running on its machine"),

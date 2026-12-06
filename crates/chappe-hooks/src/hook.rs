@@ -12,18 +12,22 @@
 //! A hook must never get in the agent's way: whatever happens, it exits with 0
 //! and, if it has nothing to say, prints nothing. (A hook that exits with 2
 //! blocks the action it hooks.)
+//! The one exception is the waiter (`Wait`, see [`crate::waiter`]): it runs in
+//! the background as an `asyncRewake` hook, and its exit 2 is what wakes the session.
 
 use std::io::{Read, Write};
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
+pub use crate::waiter::{WaitLimits, wait};
 use crate::{Client, Env, Handle, InboxAnswer, InboxBody, RegisterBody, Reply, safe_name};
 /// `PostToolBatch` fires after every round of tool calls: ask the service at
 /// most this often.
 const MIN_GAP: Duration = Duration::from_secs(20);
 
-/// Runs one hook; the exit status is always 0.
+/// Runs one hook; the exit status is 0, except for the waiter (`Wait`), which
+/// exits with 2 to wake the session.
 pub fn run_hook(
     args: &[String],
     env: &Env,
@@ -42,6 +46,10 @@ pub fn run_hook(
     let mut text = String::new();
     let _ = input.take(1 << 20).read_to_string(&mut text);
     let payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    if event == "Wait" {
+        // The one hook that exits with 2: that is how it wakes the session.
+        return wait(env, &payload, &WaitLimits::default(), err);
+    }
     let Some(session_id) = payload["session_id"].as_str().filter(|s| safe_name(s)) else {
         return 0;
     };

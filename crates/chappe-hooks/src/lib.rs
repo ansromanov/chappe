@@ -7,6 +7,7 @@
 pub mod args;
 pub mod doctor;
 pub mod hook;
+pub mod waiter;
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -22,6 +23,7 @@ use client::*;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The environment `run` reads, so a test can supply its own.
+#[derive(Clone, Debug)]
 pub struct Env {
     pub vars: HashMap<String, String>,
     pub cwd: Option<String>,
@@ -400,6 +402,9 @@ fn sent_report(row: &SentRow, kind: &str) -> String {
         let wake = match row.wake.as_deref() {
             Some("requested") => {
                 "The session is idle: the host of its machine was asked to wake it.\n"
+            }
+            Some("waiter") => {
+                "The session is idle and waits for messages: it gets this within seconds.\n"
             }
             Some("pending") => {
                 "The session is idle: a wake is already on its way and will carry this too.\n"
