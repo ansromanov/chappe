@@ -10,9 +10,21 @@
 //! its hooks) moves `last_seen` past that, and the session is working again.
 
 use super::*;
+use crate::messaging::{close_unanswered, take_notes};
 
 /// A waiter that asked within this long is alive (it asks at least every 25 s).
 pub const WAITER_ALIVE: i64 = 90;
+
+/// Which call of a waiter this is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitCall {
+    /// The first call of a waiter: the session's turn has just ended.
+    Start,
+    /// A later request of the same waiter: it is still alive.
+    Poll,
+    /// Another look within the same request: nothing is written about the waiter.
+    Again,
+}
 
 /// What the waiter of an idle session hands to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,7 +45,7 @@ pub(crate) fn live_waiter(
 ) -> rusqlite::Result<Option<bool>> {
     let row: Option<(Option<i64>, Option<i64>, i64)> = conn
         .query_row(
-            "SELECT waiter_seen, idle_since, last_seen FROM sessions WHERE handle = ?1",
+            "SELECT waiter_seen, idle_since, last_seen FROM sessions WHERE handle = ?1 AND left_at IS NULL",
             [handle],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -64,14 +76,13 @@ fn wake_worthy(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<bo
 
 impl Store {
     /// One question of the waiter of `handle`: is there something to wake the
-    /// session with? `start` is the first question of a waiter, asked when the
-    /// session's turn has just ended. The messages handed over are delivered and
+    /// session with? See [`WaitCall`]. The messages handed over are delivered and
     /// the wake is counted.
     pub fn wait_for_wake(
         &self,
         agent: &Agent,
         handle: &str,
-        start: bool,
+        call: WaitCall,
         now: i64,
     ) -> Result<Option<Woken>, SessionError> {
         let conn = self.conn();
@@ -79,13 +90,13 @@ impl Store {
         if me.ended(now) {
             return Err(SessionError::Gone);
         }
-        if start {
+        if call == WaitCall::Start {
             conn.execute(
                 "UPDATE sessions SET last_seen = ?2, idle_since = ?2, waiter_seen = ?2, process_gone_at = NULL
                  WHERE handle = ?1",
                 params![handle, now],
             )?;
-        } else {
+        } else if call == WaitCall::Poll {
             conn.execute(
                 "UPDATE sessions SET waiter_seen = ?2 WHERE handle = ?1",
                 params![handle, now],
@@ -99,16 +110,18 @@ impl Store {
         if !wake_worthy(&conn, handle, now)? {
             return Ok(None);
         }
-        // A wake the host was asked for and has not done yet: the waiter does it.
-        let pending: Option<i64> = conn
+        // A wake the host is carrying out right now is left to it; one it was
+        // asked for and has not taken yet, the waiter does.
+        let wake: Option<(i64, String)> = conn
             .query_row(
-                "SELECT id FROM wakes WHERE handle = ?1 AND state IN ('pending', 'claimed') ORDER BY id LIMIT 1",
+                "SELECT id, state FROM wakes WHERE handle = ?1 AND state IN ('pending', 'claimed') ORDER BY id LIMIT 1",
                 [handle],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        match pending {
-            Some(id) => {
+        match wake {
+            Some((_, state)) if state == "claimed" => return Ok(None),
+            Some((id, _)) => {
                 conn.execute(
                     "UPDATE wakes SET state = 'done', note = 'by its waiter' WHERE id = ?1",
                     [id],
@@ -123,6 +136,8 @@ impl Store {
                 )?;
             }
         }
+        close_unanswered(&conn, handle, now)?;
+        let notes = take_notes(&conn, handle, now)?;
         let mut waiting = queued_for(&conn, handle)?;
         let mut topics = Vec::new();
         for item in &mut waiting {
@@ -141,9 +156,10 @@ impl Store {
             [handle],
         )?;
         Ok(Some(Woken {
-            text: waiting
+            text: notes
                 .iter()
-                .map(|i| i.rendered.as_str())
+                .map(String::as_str)
+                .chain(waiting.iter().map(|i| i.rendered.as_str()))
                 .collect::<Vec<_>>()
                 .join(SEPARATOR),
             message_ids: waiting.iter().map(|i| i.id).collect(),
@@ -153,5 +169,4 @@ impl Store {
 }
 
 #[cfg(test)]
-#[path = "waiter_test.rs"]
 mod tests;

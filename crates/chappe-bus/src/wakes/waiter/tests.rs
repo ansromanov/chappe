@@ -76,7 +76,12 @@ fn send(w: &World, o: Outgoing, now: i64) -> crate::messaging::Sent {
 }
 
 fn wait(w: &World, start: bool, now: i64) -> Option<Woken> {
-    w.s.wait_for_wake(&gm(), &w.idle, start, now).unwrap()
+    let call = if start {
+        WaitCall::Start
+    } else {
+        WaitCall::Poll
+    };
+    w.s.wait_for_wake(&gm(), &w.idle, call, now).unwrap()
 }
 
 fn queued(s: &Store, handle: &str) -> i64 {
@@ -256,12 +261,81 @@ fn a_waiting_read_is_a_sign_of_life_only_when_it_starts() {
 fn the_waiter_of_an_ended_or_foreign_session_is_refused() {
     let w = world();
     assert!(matches!(
-        w.s.wait_for_wake(&mac(), &w.idle, true, T0 + 1),
+        w.s.wait_for_wake(&mac(), &w.idle, WaitCall::Start, T0 + 1),
         Err(SessionError::Forbidden)
     ));
     w.s.leave(&gm(), &w.idle, T0 + 2).unwrap();
     assert!(matches!(
-        w.s.wait_for_wake(&gm(), &w.idle, true, T0 + 3),
+        w.s.wait_for_wake(&gm(), &w.idle, WaitCall::Start, T0 + 3),
         Err(SessionError::Gone)
     ));
+}
+
+#[test]
+fn a_wake_the_host_is_carrying_out_is_left_to_it() {
+    let w = world();
+    let t = T0 + 700;
+    w.s.host_is_up("host-a", t);
+    send(&w, ask(&w.other, &w.idle, "one"), t);
+    let host = agent("host-a", "host");
+    assert_eq!(w.s.claim_wakes(&host, t + 1).unwrap().len(), 1);
+    assert_eq!(wait(&w, true, t + 2), None, "not delivered twice");
+    assert_eq!(queued(&w.s, &w.idle), 1);
+    assert_eq!(wakes(&w.s), vec![(w.idle.clone(), "claimed".into(), None)]);
+}
+
+#[test]
+fn a_session_quiet_for_long_is_handed_to_the_host_even_with_a_waiter() {
+    let w = world();
+    let t = T0 + 30;
+    assert_eq!(wait(&w, true, t), None);
+    w.s.inbox(&gm(), &w.idle, t + 5).unwrap();
+    // The waiter keeps asking, but the session has said nothing for ten minutes
+    // (it waits on a permission prompt, say).
+    let later = t + 700;
+    assert_eq!(wait(&w, false, later), None);
+    w.s.host_is_up("host-a", later);
+    let sent = send(&w, ask(&w.other, &w.idle, "one"), later + 1);
+    assert_eq!(sent.wake, Some(WakeOutcome::Requested));
+}
+
+#[test]
+fn a_session_that_left_has_no_live_waiter() {
+    let w = world();
+    assert_eq!(wait(&w, true, T0 + 30), None);
+    w.s.leave(&gm(), &w.idle, T0 + 31).unwrap();
+    let conn = w.s.conn();
+    assert_eq!(live_waiter(&conn, &w.idle, T0 + 32).unwrap(), None);
+}
+
+#[test]
+fn a_checkpoint_in_the_same_second_as_the_start_makes_the_session_working() {
+    let w = world();
+    let t = T0 + 30;
+    assert_eq!(wait(&w, true, t), None);
+    w.s.inbox(&gm(), &w.idle, t).unwrap();
+    let sent = send(&w, ask(&w.other, &w.idle, "one"), t + 1);
+    assert_eq!(sent.wake, Some(WakeOutcome::NotNeeded));
+    assert_eq!(wait(&w, false, t + 2), None);
+}
+
+#[test]
+fn the_notes_of_the_service_come_with_the_wake() {
+    let w = world();
+    let t = T0 + 30;
+    w.s.conn()
+        .execute(
+            "INSERT INTO notes (handle, text, created_at) VALUES (?1, '[chappe] Not delivered: x', ?2)",
+            rusqlite::params![w.idle, t],
+        )
+        .unwrap();
+    assert_eq!(wait(&w, true, t), None);
+    send(&w, ask(&w.other, &w.idle, "one"), t + 1);
+    let woken = wait(&w, false, t + 2).unwrap();
+    assert!(
+        woken.text.starts_with("[chappe] Not delivered: x"),
+        "{}",
+        woken.text
+    );
+    assert!(woken.text.contains("one"));
 }

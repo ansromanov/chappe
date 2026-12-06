@@ -68,10 +68,16 @@ pub(crate) fn decide_wake(
     dry_run: bool,
 ) -> rusqlite::Result<WakeOutcome> {
     let handle = receiver.handle.as_str();
-    if let Some(idle) = waiter::live_waiter(conn, handle, now)? {
-        if !idle {
+    match waiter::live_waiter(conn, handle, now)? {
+        // Working: it reads the message at its next checkpoint. One that has
+        // been quiet for long is handed to the host daemon as before.
+        Some(false) if receiver.state(now) == State::Active => {
             return Ok(WakeOutcome::NotNeeded);
         }
+        Some(true) => {}
+        _ => return decide_host_wake(conn, receiver, now, dry_run),
+    }
+    {
         let pending = conn
             .query_row(
                 "SELECT 1 FROM wakes WHERE handle = ?1 AND state IN ('pending', 'claimed')",
@@ -83,8 +89,18 @@ pub(crate) fn decide_wake(
         if !pending && wakes_lately(conn, handle, now)? >= MAX_WAKES_PER_HOUR {
             return Ok(WakeOutcome::Limit);
         }
-        return Ok(WakeOutcome::Waiter);
+        Ok(WakeOutcome::Waiter)
     }
+}
+
+/// The wake of an idle receiver without a waiter, by its machine's host daemon.
+fn decide_host_wake(
+    conn: &Connection,
+    receiver: &Session,
+    now: i64,
+    dry_run: bool,
+) -> rusqlite::Result<WakeOutcome> {
+    let handle = receiver.handle.as_str();
     if receiver.state(now) == State::Active {
         return Ok(WakeOutcome::NotNeeded);
     }
@@ -489,7 +505,7 @@ fn job(id: i64, session: &Session, waiting: &[InboxItem]) -> WakeJob {
 }
 
 mod waiter;
-pub use waiter::Woken;
+pub use waiter::{WaitCall, Woken};
 
 #[cfg(test)]
 mod tests;

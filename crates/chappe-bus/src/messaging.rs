@@ -382,7 +382,7 @@ impl Store {
         }
         // Sending is a sign of life.
         conn.execute(
-            "UPDATE sessions SET last_seen = ?2, process_gone_at = NULL WHERE handle = ?1",
+            "UPDATE sessions SET last_seen = ?2, process_gone_at = NULL, idle_since = NULL WHERE handle = ?1",
             params![me.handle, now],
         )?;
         Ok(Sent {
@@ -428,7 +428,7 @@ impl Store {
             return Err(SessionError::Gone.into());
         }
         conn.execute(
-            "UPDATE sessions SET last_seen = ?2, process_gone_at = NULL WHERE handle = ?1",
+            "UPDATE sessions SET last_seen = ?2, process_gone_at = NULL, idle_since = NULL WHERE handle = ?1",
             params![handle, now],
         )?;
         expire_wakes(&conn, now)?;

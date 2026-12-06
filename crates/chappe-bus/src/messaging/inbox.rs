@@ -152,7 +152,7 @@ pub(crate) fn queued_for(conn: &Connection, handle: &str) -> rusqlite::Result<Ve
 /// Asks of `handle` whose time ran out without an answer are closed, once, and
 /// the sender finds one note about each in its inbox: silence of the other side
 /// is not left for the sender to guess. Only recent asks count.
-pub(super) fn close_unanswered(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<()> {
+pub(crate) fn close_unanswered(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare(
         "SELECT m.id, COALESCE(m.to_handle, m.target, '?'), m.reply_by,
                 COALESCE((SELECT d.state FROM deliveries d WHERE d.message_id = m.id LIMIT 1), 'queued')
@@ -193,7 +193,7 @@ pub(super) fn close_unanswered(conn: &Connection, handle: &str, now: i64) -> rus
 }
 
 /// The notes the service left for the session, marked as read.
-pub(super) fn take_notes(
+pub(crate) fn take_notes(
     conn: &Connection,
     handle: &str,
     now: i64,

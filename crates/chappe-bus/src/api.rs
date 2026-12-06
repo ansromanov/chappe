@@ -14,7 +14,7 @@ use crate::auth;
 use crate::messaging::{InboxItem, Outgoing, Receiver, SendError, Sent};
 use crate::registry::{Filter, NewSession, Session, SessionError, State as SessionState};
 use crate::store::{Agent, StoreError, now};
-use crate::wakes::{Finish, WakeJob};
+use crate::wakes::{Finish, WaitCall, WakeJob};
 use crate::web::{Shared, server_error};
 
 pub fn routes() -> Router<Shared> {
@@ -617,12 +617,16 @@ async fn wait_for_wake(
 ) -> Result<Json<WaitView>, ApiError> {
     let Json(req) = body.map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.body_text()))?;
     let wait = req.wait_secs.unwrap_or(0).min(25);
-    let mut start = req.start;
+    let mut call = if req.start {
+        WaitCall::Start
+    } else {
+        WaitCall::Poll
+    };
     let mut waited = 0;
     loop {
         if let Some(woken) = state
             .store
-            .wait_for_wake(&agent, &req.handle, start, now())?
+            .wait_for_wake(&agent, &req.handle, call, now())?
         {
             for topic in woken.topics {
                 state.notify(topic);
@@ -638,7 +642,7 @@ async fn wait_for_wake(
                 message_ids: vec![],
             }));
         }
-        start = false;
+        call = WaitCall::Again;
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         waited += 1;
     }
