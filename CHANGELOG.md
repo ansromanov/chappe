@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.0 (2026-12-06)
+
+### Bug fixes
+- **doctor:** Tell the truth on Windows about hook commands and tokens (#55)
+
+### Features
+- **bus:** Waiting read of a session's inbox for idle sessions (#57)
+- **hooks:** Wake idle Claude Code sessions with an asyncRewake waiter (#59)
+
 ## v0.2.1 (2026-12-05)
 
 ### Bug fixes
