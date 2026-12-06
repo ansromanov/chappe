@@ -6,6 +6,9 @@
 //! machine (`chappe-host`) asks for wakes over HTTP, does the waking with
 //! the tool's own command, and reports the outcome. A wake that is not done in
 //! two hours expires and the sender hears that it was not delivered.
+//!
+//! A session whose own waiter asks for messages (`waiter`, an `asyncRewake` hook
+//! of Claude Code) is woken through it instead, by the same rules.
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
@@ -40,6 +43,8 @@ pub enum WakeOutcome {
     Limit,
     /// No host daemon is running on its machine: the message waits in its queue.
     NoHost,
+    /// The session is idle and its waiter asks for messages: it gets this within seconds.
+    Waiter,
 }
 
 impl WakeOutcome {
@@ -50,6 +55,7 @@ impl WakeOutcome {
             WakeOutcome::Pending => "pending",
             WakeOutcome::Limit => "limit",
             WakeOutcome::NoHost => "no_host",
+            WakeOutcome::Waiter => "waiter",
         }
     }
 }
@@ -61,10 +67,43 @@ pub(crate) fn decide_wake(
     now: i64,
     dry_run: bool,
 ) -> rusqlite::Result<WakeOutcome> {
+    let handle = receiver.handle.as_str();
+    match waiter::live_waiter(conn, handle, now)? {
+        // Working: it reads the message at its next checkpoint. One that has
+        // been quiet for long is handed to the host daemon as before.
+        Some(false) if receiver.state(now) == State::Active => {
+            return Ok(WakeOutcome::NotNeeded);
+        }
+        Some(true) => {}
+        _ => return decide_host_wake(conn, receiver, now, dry_run),
+    }
+    {
+        let pending = conn
+            .query_row(
+                "SELECT 1 FROM wakes WHERE handle = ?1 AND state IN ('pending', 'claimed')",
+                [handle],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if !pending && wakes_lately(conn, handle, now)? >= MAX_WAKES_PER_HOUR {
+            return Ok(WakeOutcome::Limit);
+        }
+        Ok(WakeOutcome::Waiter)
+    }
+}
+
+/// The wake of an idle receiver without a waiter, by its machine's host daemon.
+fn decide_host_wake(
+    conn: &Connection,
+    receiver: &Session,
+    now: i64,
+    dry_run: bool,
+) -> rusqlite::Result<WakeOutcome> {
+    let handle = receiver.handle.as_str();
     if receiver.state(now) == State::Active {
         return Ok(WakeOutcome::NotNeeded);
     }
-    let handle = receiver.handle.as_str();
     let last_poll: Option<i64> = conn
         .query_row(
             "SELECT last_poll FROM hosts WHERE machine = ?1",
@@ -86,12 +125,7 @@ pub(crate) fn decide_wake(
     if waiting {
         return Ok(WakeOutcome::Pending);
     }
-    let lately: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM wakes WHERE handle = ?1 AND created_at > ?2 AND state IN ('pending', 'claimed', 'done')",
-        params![handle, now - 3600],
-        |r| r.get(0),
-    )?;
-    if lately >= MAX_WAKES_PER_HOUR {
+    if wakes_lately(conn, handle, now)? >= MAX_WAKES_PER_HOUR {
         return Ok(WakeOutcome::Limit);
     }
     if !dry_run {
@@ -101,6 +135,15 @@ pub(crate) fn decide_wake(
         )?;
     }
     Ok(WakeOutcome::Requested)
+}
+
+/// Wakes of `handle` in the last hour, done or on their way.
+fn wakes_lately(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM wakes WHERE handle = ?1 AND created_at > ?2 AND state IN ('pending', 'claimed', 'done')",
+        params![handle, now - 3600],
+        |r| r.get(0),
+    )
 }
 
 /// Whether a session needs waking was decided once, when the ask reached it. A
@@ -460,6 +503,9 @@ fn job(id: i64, session: &Session, waiting: &[InboxItem]) -> WakeJob {
         message_ids: waiting.iter().map(|i| i.id).collect(),
     }
 }
+
+mod waiter;
+pub use waiter::{WaitCall, Woken};
 
 #[cfg(test)]
 mod tests;

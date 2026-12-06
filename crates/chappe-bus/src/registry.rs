@@ -458,7 +458,7 @@ impl Store {
         }
         let before = session.state(now);
         conn.execute(
-            "UPDATE sessions SET last_seen = ?2, process_gone_at = NULL WHERE handle = ?1",
+            "UPDATE sessions SET last_seen = ?2, process_gone_at = NULL, idle_since = NULL WHERE handle = ?1",
             params![handle, now],
         )?;
         Ok(before)

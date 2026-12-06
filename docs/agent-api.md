@@ -143,3 +143,32 @@ next checkpoint. Errors: `422` for a malformed address (`--to branch:<project>/<
 an ask; the other statuses as for any message.
 
 From the command line: `chappe notice --to branch:demo/feat/login --what ... --why ...`.
+
+## The waiter of an idle session: `POST /v1/wait`
+
+A waiting read for one session, made by its waiter (`chappe hook claude Wait`, an `asyncRewake`
+hook of Claude Code that starts when a turn ends). It returns as soon as there is something to
+wake the session with, or after `wait_secs` (at most 25) with nothing.
+
+```json
+{"handle": "dev-3c4d", "start": true, "wait_secs": 25}
+```
+
+`start` marks the first call of a waiter: the session's turn has just ended, so the session is
+idle from now (and this counts as a sign of life). Later calls of the same waiter leave it out.
+The session stays idle until one of its checkpoints reads the inbox (`POST /v1/inbox`); a
+working session gets its messages there, as before.
+
+```json
+{"text": "[chappe] From dev-1a2b ...", "message_ids": [41]}
+```
+
+`text` is `null` when nothing came. Only what wakes through the host daemon wakes here too: an
+ask, or the answer to an ask sent with `--wait`; a notice waits for the next checkpoint. When
+something wakes, every message waiting for the session is handed over and marked delivered, at
+once (the five-minute interval of the inbox does not apply), and the wake counts towards the
+session's two wakes an hour. While a session has a live waiter (one that asked in the last 90
+seconds), the host daemon is never asked to wake it, and the sender of an ask gets
+`"wake": "waiter"` (idle, it gets the ask within seconds), `"not_needed"` (working, it reads the
+ask at its next checkpoint) or `"limit"`. Errors: `403` for another machine's session, `410` for
+a session that has ended, `422` for a malformed body.

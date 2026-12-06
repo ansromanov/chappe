@@ -376,3 +376,30 @@ fn the_steward_column_is_added_and_no_old_session_becomes_a_steward() {
         .unwrap();
     assert_eq!(index, 1, "the hourly ceiling has its index");
 }
+
+#[test]
+fn the_waiter_columns_are_added_and_old_sessions_have_no_waiter() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bus.db");
+    let before = MIGRATIONS.len() - 1;
+    {
+        let conn = old_database(&path, before);
+        conn.execute(
+            "INSERT INTO sessions (handle, machine, tool, roles, project, registered_at, last_seen)
+             VALUES ('dev-0a1b', 'host-a', 'claude', 'dev', 'demo', 1, 2)",
+            [],
+        )
+        .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.schema_version().unwrap(), MIGRATIONS.len());
+    let (last_seen, idle, waiter): (i64, Option<i64>, Option<i64>) = s
+        .conn()
+        .query_row(
+            "SELECT last_seen, idle_since, waiter_seen FROM sessions WHERE handle = 'dev-0a1b'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!((last_seen, idle, waiter), (2, None, None));
+}

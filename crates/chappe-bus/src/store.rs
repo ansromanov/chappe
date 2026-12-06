@@ -233,6 +233,13 @@ const MIGRATIONS: &[&str] = &[
     -- Keys name a pull request in lowercase now, as the forges compare them.
     UPDATE OR IGNORE steward_notices SET pull = lower(pull);
 ",
+    "
+    -- The waiter of a session (an asyncRewake hook of Claude Code): when it started,
+    -- that is when the session's turn ended, and when it last asked. The session is
+    -- idle while no checkpoint has moved last_seen past idle_since.
+    ALTER TABLE sessions ADD COLUMN idle_since INTEGER;
+    ALTER TABLE sessions ADD COLUMN waiter_seen INTEGER;
+",
 ];
 
 /// `last_used_at` is refreshed at most this often, so polling does not write.
