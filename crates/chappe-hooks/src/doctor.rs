@@ -89,12 +89,76 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
-/// Where `name` is found in the directories of `path` (separated by `:`).
-fn find_in_path(name: &str, path: &str) -> Option<PathBuf> {
-    path.split(':')
-        .filter(|dir| !dir.is_empty())
-        .map(|dir| Path::new(dir).join(name))
+/// The directories of a `PATH` value. On Unix they are separated by `:`; on Windows
+/// by `;`, but a hook command run by Git Bash puts `:`-separated parts in front, so
+/// a `:` separates there too unless it follows a drive letter (`C:`).
+fn path_dirs(path: &str, windows: bool) -> Vec<String> {
+    let (mut dirs, mut dir) = (Vec::new(), String::new());
+    for c in path.chars() {
+        let drive = windows
+            && c == ':'
+            && dir.trim_start_matches('"').len() == 1
+            && dir.ends_with(|d: char| d.is_ascii_alphabetic());
+        if c == ';' && windows || c == ':' && !drive {
+            dirs.push(std::mem::take(&mut dir));
+        } else {
+            dir.push(c);
+        }
+    }
+    dirs.push(dir);
+    // Windows allows a quoted entry: `"C:\Program Files\x"`; Git Bash writes
+    // `C:\x` as `/c/x`.
+    for d in &mut dirs {
+        if windows && d.len() > 1 && d.starts_with('"') && d.ends_with('"') {
+            *d = d[1..d.len() - 1].to_string();
+        }
+        let b = d.as_bytes();
+        if windows
+            && b.len() >= 2
+            && b[0] == b'/'
+            && b[1].is_ascii_alphabetic()
+            && (b.len() == 2 || b[2] == b'/')
+        {
+            *d = format!(
+                "{}:/{}",
+                (b[1] as char).to_ascii_uppercase(),
+                d.get(3..).unwrap_or("")
+            );
+        }
+    }
+    dirs.retain(|d| !d.is_empty());
+    dirs
+}
+
+/// The names a program is run by: on Windows, without an extension, also as
+/// `name.exe` and the other extensions Windows (and Git Bash) runs.
+fn program_names(name: &str, windows: bool) -> Vec<String> {
+    if windows && Path::new(name).extension().is_none() {
+        std::iter::once(name.to_string())
+            .chain([".exe", ".cmd", ".bat", ".com"].map(|ext| format!("{name}{ext}")))
+            .collect()
+    } else {
+        vec![name.to_string()]
+    }
+}
+
+/// Where `name` is found in the directories of `path`.
+fn find_in_path(name: &str, path: &str, windows: bool) -> Option<PathBuf> {
+    let names = program_names(name, windows);
+    path_dirs(path, windows)
+        .iter()
+        .flat_map(|dir| names.iter().map(move |n| Path::new(dir).join(n)))
         .find(|candidate| is_executable(candidate))
+}
+
+/// The `PATH` a hook starts with: on Windows the hook inherits the user's `PATH`
+/// (Claude Code starts it through Git Bash), elsewhere a bare system `PATH`.
+fn bare_path(env: &Env, windows: bool) -> String {
+    match env.get("CHAPPE_DOCTOR_HOOK_PATH") {
+        Some(path) => path.to_string(),
+        None if windows => env.get("PATH").unwrap_or("").to_string(),
+        None => BARE_PATH.to_string(),
+    }
 }
 
 /// Words of a command line, with single and double quotes honoured. Enough for a
@@ -162,12 +226,14 @@ fn parse_hook_command(command: &str, home: &str, base: &str) -> Option<HookCall>
 
 /// The program of a hook as the hook finds it: a path as written, else the first
 /// match in `path`.
-fn resolve_program(program: &str, path: &str) -> Option<PathBuf> {
-    if program.contains('/') {
-        let p = PathBuf::from(program);
-        return is_executable(&p).then_some(p);
+fn resolve_program(program: &str, path: &str, windows: bool) -> Option<PathBuf> {
+    if program.contains('/') || windows && program.contains('\\') {
+        return program_names(program, windows)
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|p| is_executable(p));
     }
-    find_in_path(program, path)
+    find_in_path(program, path, windows)
 }
 
 /// The commands of the hooks of Claude Code that run `chappe hook claude`, in the
@@ -201,7 +267,7 @@ fn hook_commands_in(settings: &str) -> Vec<String> {
 /// and of every directory above it).
 fn settings_files(env: &Env) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    if let Some(home) = env.get("HOME") {
+    if let Some(home) = env.home() {
         files.push(Path::new(home).join(".claude/settings.json"));
     }
     let mut dir = env.cwd.as_deref().map(PathBuf::from);
@@ -210,13 +276,42 @@ fn settings_files(env: &Env) -> Vec<PathBuf> {
         files.push(d.join(".claude/settings.local.json"));
         dir = d.parent().map(Path::to_path_buf);
     }
+    // The home is usually above the working directory: read its settings once.
+    // Windows paths ignore case.
+    let key = |f: &PathBuf| {
+        let s = f.display().to_string().replace('\\', "/");
+        if cfg!(windows) {
+            s.to_ascii_lowercase()
+        } else {
+            s
+        }
+    };
+    let mut seen = Vec::new();
+    files.retain(|f| {
+        let k = key(f);
+        let new = !seen.contains(&k);
+        seen.push(k);
+        new
+    });
     files
 }
 
 fn shown(path: &Path, home: Option<&str>) -> String {
     let text = path.display().to_string();
-    match home.and_then(|h| text.strip_prefix(h)) {
-        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+    // ASCII case folding keeps byte offsets, so `rest` can be cut from `text`.
+    let same = |a: &str, b: &str| {
+        if cfg!(windows) {
+            a.eq_ignore_ascii_case(b)
+        } else {
+            a == b
+        }
+    };
+    let rest = home.and_then(|h| {
+        let head = text.get(..h.len())?;
+        same(head, h).then(|| &text[h.len()..])
+    });
+    match rest {
+        Some(rest) if rest.starts_with(['/', '\\']) => format!("~/{}", &rest[1..]),
         _ => text,
     }
 }
@@ -243,11 +338,8 @@ fn file_mode_warning(path: &Path) -> Option<String> {
 
 fn commands(report: &mut Report<'_>, env: &Env) {
     report.heading("Commands, as a hook of a session not started from a terminal sees them");
-    let home = env.get("HOME").unwrap_or("");
-    let bare = env
-        .get("CHAPPE_DOCTOR_HOOK_PATH")
-        .unwrap_or(BARE_PATH)
-        .to_string();
+    let home = env.home().unwrap_or("");
+    let bare = bare_path(env, cfg!(windows));
     let shell_path = env.get("PATH").unwrap_or("").to_string();
 
     // The hooks in the settings: the command each runs, and with which PATH.
@@ -266,15 +358,20 @@ fn commands(report: &mut Report<'_>, env: &Env) {
             if call.path.is_some() {
                 hook_path = search.clone();
             }
-            let label = format!("hook in {}", shown(&file, env.get("HOME")));
-            match resolve_program(&call.program, &search) {
+            let label = format!("hook in {}", shown(&file, env.home()));
+            match resolve_program(&call.program, &search, cfg!(windows)) {
                 Some(found) => report.line(Level::Ok, &label, &found.display().to_string()),
                 None => report.line(
                     Level::Fail,
                     &label,
                     &format!(
-                        "`{}` is not found with PATH={search}; the hook fails silently with \"command not found\". Use a hook command that sets PATH or gives the full path (adapters/claude/settings.json), or link the command into a directory of that PATH",
-                        call.program
+                        "`{}` is not found with PATH={search}; the hook fails silently with \"command not found\". {}",
+                        call.program,
+                        if cfg!(windows) {
+                            "Give the full path of chappe.exe in the hook, or add its directory to your user PATH and restart Claude Code"
+                        } else {
+                            "Use a hook command that sets PATH or gives the full path (adapters/claude/settings.json), or link the command into a directory of that PATH"
+                        }
                     ),
                 ),
             }
@@ -289,8 +386,8 @@ fn commands(report: &mut Report<'_>, env: &Env) {
     }
 
     for (name, needed_by_hooks) in COMMANDS {
-        let in_shell = find_in_path(name, &shell_path);
-        let for_hook = find_in_path(name, &hook_path);
+        let in_shell = find_in_path(name, &shell_path, cfg!(windows));
+        let for_hook = find_in_path(name, &hook_path, cfg!(windows));
         let label = format!("{name} (PATH of a hook)");
         match (&for_hook, &in_shell) {
             (Some(path), _) => report.line(Level::Ok, &label, &path.display().to_string()),
@@ -304,8 +401,13 @@ fn commands(report: &mut Report<'_>, env: &Env) {
                     level,
                     &label,
                     &format!(
-                        "not found with PATH={hook_path}; found in your shell at {}. A session not started from a terminal does not find it unless it is linked into one of those directories, for example `ln -s ~/.local/bin/chappe /usr/local/bin/chappe`",
-                        path.display()
+                        "not found with PATH={hook_path}; found in your shell at {}. {}",
+                        path.display(),
+                        if cfg!(windows) {
+                            "A session not started from a terminal does not find it unless its directory is in your user PATH (then restart Claude Code)"
+                        } else {
+                            "A session not started from a terminal does not find it unless it is linked into one of those directories, for example `ln -s ~/.local/bin/chappe /usr/local/bin/chappe`"
+                        }
                     ),
                 );
             }
@@ -372,14 +474,15 @@ fn agent_token(report: &mut Report<'_>, env: &Env) -> bool {
 
 /// The token of the host daemon: only whether it is there.
 fn other_tokens(report: &mut Report<'_>, env: &Env) {
-    let home = env.get("HOME");
+    // The rule of chappe-host: XDG_CONFIG_HOME, then %APPDATA% (Windows), then ~/.config.
     let host_file = env
         .get("CHAPPE_HOST_TOKEN_FILE")
         .map(str::to_string)
         .or_else(|| {
             env.get("XDG_CONFIG_HOME")
+                .or(env.get("APPDATA"))
                 .map(|d| format!("{d}/chappe/host-token"))
-                .or_else(|| home.map(|h| format!("{h}/.config/chappe/host-token")))
+                .or_else(|| env.home().map(|h| format!("{h}/.config/chappe/host-token")))
         });
     if env.get("CHAPPE_HOST_TOKEN").is_some() {
         report.line(Level::Ok, "host token", "CHAPPE_HOST_TOKEN");
@@ -396,7 +499,11 @@ fn other_tokens(report: &mut Report<'_>, env: &Env) {
                 "host token",
                 &format!("none in {file} (needed only where chappe-host runs)"),
             ),
-            None => report.line(Level::Warn, "host token", "no place to look (no HOME)"),
+            None => report.line(
+                Level::Warn,
+                "host token",
+                "no place to look (no HOME, USERPROFILE or APPDATA)",
+            ),
         }
     }
 }
@@ -554,219 +661,4 @@ pub fn run(env: &Env, out: &mut dyn Write) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const HOME: &str = "/Users/dev";
-
-    #[test]
-    fn variables_and_the_tilde_are_expanded_in_a_hook_command() {
-        let base = "/usr/bin:/bin";
-        assert_eq!(expand("~/bin", HOME, base), "/Users/dev/bin");
-        assert_eq!(expand("~other", HOME, base), "~other");
-        assert_eq!(
-            expand("$HOME/.local/bin:${HOME}/x:$PATH", HOME, base),
-            "/Users/dev/.local/bin:/Users/dev/x:/usr/bin:/bin"
-        );
-    }
-
-    #[test]
-    fn a_hook_command_is_read_for_its_program_and_the_path_it_sets() {
-        let base = "/usr/bin:/bin";
-        assert_eq!(
-            parse_hook_command("chappe hook claude SessionStart", HOME, base),
-            Some(HookCall {
-                program: "chappe".into(),
-                path: None
-            })
-        );
-        assert_eq!(
-            parse_hook_command(
-                "PATH=$HOME/.local/bin:/opt/homebrew/bin:$PATH chappe hook claude SessionStart",
-                HOME,
-                base
-            ),
-            Some(HookCall {
-                program: "chappe".into(),
-                path: Some("/Users/dev/.local/bin:/opt/homebrew/bin:/usr/bin:/bin".into())
-            })
-        );
-        assert_eq!(
-            parse_hook_command(
-                r#"FOO=1 "$HOME/.local/bin/chappe" hook claude PostToolBatch"#,
-                HOME,
-                base
-            ),
-            Some(HookCall {
-                program: "/Users/dev/.local/bin/chappe".into(),
-                path: None
-            })
-        );
-        assert_eq!(parse_hook_command("PATH=/x", HOME, base), None);
-        assert_eq!(parse_hook_command("", HOME, base), None);
-    }
-
-    #[test]
-    fn hooks_of_claude_code_are_found_in_a_settings_file() {
-        let text = r#"{"hooks": {
-            "SessionStart": [{"hooks": [{"type": "command", "command": "chappe hook claude SessionStart"}]}],
-            "PostToolBatch": [{"hooks": [{"type": "command", "command": "chappe hook claude PostToolBatch"},
-                                         {"type": "command", "command": "notify-send done"}]}],
-            "Stop": [{"hooks": [{"type": "command", "command": "chappe hook claude SessionStart"}]}]
-        }}"#;
-        assert_eq!(
-            {
-                let mut found = hook_commands_in(text);
-                found.sort();
-                found
-            },
-            [
-                "chappe hook claude PostToolBatch",
-                "chappe hook claude SessionStart"
-            ],
-            "other hooks are not ours and a repeated command is listed once"
-        );
-        assert!(hook_commands_in("not json").is_empty());
-        assert!(hook_commands_in("{}").is_empty());
-    }
-
-    fn temp_dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("doctor-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
-    #[cfg(unix)]
-    fn executable(dir: &Path, name: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        let p = dir.join(name);
-        std::fs::write(&p, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        p
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_command_is_found_in_the_first_directory_that_has_it_as_an_executable() {
-        let (a, b) = (temp_dir("find-a"), temp_dir("find-b"));
-        std::fs::write(a.join("chappe"), "not executable").unwrap();
-        let in_b = executable(&b, "chappe");
-        let path = format!("{}::{}", a.display(), b.display());
-        assert_eq!(find_in_path("chappe", &path), Some(in_b.clone()));
-        assert_eq!(find_in_path("chappe", &a.display().to_string()), None);
-        assert_eq!(find_in_path("missing", &path), None);
-        assert_eq!(resolve_program(&in_b.display().to_string(), ""), Some(in_b));
-        assert_eq!(resolve_program("/nonexistent/chappe", &path), None);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_doctor_says_that_a_hook_cannot_find_the_command_and_which_hook_can() {
-        let home = temp_dir("home");
-        let bin = temp_dir("bin");
-        executable(&bin, "chappe");
-        std::fs::create_dir_all(home.join(".claude")).unwrap();
-        let settings = |command: &str| {
-            format!(
-                r#"{{"hooks": {{"SessionStart": [{{"hooks": [{{"type": "command", "command": "{command}"}}]}}]}}}}"#
-            )
-        };
-        let env = |home: &Path| {
-            let mut vars = std::collections::HashMap::new();
-            vars.insert("HOME".to_string(), home.display().to_string());
-            // What a hook of a session not started from a terminal has.
-            vars.insert("CHAPPE_DOCTOR_HOOK_PATH".into(), "/usr/bin:/bin".into());
-            vars.insert("PATH".into(), bin.display().to_string());
-            vars.insert("CHAPPE_TOKEN".into(), "x".repeat(40));
-            vars.insert("CHAPPE_URL".into(), "http://127.0.0.1:1".into());
-            Env {
-                vars,
-                cwd: Some(home.display().to_string()),
-            }
-        };
-        let doctor = |env: &Env| {
-            let mut out = Vec::new();
-            let code = run(env, &mut out);
-            (code, String::from_utf8(out).unwrap())
-        };
-
-        // The old template: bare `chappe`; the shell finds it, the hook does not.
-        std::fs::write(
-            home.join(".claude/settings.json"),
-            settings("chappe hook claude SessionStart"),
-        )
-        .unwrap();
-        let (code, text) = doctor(&env(&home));
-        assert_eq!(code, 1, "{text}");
-        assert!(
-            text.contains("FAIL  hook in ~/.claude/settings.json")
-                && text.contains("`chappe` is not found with PATH=/usr/bin:/bin"),
-            "{text}"
-        );
-        assert!(text.contains("chappe (PATH of a hook)"), "{text}");
-
-        // The new template: the command sets its own PATH.
-        std::fs::write(
-            home.join(".claude/settings.json"),
-            settings(&format!(
-                "PATH={}:$PATH chappe hook claude SessionStart",
-                bin.display()
-            )),
-        )
-        .unwrap();
-        let (_, text) = doctor(&env(&home));
-        assert!(
-            text.contains(&format!(
-                "ok    hook in ~/.claude/settings.json  {}/chappe",
-                bin.display()
-            )) || text.contains(&format!("{}/chappe", bin.display())),
-            "{text}"
-        );
-        assert!(!text.contains("FAIL  hook in"), "{text}");
-
-        // A full path needs no PATH at all.
-        std::fs::write(
-            home.join(".claude/settings.json"),
-            settings(&format!(
-                "{}/chappe hook claude SessionStart",
-                bin.display()
-            )),
-        )
-        .unwrap();
-        let (_, text) = doctor(&env(&home));
-        assert!(!text.contains("FAIL  hook in"), "{text}");
-    }
-
-    #[test]
-    fn the_doctor_without_hooks_or_tokens_says_what_is_missing_and_never_prints_a_token() {
-        let home = temp_dir("bare");
-        let mut vars = std::collections::HashMap::new();
-        vars.insert("HOME".to_string(), home.display().to_string());
-        vars.insert("PATH".into(), String::new());
-        vars.insert("CHAPPE_DOCTOR_HOOK_PATH".into(), "/nonexistent".into());
-        let env = Env {
-            vars,
-            cwd: Some(home.display().to_string()),
-        };
-        let mut out = Vec::new();
-        let code = run(&env, &mut out);
-        let text = String::from_utf8(out).unwrap();
-        assert_eq!(code, 1, "{text}");
-        assert!(
-            text.contains("no hook `chappe hook claude <Event>`"),
-            "{text}"
-        );
-        assert!(text.contains("FAIL  agent token"), "{text}");
-        assert!(
-            text.contains("host token") && text.contains("FAIL  service address"),
-            "{text}"
-        );
-        assert!(
-            text.contains("project of this directory")
-                && text.contains("CHAPPE_PROJECTS_ROOT is not set"),
-            "{text}"
-        );
-        assert!(text.contains("not working"), "{text}");
-    }
-}
+mod tests;

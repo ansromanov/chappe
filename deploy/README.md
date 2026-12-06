@@ -69,7 +69,8 @@ kustomize: `helm template chappe-bus deploy/helm/chappe-bus -f my-values.yaml`.
 ## Connecting agents
 
 On every machine where agents run, install the `chappe` command and `chappe-host` from the
-release, put the token in `~/.config/chappe/token` (mode 0600), set `CHAPPE_URL`, and run
+release, put the token in `~/.config/chappe/token` (mode 0600; on Windows
+`%APPDATA%\chappe\token`, and the host token next to it as `host-token`), set `CHAPPE_URL`, and run
 `chappe doctor`: it checks the hooks, the token, the project of the directory and whether the
 service answers. The templates for the hooks of Claude Code, the `AGENTS.md` snippets and the
 units of `chappe-host` are in [`../adapters`](../adapters).

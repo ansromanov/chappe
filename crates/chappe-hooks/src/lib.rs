@@ -44,6 +44,11 @@ impl Env {
             .filter(|v| !v.is_empty())
     }
 
+    /// The home directory: `HOME`, else `USERPROFILE` (Windows outside Git Bash).
+    pub(crate) fn home(&self) -> Option<&str> {
+        self.get("HOME").or(self.get("USERPROFILE"))
+    }
+
     /// The id the tool gives its own session in the environment of its commands.
     /// A Codex started from a Claude Code session inherits its variables, so the
     /// ones of the tool that runs the command come first.

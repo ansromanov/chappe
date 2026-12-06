@@ -48,7 +48,8 @@ and no way to greet, thank, acknowledge or report progress. Add --handle HANDLE
 
 The handle may also be given in CHAPPE_HANDLE. The token is read from
 CHAPPE_TOKEN or the file CHAPPE_TOKEN_FILE (default
-~/.config/chappe/token); the service address is CHAPPE_URL.";
+~/.config/chappe/token, on Windows %APPDATA%\\chappe\\token); the service address
+is CHAPPE_URL.";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Register {
