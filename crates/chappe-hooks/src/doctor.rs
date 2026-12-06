@@ -97,8 +97,8 @@ fn path_dirs(path: &str, windows: bool) -> Vec<String> {
     for c in path.chars() {
         let drive = windows
             && c == ':'
-            && dir.len() == 1
-            && dir.starts_with(|d: char| d.is_ascii_alphabetic());
+            && dir.trim_start_matches('"').len() == 1
+            && dir.ends_with(|d: char| d.is_ascii_alphabetic());
         if c == ';' && windows || c == ':' && !drive {
             dirs.push(std::mem::take(&mut dir));
         } else {
@@ -106,20 +106,31 @@ fn path_dirs(path: &str, windows: bool) -> Vec<String> {
         }
     }
     dirs.push(dir);
+    // Windows allows a quoted entry: `"C:\Program Files\x"`.
+    for d in &mut dirs {
+        if windows && d.len() > 1 && d.starts_with('"') && d.ends_with('"') {
+            *d = d[1..d.len() - 1].to_string();
+        }
+    }
     dirs.retain(|d| !d.is_empty());
     dirs
 }
 
-/// Where `name` is found in the directories of `path`; on Windows also as
-/// `name.exe` and the other extensions Windows runs.
-fn find_in_path(name: &str, path: &str, windows: bool) -> Option<PathBuf> {
-    let names: Vec<String> = if windows && Path::new(name).extension().is_none() {
+/// The names a program is run by: on Windows, without an extension, also as
+/// `name.exe` and the other extensions Windows (and Git Bash) runs.
+fn program_names(name: &str, windows: bool) -> Vec<String> {
+    if windows && Path::new(name).extension().is_none() {
         std::iter::once(name.to_string())
             .chain([".exe", ".cmd", ".bat", ".com"].map(|ext| format!("{name}{ext}")))
             .collect()
     } else {
         vec![name.to_string()]
-    };
+    }
+}
+
+/// Where `name` is found in the directories of `path`.
+fn find_in_path(name: &str, path: &str, windows: bool) -> Option<PathBuf> {
+    let names = program_names(name, windows);
     path_dirs(path, windows)
         .iter()
         .flat_map(|dir| names.iter().map(move |n| Path::new(dir).join(n)))
@@ -201,12 +212,14 @@ fn parse_hook_command(command: &str, home: &str, base: &str) -> Option<HookCall>
 
 /// The program of a hook as the hook finds it: a path as written, else the first
 /// match in `path`.
-fn resolve_program(program: &str, path: &str) -> Option<PathBuf> {
-    if program.contains('/') || cfg!(windows) && program.contains('\\') {
-        let p = PathBuf::from(program);
-        return is_executable(&p).then_some(p);
+fn resolve_program(program: &str, path: &str, windows: bool) -> Option<PathBuf> {
+    if program.contains('/') || windows && program.contains('\\') {
+        return program_names(program, windows)
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|p| is_executable(p));
     }
-    find_in_path(program, path, cfg!(windows))
+    find_in_path(program, path, windows)
 }
 
 /// The commands of the hooks of Claude Code that run `chappe hook claude`, in the
@@ -310,7 +323,7 @@ fn commands(report: &mut Report<'_>, env: &Env) {
                 hook_path = search.clone();
             }
             let label = format!("hook in {}", shown(&file, env.home()));
-            match resolve_program(&call.program, &search) {
+            match resolve_program(&call.program, &search, cfg!(windows)) {
                 Some(found) => report.line(Level::Ok, &label, &found.display().to_string()),
                 None => report.line(
                     Level::Fail,
@@ -602,5 +615,4 @@ pub fn run(env: &Env, out: &mut dyn Write) -> i32 {
 }
 
 #[cfg(test)]
-#[path = "doctor_test.rs"]
 mod tests;

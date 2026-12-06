@@ -102,8 +102,11 @@ fn a_command_is_found_in_the_first_directory_that_has_it_as_an_executable() {
         None
     );
     assert_eq!(find_in_path("missing", &path, false), None);
-    assert_eq!(resolve_program(&in_b.display().to_string(), ""), Some(in_b));
-    assert_eq!(resolve_program("/nonexistent/chappe", &path), None);
+    assert_eq!(
+        resolve_program(&in_b.display().to_string(), "", false),
+        Some(in_b)
+    );
+    assert_eq!(resolve_program("/nonexistent/chappe", &path, false), None);
 }
 
 #[cfg(unix)]
@@ -198,6 +201,10 @@ fn a_windows_path_is_split_on_semicolons_and_on_the_colons_git_bash_adds() {
             r"C:\Users\dev\.cargo\bin"
         ]
     );
+    assert_eq!(
+        path_dirs(r#"C:\a;"C:\Program Files\x";D:\b"#, true),
+        [r"C:\a", r"C:\Program Files\x", r"D:\b"]
+    );
     assert_eq!(path_dirs("/a::/b", false), ["/a", "/b"]);
 }
 
@@ -218,7 +225,11 @@ fn on_windows_a_command_is_found_with_its_exe_extension() {
     let bin = temp_dir("win-exe");
     let exe = runnable(&bin, "chappe.exe");
     let path = format!("/usr/bin;{}", bin.display());
-    assert_eq!(find_in_path("chappe", &path, true), Some(exe));
+    assert_eq!(find_in_path("chappe", &path, true), Some(exe.clone()));
+    // A hook that names the program by path runs it the same way.
+    let by_path = bin.join("chappe").display().to_string();
+    assert_eq!(resolve_program(&by_path, "", true), Some(exe));
+    assert_eq!(resolve_program(&by_path, "", false), None);
     assert_eq!(find_in_path("chappe", &path, false), None);
     assert_eq!(find_in_path("missing", &path, true), None);
 }
