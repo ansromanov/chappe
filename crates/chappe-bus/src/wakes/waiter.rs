@@ -12,8 +12,9 @@
 use super::*;
 use crate::messaging::{close_unanswered, take_notes};
 
-/// A waiter that asked within this long is alive (it asks at least every 25 s).
-pub const WAITER_ALIVE: i64 = 90;
+/// A waiter that asked within this long is alive (it asks at least every 25 s);
+/// after that an ask is handed to the host daemon.
+pub const WAITER_ALIVE: i64 = 45;
 
 /// Which call of a waiter this is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

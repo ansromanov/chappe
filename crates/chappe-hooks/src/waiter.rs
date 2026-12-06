@@ -12,7 +12,8 @@
 //!   starts one at every `Stop` and does not stop the older ones, so each waiter
 //!   writes its pid to `<state>/chappe/handles/waiter-<CLAUDE_PID>` and the
 //!   newest wins (`CLAUDE_PID` stays the same across `/clear`, the session id does not);
-//! - on Unix, when its parent is no longer `CLAUDE_PID` (Claude Code crashed);
+//! - on Unix, when it is handed to another parent, and on Linux when the process
+//!   `CLAUDE_PID` is gone (Claude Code crashed);
 //! - when the session is not registered, has ended, or the service does not know
 //!   the route (an older service);
 //! - at once when the owner set `CHAPPE_WAKE=off`.
@@ -73,22 +74,27 @@ struct Lock {
 }
 
 impl Lock {
-    fn take(env: &Env, session_id: &str) -> Lock {
-        let key = match env.get("CLAUDE_PID").filter(|p| safe_name(p)) {
-            Some(pid) => pid.to_string(),
-            None => format!("sid-{session_id}"),
+    fn take(env: &Env, session_id: &str, parent: Option<u32>) -> Lock {
+        // The Claude Code process; failing that the hook's parent (the session id
+        // changes on `/clear`, so it is the last resort).
+        let key = match (env.get("CLAUDE_PID").filter(|p| safe_name(p)), parent) {
+            (Some(pid), _) => pid.to_string(),
+            (None, Some(pid)) => pid.to_string(),
+            (None, None) => format!("sid-{session_id}"),
         };
         let me = std::process::id().to_string();
-        let path = env.handles_dir().map(|d| d.join(format!("waiter-{key}")));
         if let Some(dir) = env.handles_dir() {
             clear_stale_locks(&dir);
         }
-        if let Some(path) = &path {
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            let _ = std::fs::write(path, format!("{me}\n"));
-        }
+        // A lock that cannot be written is no lock: the waiter runs without one.
+        let path = env
+            .handles_dir()
+            .map(|d| d.join(format!("waiter-{key}")))
+            .filter(|path| {
+                path.parent()
+                    .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+                    && std::fs::write(path, format!("{me}\n")).is_ok()
+            });
         Lock { path, me }
     }
 
@@ -131,18 +137,38 @@ fn clear_stale_locks(dir: &std::path::Path) {
     }
 }
 
-/// Whether Claude Code, the parent of this hook, is gone (Unix only).
-fn orphaned(env: &Env) -> bool {
+/// The parent of this process (Claude Code, or a shell it runs the hook in).
+fn parent() -> Option<u32> {
     #[cfg(unix)]
-    {
-        env.get("CLAUDE_PID")
-            .and_then(|p| p.parse::<u32>().ok())
-            .is_some_and(|pid| std::os::unix::process::parent_id() != pid)
-    }
+    return Some(std::os::unix::process::parent_id());
     #[cfg(not(unix))]
-    {
-        let _ = env;
-        false
+    return None;
+}
+
+/// Whether Claude Code is gone: this process was handed to another parent (its
+/// parent died), or, on Linux, the process `CLAUDE_PID` no longer exists.
+fn orphaned(env: &Env, first_parent: Option<u32>) -> bool {
+    if first_parent.is_some() && parent() != first_parent {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(pid) = env.get("CLAUDE_PID").and_then(|p| p.parse::<u32>().ok()) {
+        return !std::path::Path::new(&format!("/proc/{pid}")).exists();
+    }
+    let _ = env;
+    false
+}
+
+/// Whether the hook marks the end of a turn, so the session is idle now: `Stop`,
+/// and a `SessionStart` of a new or cleared session. A `SessionStart` after a
+/// compaction (which may come in the middle of a turn) or a resume only keeps
+/// the waiter going.
+fn turn_ended(payload: &Value) -> bool {
+    match payload["hook_event_name"].as_str() {
+        Some("SessionStart") => {
+            matches!(payload["source"].as_str(), None | Some("startup" | "clear"))
+        }
+        _ => true,
     }
 }
 
@@ -161,7 +187,8 @@ pub fn wait(env: &Env, payload: &Value, limits: &WaitLimits, err: &mut dyn Write
         return 0;
     };
     let born = Instant::now();
-    let lock = Lock::take(env, session_id);
+    let first_parent = parent();
+    let lock = Lock::take(env, session_id, first_parent);
     // SessionStart registers the session in a hook that runs beside this one.
     let handle = loop {
         if let Some(h) = env.remembered_handle(session_id) {
@@ -173,9 +200,9 @@ pub fn wait(env: &Env, payload: &Value, limits: &WaitLimits, err: &mut dyn Write
         std::thread::sleep(Duration::from_millis(200));
     };
     let client = Client::with_timeout(&url, token, Duration::from_secs(limits.poll_secs + 15));
-    let mut start = true;
+    let mut start = turn_ended(payload);
     let mut backoff = Duration::from_secs(1);
-    while born.elapsed() < limits.lifetime && lock.mine() && !orphaned(env) {
+    while born.elapsed() < limits.lifetime && lock.mine() && !orphaned(env, first_parent) {
         let body = WaitBody {
             handle: &handle,
             start,

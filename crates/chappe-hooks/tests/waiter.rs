@@ -129,7 +129,14 @@ fn fast() -> WaitLimits {
 }
 
 fn run_wait(env: &Env, session_id: &str, limits: WaitLimits) -> (i32, String) {
-    let payload = json!({"session_id": session_id, "hook_event_name": "Stop"});
+    run_wait_on(
+        env,
+        json!({"session_id": session_id, "hook_event_name": "Stop"}),
+        limits,
+    )
+}
+
+fn run_wait_on(env: &Env, payload: serde_json::Value, limits: WaitLimits) -> (i32, String) {
     let mut err = Vec::new();
     let code = wait(env, &payload, &limits, &mut err);
     (code, String::from_utf8(err).unwrap())
@@ -301,7 +308,7 @@ fn an_unregistered_session_or_an_older_service_ends_the_waiter() {
     assert!(started.elapsed() < Duration::from_secs(3));
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn a_waiter_whose_claude_code_is_gone_ends() {
     let bus = Bus::start();
@@ -344,4 +351,138 @@ fn locks_left_by_waiters_that_were_killed_are_cleared() {
     assert_eq!(run_wait(&e, "sid-s", fast()), (0, String::new()));
     assert!(!stale.exists(), "older than any waiter can live");
     assert!(fresh.exists(), "a live waiter's lock is kept");
+}
+
+fn ask_from_mac(bus: &Bus, state: &StateDir, to: &str) -> String {
+    let mac = env(bus, MAC, state, &[("CLAUDE_CODE_SESSION_ID", "sid-mac")]);
+    let asker = register(&mac, "audio");
+    chappe(
+        &mac,
+        &[
+            "ask",
+            "--handle",
+            &asker,
+            "--to",
+            to,
+            "--what",
+            "check the sound",
+            "--why",
+            "new driver",
+            "--expect",
+            "works or not",
+            "--by",
+            "30m",
+            "--send",
+        ],
+    )
+    .1
+}
+
+#[test]
+fn a_waiter_started_by_a_compaction_does_not_mark_a_working_session_idle() {
+    let bus = Bus::start();
+    let state = StateDir::new("compact");
+    let e = env(&bus, DEVBOX, &state, &[("CLAUDE_CODE_SESSION_ID", "sid-c")]);
+    let me = register(&e, "browser");
+    let waiter = std::thread::spawn(move || {
+        let payload =
+            json!({"session_id": "sid-c", "hook_event_name": "SessionStart", "source": "compact"});
+        let limits = WaitLimits {
+            lifetime: Duration::from_secs(3),
+            ..fast()
+        };
+        run_wait_on(&e, payload, limits)
+    });
+    std::thread::sleep(Duration::from_millis(1200));
+    let mac_state = StateDir::new("compact-mac");
+    let sent = ask_from_mac(&bus, &mac_state, &me);
+    assert!(!sent.contains("within seconds"), "{sent}");
+    assert_eq!(
+        waiter.join().unwrap(),
+        (0, String::new()),
+        "left to the checkpoint"
+    );
+}
+
+#[test]
+fn a_waiter_whose_parent_is_a_shell_keeps_waiting() {
+    let bus = Bus::start();
+    let state = StateDir::new("shell");
+    // Claude Code is alive but is not the direct parent (a shell runs the hook).
+    let alive = std::process::id().to_string();
+    let e = env(
+        &bus,
+        DEVBOX,
+        &state,
+        &[("CLAUDE_CODE_SESSION_ID", "sid-sh"), ("CLAUDE_PID", &alive)],
+    );
+    register(&e, "browser");
+    let limits = WaitLimits {
+        lifetime: Duration::from_secs(2),
+        ..fast()
+    };
+    let started = Instant::now();
+    assert_eq!(run_wait(&e, "sid-sh", limits), (0, String::new()));
+    assert!(
+        started.elapsed() >= Duration::from_secs(2),
+        "it did not give up at once"
+    );
+}
+
+#[test]
+fn a_lock_that_cannot_be_written_does_not_stop_the_waiter() {
+    let bus = Bus::start();
+    let state = StateDir::new("rolock");
+    let e = env(
+        &bus,
+        DEVBOX,
+        &state,
+        &[
+            ("CLAUDE_CODE_SESSION_ID", "sid-ro"),
+            ("CLAUDE_PID", &claude_pid()),
+        ],
+    );
+    let me = register(&e, "browser");
+    // Something that is not a file sits where the lock goes.
+    let lock = state
+        .0
+        .join("chappe")
+        .join("handles")
+        .join(format!("waiter-{}", claude_pid()));
+    std::fs::create_dir_all(&lock).unwrap();
+    let waiter = std::thread::spawn(move || run_wait(&e, "sid-ro", fast()));
+    std::thread::sleep(Duration::from_millis(1500));
+    let mac_state = StateDir::new("rolock-mac");
+    ask_from_mac(&bus, &mac_state, &me);
+    let (code, err) = waiter.join().unwrap();
+    assert_eq!(code, 2, "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn without_claude_pid_the_lock_is_kept_per_parent_process() {
+    let bus = Bus::start();
+    let state = StateDir::new("noclaudepid");
+    let e = env(
+        &bus,
+        DEVBOX,
+        &state,
+        &[("CLAUDE_CODE_SESSION_ID", "sid-np")],
+    );
+    register(&e, "browser");
+    let waiter = std::thread::spawn(move || {
+        let limits = WaitLimits {
+            lifetime: Duration::from_secs(2),
+            ..fast()
+        };
+        run_wait(&e, "sid-np", limits)
+    });
+    std::thread::sleep(Duration::from_millis(800));
+    let lock = state
+        .0
+        .join("chappe")
+        .join("handles")
+        .join(format!("waiter-{}", claude_pid()));
+    assert!(lock.exists(), "keyed by the parent, not by the session id");
+    waiter.join().unwrap();
 }
