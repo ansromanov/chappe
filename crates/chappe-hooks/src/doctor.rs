@@ -106,10 +106,24 @@ fn path_dirs(path: &str, windows: bool) -> Vec<String> {
         }
     }
     dirs.push(dir);
-    // Windows allows a quoted entry: `"C:\Program Files\x"`.
+    // Windows allows a quoted entry: `"C:\Program Files\x"`; Git Bash writes
+    // `C:\x` as `/c/x`.
     for d in &mut dirs {
         if windows && d.len() > 1 && d.starts_with('"') && d.ends_with('"') {
             *d = d[1..d.len() - 1].to_string();
+        }
+        let b = d.as_bytes();
+        if windows
+            && b.len() >= 2
+            && b[0] == b'/'
+            && b[1].is_ascii_alphabetic()
+            && (b.len() == 2 || b[2] == b'/')
+        {
+            *d = format!(
+                "{}:/{}",
+                (b[1] as char).to_ascii_uppercase(),
+                d.get(3..).unwrap_or("")
+            );
         }
     }
     dirs.retain(|d| !d.is_empty());
@@ -263,10 +277,20 @@ fn settings_files(env: &Env) -> Vec<PathBuf> {
         dir = d.parent().map(Path::to_path_buf);
     }
     // The home is usually above the working directory: read its settings once.
+    // Windows paths ignore case.
+    let key = |f: &PathBuf| {
+        let s = f.display().to_string().replace('\\', "/");
+        if cfg!(windows) {
+            s.to_ascii_lowercase()
+        } else {
+            s
+        }
+    };
     let mut seen = Vec::new();
     files.retain(|f| {
-        let new = !seen.contains(f);
-        seen.push(f.clone());
+        let k = key(f);
+        let new = !seen.contains(&k);
+        seen.push(k);
         new
     });
     files
@@ -274,7 +298,19 @@ fn settings_files(env: &Env) -> Vec<PathBuf> {
 
 fn shown(path: &Path, home: Option<&str>) -> String {
     let text = path.display().to_string();
-    match home.and_then(|h| text.strip_prefix(h)) {
+    // ASCII case folding keeps byte offsets, so `rest` can be cut from `text`.
+    let same = |a: &str, b: &str| {
+        if cfg!(windows) {
+            a.eq_ignore_ascii_case(b)
+        } else {
+            a == b
+        }
+    };
+    let rest = home.and_then(|h| {
+        let head = text.get(..h.len())?;
+        same(head, h).then(|| &text[h.len()..])
+    });
+    match rest {
         Some(rest) if rest.starts_with(['/', '\\']) => format!("~/{}", &rest[1..]),
         _ => text,
     }
@@ -329,8 +365,13 @@ fn commands(report: &mut Report<'_>, env: &Env) {
                     Level::Fail,
                     &label,
                     &format!(
-                        "`{}` is not found with PATH={search}; the hook fails silently with \"command not found\". Use a hook command that sets PATH or gives the full path (adapters/claude/settings.json), or link the command into a directory of that PATH",
-                        call.program
+                        "`{}` is not found with PATH={search}; the hook fails silently with \"command not found\". {}",
+                        call.program,
+                        if cfg!(windows) {
+                            "Give the full path of chappe.exe in the hook, or add its directory to your user PATH and restart Claude Code"
+                        } else {
+                            "Use a hook command that sets PATH or gives the full path (adapters/claude/settings.json), or link the command into a directory of that PATH"
+                        }
                     ),
                 ),
             }
@@ -360,8 +401,13 @@ fn commands(report: &mut Report<'_>, env: &Env) {
                     level,
                     &label,
                     &format!(
-                        "not found with PATH={hook_path}; found in your shell at {}. A session not started from a terminal does not find it unless it is linked into one of those directories, for example `ln -s ~/.local/bin/chappe /usr/local/bin/chappe`",
-                        path.display()
+                        "not found with PATH={hook_path}; found in your shell at {}. {}",
+                        path.display(),
+                        if cfg!(windows) {
+                            "A session not started from a terminal does not find it unless its directory is in your user PATH (then restart Claude Code)"
+                        } else {
+                            "A session not started from a terminal does not find it unless it is linked into one of those directories, for example `ln -s ~/.local/bin/chappe /usr/local/bin/chappe`"
+                        }
                     ),
                 );
             }

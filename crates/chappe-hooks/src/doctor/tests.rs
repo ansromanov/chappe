@@ -205,6 +205,10 @@ fn a_windows_path_is_split_on_semicolons_and_on_the_colons_git_bash_adds() {
         path_dirs(r#"C:\a;"C:\Program Files\x";D:\b"#, true),
         [r"C:\a", r"C:\Program Files\x", r"D:\b"]
     );
+    assert_eq!(
+        path_dirs("/c/Users/dev/bin:/usr/bin;/d", true),
+        ["C:/Users/dev/bin", "/usr/bin", "D:/"]
+    );
     assert_eq!(path_dirs("/a::/b", false), ["/a", "/b"]);
 }
 
@@ -302,9 +306,10 @@ fn the_doctor_without_hooks_or_tokens_says_what_is_missing_and_never_prints_a_to
     vars.insert("HOME".to_string(), home.display().to_string());
     vars.insert("PATH".into(), String::new());
     vars.insert("CHAPPE_DOCTOR_HOOK_PATH".into(), "/nonexistent".into());
+    // Not the temp dir: on Windows it is under the real home, whose settings the walk would find.
     let env = Env {
         vars,
-        cwd: Some(home.display().to_string()),
+        cwd: Some("/nonexistent-doctor-cwd".into()),
     };
     let mut out = Vec::new();
     let code = run(&env, &mut out);
