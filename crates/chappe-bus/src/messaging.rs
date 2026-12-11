@@ -40,6 +40,9 @@ pub const MAX_PER_HOUR: i64 = 6;
 pub const MAX_ASKS_PER_HOUR: i64 = 3;
 /// Messages in one topic between two agents, counted from the last message of the owner.
 pub const MAX_PAIR: i64 = 4;
+/// Messages of agents in one topic, counted from the last message of the owner, after which the
+/// topic is paused: only the owner's message lifts it.
+pub const MAX_AGENT_RUN: i64 = 12;
 /// Announcements per sender and topic in a day. The design counts them per
 /// lease in the forge; until leases arrive (stage 4) this is the stand-in.
 pub const MAX_ANNOUNCE_PER_TOPIC: i64 = 2;
@@ -289,6 +292,11 @@ impl Store {
 
     /// Sends a message, or says why not. A dry run checks everything and names
     /// the receivers but stores nothing.
+    /// How many messages of agents the topic has had since the owner last wrote.
+    pub fn agent_run(&self, project: &str, topic: &str) -> Result<i64> {
+        Ok(route::agent_run(&self.conn(), project, topic)?)
+    }
+
     pub fn send(&self, agent: &Agent, o: Outgoing, now: i64) -> Result<Sent> {
         let kind = Kind::parse(&o.kind)
             .ok_or_else(|| SendError::Invalid(format!("unknown kind {:?}", o.kind)))?;

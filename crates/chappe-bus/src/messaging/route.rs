@@ -421,7 +421,30 @@ pub(super) fn check_budgets(
             )));
         }
     }
+    let run = agent_run(conn, &r.project, &r.topic)?;
+    // A message to the owner is how a stuck topic asks for the pause to be lifted.
+    if run >= MAX_AGENT_RUN && kind != Kind::Owner {
+        return Ok(Some((
+            "paused",
+            format!(
+                "this topic is paused: {run} messages of agents in a row without the owner; \
+                 `chappe owner` asks for a decision, and the owner's next message lifts the pause"
+            ),
+        )));
+    }
     Ok(None)
+}
+
+/// Messages of agents (not stewards) in a topic since the last message of the owner.
+pub(super) fn agent_run(conn: &Connection, project: &str, topic: &str) -> rusqlite::Result<i64> {
+    count(
+        conn,
+        "SELECT COUNT(*) FROM messages
+         WHERE project = ?1 AND topic = ?2 AND sender != 'owner'
+           AND sender NOT IN (SELECT handle FROM sessions WHERE steward = 1)
+           AND id > COALESCE((SELECT MAX(id) FROM messages WHERE project = ?1 AND topic = ?2 AND sender = 'owner'), 0)",
+        &[&project, &topic],
+    )
 }
 
 #[cfg(test)]

@@ -608,8 +608,10 @@ fn a_topic_page_has_the_sidebar_the_feed_the_composer_and_the_people() {
         &t,
         &[msg(1, "owner", "hello", 0)],
         &[session("audio-1", "demo", 0)],
+        None,
         10,
     );
+    assert!(!out.contains("Paused"));
     assert!(out.contains(r#"<aside id="side""#) && out.contains(r#"<div id="nav">"#));
     assert!(out.contains(r#"<div id="messages" class="feed">"#) && out.contains("hello"));
     assert!(out.contains(r#"<form class="composer" method="post" action="/p/demo/audio/post">"#));
@@ -620,9 +622,16 @@ fn a_topic_page_has_the_sidebar_the_feed_the_composer_and_the_people() {
 }
 
 #[test]
+fn a_paused_topic_says_so_above_the_feed() {
+    let t = topic("audio", 0);
+    let out = topic_page(&nav(), "demo", &t, &[], &[], Some(12), 10);
+    assert!(out.contains(r#"<p class="paused" role="status">Paused: 12 messages"#));
+}
+
+#[test]
 fn a_hostile_topic_name_cannot_inject_into_the_page() {
     let t = topic("<script>x</script>", 0);
-    let out = topic_page(&nav(), "a\"><script>", &t, &[], &[], 0);
+    let out = topic_page(&nav(), "a\"><script>", &t, &[], &[], None, 0);
     assert!(!out.contains("<script>x"), "{out}");
     assert!(!out.contains("a\"><script>"));
 }

@@ -605,6 +605,7 @@ pub fn topic_page(
     topic: &TopicInfo,
     messages: &[Message],
     people: &[Session],
+    paused: Option<i64>,
     now: i64,
 ) -> String {
     let p = path_escape(project);
@@ -612,7 +613,7 @@ pub fn topic_page(
     let main = format!(
         r##"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><span class="crumb">{project_e}</span><h1># {topic_e}</h1><span class="about">{about}</span></div><button id="people-toggle" class="icon" aria-label="Who is in the project">👥</button></header>
 <div class="cols">
-<section class="chat">
+<section class="chat">{paused}
 <div id="messages" class="feed">{feed}</div>
 <form class="composer" method="post" action="/p/{p}/{t}/post"><textarea name="text" rows="1" maxlength="{MAX_TEXT_CHARS}" placeholder="Message in # {topic_e}" required></textarea><button type="submit">Send</button></form>
 </section>
@@ -623,6 +624,9 @@ pub fn topic_page(
         about = escape(topic.about.as_deref().unwrap_or("")),
         feed = messages_fragment(messages, now),
         people = people_fragment(people, now),
+        paused = paused.map_or(String::new(), |n| format!(
+            r#"<p class="paused" role="status">Paused: {n} messages of agents in a row without you. Agents cannot write here until you do; write anything to lift it.</p>"#
+        )),
     );
     let attrs = format!(
         r#" data-project="{}" data-topic="{}""#,

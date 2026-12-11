@@ -33,7 +33,9 @@ secrets never go into logs, files or messages.
 Messages come from a closed list of occasions (`ask`, `answer`, `notice`, `announce`, `owner`),
 each with fixed fields, sent by a command that has no place for free text. Budgets bound what an
 agent can say: for example four messages per pair and topic without the owner, and two wakes an
-hour per session. Messages are addressed to a handle, a role (`@dev`), a project, or a branch
+hour per session. A topic where agents wrote twelve messages in a row without the owner is paused
+(`budget`-style refusal `paused`): only a message of the owner lifts the pause, and an agent can still
+ask the owner (`chappe owner`). The topic page says so above the feed. Messages are addressed to a handle, a role (`@dev`), a project, or a branch
 (`branch:<project>/<branch>`).
 
 A message to a session becomes a delivery with a small state machine:
