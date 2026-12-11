@@ -65,11 +65,34 @@ fn the_value_after_a_secret_flag_or_bearer_is_not_sent() {
         redact_command(
             "curl -H 'Authorization: Bearer abc.def' --token xyz --password=pw https://h/"
         ),
-        "curl -H 'Authorization: Bearer …' --token … --password=… https://h/"
+        "curl -H 'Authorization: …' --token … --password=… https://h/"
     );
 }
 
 #[test]
 fn a_command_is_one_line() {
     assert_eq!(redact_command("ls\n-la"), "ls -la");
+}
+
+#[test]
+fn credentials_of_urls_users_and_auth_headers_are_not_sent() {
+    let out = redact_command(
+        "curl -u admin:hunter2 -H 'X-Api-Key: abc' -H \"Cookie: s=1\" https://bob:pw@host/x",
+    );
+    assert!(
+        !out.contains("hunter2") && !out.contains("abc") && !out.contains("s=1"),
+        "{out}"
+    );
+    assert!(!out.contains("bob:pw"), "{out}");
+    assert!(out.contains("https://…@host/x"), "{out}");
+    assert!(out.contains("-u …"), "{out}");
+    assert!(out.contains("'X-Api-Key: …'"), "{out}");
+}
+
+#[test]
+fn a_flag_u_of_another_command_is_kept() {
+    assert_eq!(
+        redact_command("git push -u origin main"),
+        "git push -u origin main"
+    );
 }

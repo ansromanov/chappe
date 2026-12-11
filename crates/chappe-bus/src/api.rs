@@ -599,8 +599,8 @@ async fn read_inbox(
             .store
             .set_activity(&agent, &req.handle, activity, now())
         {
-            Ok(()) => state.notify("board".into()),
-            Err(SessionError::Invalid(_)) => {}
+            Ok(true) => state.notify("board".into()),
+            Ok(false) | Err(SessionError::Invalid(_)) => {}
             Err(e) => return Err(e.into()),
         }
     }

@@ -183,3 +183,17 @@ fn a_session_without_activity_has_none() {
     let handle = session(&store);
     assert!(store.activity(&handle).unwrap().is_none());
 }
+
+#[test]
+fn the_same_record_again_is_not_a_change() {
+    let store = Store::open_in_memory().unwrap();
+    let handle = session(&store);
+    let u = || update("Bash", Some("cargo test"), &["a.rs"]);
+    assert!(store.set_activity(&agent(), &handle, u(), T0 + 1).unwrap());
+    assert!(!store.set_activity(&agent(), &handle, u(), T0 + 2).unwrap());
+    assert!(
+        store
+            .set_activity(&agent(), &handle, update("Read", None, &[]), T0 + 3)
+            .unwrap()
+    );
+}

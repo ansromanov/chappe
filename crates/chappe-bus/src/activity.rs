@@ -149,14 +149,15 @@ fn merge(old: &[String], new: Vec<String>) -> Vec<String> {
 }
 
 impl Store {
-    /// Records what the session did, as its hook reports it.
+    /// Records what the session did, as its hook reports it. Says whether the tool, the
+    /// command or the paths changed (the time alone is not a change).
     pub fn set_activity(
         &self,
         agent: &Agent,
         handle: &str,
         update: ActivityUpdate,
         now: i64,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let turn_start = update.turn_start;
         let cleaned = clean(update)?;
         let conn = self.conn();
@@ -164,18 +165,22 @@ impl Store {
         if session.ended(now) {
             return Err(SessionError::Gone);
         }
+        let before = session.activity;
         let old = if turn_start {
             Vec::new()
         } else {
-            session.activity.map(|a| a.files).unwrap_or_default()
+            before.as_ref().map(|a| a.files.clone()).unwrap_or_default()
         };
         let files = merge(&old, cleaned.files);
+        let changed = before.as_ref().is_none_or(|a| {
+            a.tool != cleaned.tool || a.command != cleaned.command || a.files != files
+        });
         conn.execute(
             "UPDATE sessions SET activity_tool = ?2, activity_command = ?3, activity_files = ?4,
                                  activity_at = ?5 WHERE handle = ?1",
             params![handle, cleaned.tool, cleaned.command, files.join("\n"), now],
         )?;
-        Ok(())
+        Ok(changed)
     }
 
     /// The latest record of a session, if it ever reported one.

@@ -53,7 +53,7 @@ A session whose hook reported what it does also has `activity`, the latest recor
 
 `command` is a shell command cut to 80 characters, without the values of environment assignments and
 of secret flags (a command that holds a token is dropped); `files` are the paths edited in the current
-turn (at most 8, the latest). The output of a command is never sent. `chappe who` shows it in a
+turn (at most 8, the latest). The hook asks at most every 3 seconds, so a batch of tool calls right after another may not be reported. The output of a command is never sent. `chappe who` shows it in a
 `DOING` column (a record older than ten minutes is not shown), and so does the board.
 
 From the command line: `chappe who [--project P] [--role R] [--branch NAME]`.

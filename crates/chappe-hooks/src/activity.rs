@@ -111,15 +111,58 @@ fn secret_flag(word: &str) -> bool {
             .any(|k| w.contains(k))
 }
 
+/// A header whose value is a credential.
+fn secret_header(word: &str) -> bool {
+    let w = word.to_ascii_lowercase();
+    [
+        "authorization:",
+        "api-key:",
+        "apikey:",
+        "token:",
+        "cookie:",
+        "secret:",
+        "password:",
+    ]
+    .iter()
+    .any(|h| w.contains(h))
+        || w.contains("-key:")
+        || w.contains("-token:")
+}
+
+/// `scheme://user:pass@host` becomes `scheme://…@host`.
+fn hide_userinfo(word: &str) -> String {
+    if let Some(start) = word.find("://") {
+        let rest = &word[start + 3..];
+        let host_end = rest.find('/').unwrap_or(rest.len());
+        if let Some(at) = rest[..host_end].rfind('@') {
+            return format!("{}://…{}", &word[..start], &rest[at..]);
+        }
+    }
+    word.to_string()
+}
+
 /// The command on one line with the values of environment assignments, of flags that carry a
 /// secret and after `Bearer` replaced by `…`, cut to [`MAX_COMMAND`] characters.
 pub(crate) fn redact_command(command: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut hide_next = false;
-    for word in words(command) {
+    let all = words(command);
+    let fetcher = all
+        .first()
+        .is_some_and(|w| matches!(w.as_str(), "curl" | "wget" | "http" | "https" | "xh"));
+    for word in all {
         if hide_next {
             hide_next = false;
             out.push("…".into());
+            continue;
+        }
+        if let Some(colon) = word.find(':').filter(|_| secret_header(&word)) {
+            let quote = word.chars().next().filter(|c| matches!(c, '\'' | '"'));
+            out.push(format!(
+                "{} …{}",
+                &word[..=colon],
+                quote.map(String::from).unwrap_or_default()
+            ));
             continue;
         }
         if let Some(at) = word.to_ascii_lowercase().find("bearer ") {
@@ -140,8 +183,10 @@ pub(crate) fn redact_command(command: &str) -> String {
                 continue;
             }
         }
-        hide_next = secret_flag(&word) || word.eq_ignore_ascii_case("bearer");
-        out.push(word);
+        hide_next = secret_flag(&word)
+            || word.eq_ignore_ascii_case("bearer")
+            || (fetcher && matches!(word.as_str(), "-u" | "--user"));
+        out.push(hide_userinfo(&word));
     }
     let line = out.join(" ");
     if line.chars().count() <= MAX_COMMAND {
