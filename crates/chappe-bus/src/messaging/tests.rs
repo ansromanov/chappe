@@ -1444,3 +1444,35 @@ fn the_sweep_returns_a_lost_handover_to_the_queue() {
     assert_eq!(w.s.sweep_queue(T0 + 5 + HAND_LEASE).unwrap(), 1);
     assert_eq!(delivery_states(&w.s), vec!["queued"]);
 }
+
+#[test]
+fn an_ask_to_a_working_session_does_not_wait_for_the_interval_of_the_inbox() {
+    let w = world();
+    w.s.send(&gm(), announce(&w.browser, "first"), T0 + 1)
+        .unwrap();
+    assert_eq!(
+        w.s.inbox(&mac(), &w.audio, T0 + 2).unwrap().messages.len(),
+        1
+    );
+    w.s.send(&gm(), notice(&w.browser, "@audio", "second"), T0 + 10)
+        .unwrap();
+    w.s.send(&gm(), ask(&w.browser, "@audio", "need it now"), T0 + 11)
+        .unwrap();
+    let mid = w.s.inbox(&mac(), &w.audio, T0 + 100).unwrap();
+    assert_eq!(
+        mid.messages.len(),
+        1,
+        "the ask comes at the next checkpoint"
+    );
+    assert!(mid.messages[0].rendered.contains("need it now"));
+    assert_eq!(
+        (mid.waiting, mid.next_in_secs.is_some()),
+        (1, true),
+        "the notice still waits for the interval"
+    );
+    let later =
+        w.s.inbox(&mac(), &w.audio, T0 + 100 + INBOX_INTERVAL)
+            .unwrap();
+    assert_eq!(later.messages.len(), 1);
+    assert!(later.messages[0].rendered.contains("second"));
+}

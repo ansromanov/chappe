@@ -471,13 +471,22 @@ impl Store {
             [handle],
             |r| r.get(0),
         )?;
-        if let Some(last) = last.filter(|l| now - l < INBOX_INTERVAL) {
-            return Ok(Inbox {
-                messages: vec![],
-                waiting: waiting.len(),
-                next_in_secs: Some(last + INBOX_INTERVAL - now),
-                notes,
-            });
+        // Inside the interval only what is waiting for an answer comes at once: an ask,
+        // an answer, a message of the owner. Notices and announcements wait for it.
+        let held = last.filter(|l| now - l < INBOX_INTERVAL);
+        let mut waiting_back = 0;
+        if let Some(last) = held {
+            let before = waiting.len();
+            waiting.retain(|i| matches!(i.kind, Kind::Ask | Kind::Answer | Kind::Owner));
+            waiting_back = before - waiting.len();
+            if waiting.is_empty() {
+                return Ok(Inbox {
+                    messages: vec![],
+                    waiting: waiting_back,
+                    next_in_secs: Some(last + INBOX_INTERVAL - now),
+                    notes,
+                });
+            }
         }
         for item in &mut waiting {
             item.rendered = render(item);
@@ -488,8 +497,10 @@ impl Store {
         }
         Ok(Inbox {
             messages: waiting,
-            waiting: 0,
-            next_in_secs: None,
+            waiting: waiting_back,
+            next_in_secs: held
+                .map(|l| l + INBOX_INTERVAL - now)
+                .filter(|_| waiting_back > 0),
             notes,
         })
     }

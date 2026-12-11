@@ -24,7 +24,7 @@ pub use crate::waiter::{WaitLimits, wait};
 use crate::{Client, Env, Handle, InboxAnswer, InboxBody, RegisterBody, Reply, safe_name};
 /// `PostToolBatch` fires after every round of tool calls: ask the service at
 /// most this often.
-const MIN_GAP: Duration = Duration::from_secs(20);
+const MIN_GAP: Duration = Duration::from_secs(3);
 
 /// Runs one hook; the exit status is 0, except for the waiter (`Wait`), which
 /// exits with 2 to wake the session.

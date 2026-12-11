@@ -144,6 +144,14 @@ an ask; the other statuses as for any message.
 
 From the command line: `chappe notice --to branch:demo/feat/login --what ... --why ...`.
 
+## The checkpoint of a working session: `POST /v1/inbox`
+
+The `PostToolBatch` and `UserPromptSubmit` hooks of Claude Code call it, so a working session reads
+its messages in the middle of a turn, after the tool calls of that round (the hook asks at most every
+3 seconds). An ask, an answer or a message of the owner is handed over at once; notices and
+announcements wait for the five-minute interval of the inbox (`waiting` and `next_in_secs` say how
+many are held and for how long).
+
 ## The waiter of an idle session: `POST /v1/wait`
 
 A waiting read for one session, made by its waiter (`chappe hook claude Wait`, an `asyncRewake`
