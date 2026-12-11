@@ -1,8 +1,10 @@
-# ADR 0004: A PostgreSQL storage backend next to SQLite
+# ADR 0005: A PostgreSQL storage backend next to SQLite
 
-Status: proposed (2026-12). Issue: [#126](https://github.com/ansromanov/chappe/issues/126).
+Status: proposed (2026-12). Issue: [#126](https://github.com/ansromanov/chappe/issues/126). Builds on [ADR 0004](0004-storage-interface.md): it is written for the code *after* that refactor, where all SQL lives in the `storage` module.
 
 ## Context
+
+This ADR assumes the storage interface of ADR 0004. The numbers below describe the code *before* it; after it the same SQL sits in one module, which is what makes the choice below cheap.
 
 `chappe-bus` keeps everything in one SQLite file. That stays the right default for a single binary
 on a laptop. For a server deployment it ties the bus to one node's disk and leaves backups to a
@@ -39,7 +41,7 @@ What the code looks like today (measured, not guessed):
 
 **A `Db` facade, SQL written once.**
 
-- A module `db` defines the small surface the code actually uses: `execute`, `query_row`, `query_map`,
+- Inside `storage`, a module `db` defines the small surface the code actually uses: `execute`, `query_row`, `query_map`,
   `prepare`-style reuse, `transaction`, and a closed `Value` enum (`Integer`, `Text`, `Blob`, `Null`).
   Two implementations: `rusqlite` (as today) and the synchronous `postgres` crate. The choice is made
   once, from `CHAPPE_DB`: a value starting with `postgres://` or `postgresql://` is PostgreSQL,
