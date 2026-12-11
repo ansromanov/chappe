@@ -81,3 +81,8 @@ See [Forge webhooks](forges.md).
 | `crates/chappe-host` | The daemon and the adapters for Claude Code and Codex |
 | `adapters/` | Templates for tools and units for the daemon |
 | `deploy/` | systemd, launchd, Docker Compose, Helm chart |
+
+The owner can write free text to one session from its page (`/s/<handle>`, linked from the people
+column). Only that session gets it, at its next checkpoint, and an idle one is woken by its machine's
+host daemon under the wake rules of an ask. The page shows the conversation (the owner's messages
+and what the session sent to the owner) and what became of the wake.

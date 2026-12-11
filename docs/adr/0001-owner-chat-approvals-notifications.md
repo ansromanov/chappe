@@ -69,8 +69,8 @@ hand on a phone before the PR is merged. This is the first PR, since it changes 
 - The composer takes a target: this topic (default), a role, or a session. The text is free, stored as
   a message of the owner, delivered with the existing header that says it is not a permission.
 - Delivery is at the next checkpoint of a working session. For an **idle** session the page can ask the
-  host to wake it, the way an `ask` does (`waking.md`). The owner's wake is not counted in the agents'
-  budgets, but it is limited to one per target per minute so a double click does nothing twice.
+  host to wake it, the way an `ask` does (`waking.md`). It uses the same wake rules as an ask (two wakes an
+  hour per session), which protect the machine; the page says when the limit was hit.
 - Waking depends on the host of that machine; instant wake on Windows is
   [#79](https://github.com/ansromanov/chappe/issues/79). Until then the message waits for the next
   checkpoint and the page says so ("will be read when the session next works").

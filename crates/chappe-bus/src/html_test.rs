@@ -862,3 +862,22 @@ fn a_session_that_is_working_shows_what_it_does_in_the_people_column() {
         "{out}"
     );
 }
+
+#[test]
+fn the_people_column_links_to_the_conversation_with_a_session() {
+    let out = people_fragment(&[session("audio-1", "demo", 0)], 10);
+    assert!(out.contains(r#"<a href="/s/audio-1""#), "{out}");
+}
+
+#[test]
+fn the_page_of_a_session_has_the_conversation_a_composer_and_what_became_of_the_wake() {
+    let s = session("audio-1", "demo", 0);
+    let m = vec![msg(1, "owner", "hello", 0)];
+    let out = dm_page(&nav(), &s, &m, Some("requested"), 10);
+    assert!(out.contains("<h1>audio-1</h1>") && out.contains("hello"));
+    assert!(out.contains(r#"<form class="composer" method="post" action="/s/audio-1/post">"#));
+    assert!(out.contains("asked to wake it"), "{out}");
+    let none = dm_page(&nav(), &s, &[], None, 10);
+    assert!(!none.contains(r#"role="status""#));
+    assert!(none.contains("Nothing here yet"));
+}

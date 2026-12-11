@@ -429,6 +429,11 @@ impl Store {
         load(&conn, &handle)?.ok_or(SessionError::NotFound)
     }
 
+    /// One session by its handle, ended or not.
+    pub fn session(&self, handle: &str) -> Result<Option<Session>> {
+        Ok(load(&self.conn(), handle)?)
+    }
+
     /// Sets the name of the session (the tool's title for it changed). An empty
     /// name keeps the old one.
     pub fn set_name(&self, agent: &Agent, handle: &str, name: &str, now: i64) -> Result<()> {

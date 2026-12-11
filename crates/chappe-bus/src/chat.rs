@@ -331,18 +331,29 @@ impl Store {
         topic: &str,
         limit: usize,
     ) -> Result<Vec<Message>> {
+        self.messages_where("project = ?1 AND topic = ?2", &[&project, &topic], limit)
+    }
+
+    /// The last `limit` messages that match `cond` (SQL on `messages`, with `?1...` for `args`),
+    /// oldest first.
+    pub(crate) fn messages_where(
+        &self,
+        cond: &str,
+        args: &[&dyn rusqlite::ToSql],
+        limit: usize,
+    ) -> Result<Vec<Message>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare(&format!(
             "SELECT id, project, topic, sender, kind, text, created_at, target, sender_name,
                     (SELECT d.state FROM deliveries d WHERE d.message_id = x.id LIMIT 1),
                     (SELECT d.delivered_at FROM deliveries d WHERE d.message_id = x.id LIMIT 1),
                     (SELECT a.created_at FROM messages a WHERE a.answers = x.id LIMIT 1),
                     reply_by, answers
              FROM (
-                 SELECT * FROM messages WHERE project = ?1 AND topic = ?2 ORDER BY id DESC LIMIT ?3
-             ) x ORDER BY id",
-        )?;
-        let rows = stmt.query_map(params![project, topic, limit as i64], |row| {
+                 SELECT * FROM messages WHERE {cond} ORDER BY id DESC LIMIT {limit}
+             ) x ORDER BY id"
+        ))?;
+        let rows = stmt.query_map(args, |row| {
             let kind: String = row.get(4)?;
             Ok(Message {
                 id: row.get(0)?,
