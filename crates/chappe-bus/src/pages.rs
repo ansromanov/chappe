@@ -29,6 +29,7 @@ pub fn routes() -> Router<Shared> {
         .route("/nav", get(nav))
         .route("/r/{project}", get(old_room))
         .route("/m/{id}", get(message))
+        .route("/notifications", get(notifications))
         .route("/p/{project}", get(project_home))
         .route("/p/{project}/people", get(people))
         .route("/p/{project}/topics", post(create_topic))
@@ -258,6 +259,23 @@ async fn post_dm(
         Err(SendError::Unavailable(_)) => not_found("no such session"),
         Err(e) => server_error(e),
     }
+}
+
+/// What needs the owner. Opening the page is looking at it: the badge clears afterwards.
+async fn notifications(State(state): State<Shared>) -> Response {
+    let now = now();
+    let items = match state.store.notifications(now) {
+        Ok(items) => items,
+        Err(e) => return server_error(e),
+    };
+    if let Err(e) = state.store.mark_notifications_seen(now) {
+        eprintln!("chappe-bus: marking notifications seen: {e}");
+    }
+    let nav = match state.store.nav() {
+        Ok(nav) => nav,
+        Err(e) => return server_error(e),
+    };
+    Html(html::notifications_page(&nav, &items, now)).into_response()
 }
 
 async fn messages(

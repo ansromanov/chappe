@@ -26,6 +26,37 @@ pub struct TopicInfo {
     pub unread: i64,
 }
 
+/// The sidebar: the projects with their topics, and how many notifications the owner has not seen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Nav {
+    pub projects: Vec<ProjectNav>,
+    pub unseen: i64,
+}
+
+impl std::ops::Deref for Nav {
+    type Target = [ProjectNav];
+    fn deref(&self) -> &[ProjectNav] {
+        &self.projects
+    }
+}
+
+impl<'a> IntoIterator for &'a Nav {
+    type Item = &'a ProjectNav;
+    type IntoIter = std::slice::Iter<'a, ProjectNav>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.projects.iter()
+    }
+}
+
+impl From<Vec<ProjectNav>> for Nav {
+    fn from(projects: Vec<ProjectNav>) -> Nav {
+        Nav {
+            projects,
+            unseen: 0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectNav {
     pub name: String,
@@ -133,7 +164,8 @@ impl Store {
     }
 
     /// Projects and their topics for the sidebar: `all` first, then by name.
-    pub fn nav(&self) -> Result<Vec<ProjectNav>> {
+    pub fn nav(&self) -> Result<Nav> {
+        let unseen = self.unseen_notifications(now())?;
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT t.project, t.name, t.about, COUNT(m.id), MAX(m.created_at),
@@ -167,7 +199,10 @@ impl Store {
                 }),
             }
         }
-        Ok(nav)
+        Ok(Nav {
+            projects: nav,
+            unseen,
+        })
     }
 
     /// The owner has seen the topic up to its last message.
@@ -427,7 +462,7 @@ mod tests {
         let nav = store().nav().unwrap();
         let names: Vec<_> = nav.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["all", "demo"]);
-        for p in &nav {
+        for p in nav.iter() {
             // `general` for everyone, `events` for what the service writes from the forge.
             let topics: Vec<_> = p.topics.iter().map(|t| t.name.as_str()).collect();
             assert_eq!(topics, [GENERAL, "events"], "{}", p.name);

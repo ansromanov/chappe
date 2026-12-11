@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat::ProjectNav;
 use crate::message::Kind;
 
 fn msg(id: i64, sender: &str, text: &str, at: i64) -> Message {
@@ -27,8 +28,8 @@ fn topic(name: &str, messages: i64) -> TopicInfo {
     }
 }
 
-fn nav() -> Vec<ProjectNav> {
-    vec![
+fn nav() -> Nav {
+    Nav::from(vec![
         ProjectNav {
             name: "all".into(),
             topics: vec![topic("general", 0)],
@@ -43,7 +44,7 @@ fn nav() -> Vec<ProjectNav> {
                 },
             ],
         },
-    ]
+    ])
 }
 
 fn session(handle: &str, project: &str, last_seen: i64) -> Session {
@@ -160,13 +161,13 @@ fn the_sidebar_lists_projects_with_general_and_marks_the_open_topic() {
 
 #[test]
 fn the_sidebar_escapes_names_and_encodes_links() {
-    let hostile = vec![ProjectNav {
+    let hostile = Nav::from(vec![ProjectNav {
         name: "a".into(),
         topics: vec![TopicInfo {
             about: Some(r#""><script>"#.into()),
             ..topic("zvük", 0)
         }],
-    }];
+    }]);
     let out = nav_fragment(&hostile, None);
     assert!(!out.contains("<script>"));
     assert!(out.contains(r#"href="/p/a/zv%C3%BCk""#));
@@ -827,7 +828,7 @@ fn the_page_fits_a_phone() {
 
 #[test]
 fn the_sidebar_marks_topics_with_unread_messages_and_their_project() {
-    let n = vec![ProjectNav {
+    let n = Nav::from(vec![ProjectNav {
         name: "demo".into(),
         topics: vec![
             TopicInfo {
@@ -836,7 +837,7 @@ fn the_sidebar_marks_topics_with_unread_messages_and_their_project() {
             },
             topic("general", 2),
         ],
-    }];
+    }]);
     let out = nav_fragment(&n, None);
     assert!(out.contains(r#"class="topic has-unread""#));
     assert!(out.contains(r#"<span class="unread" title="3 unread">3</span>"#));
@@ -891,4 +892,35 @@ fn the_page_of_an_ended_session_or_a_bot_has_no_composer() {
     assert!(out.contains("cannot read messages"));
     s.steward = true;
     assert!(!dm_page(&nav(), &s, &[], None, 10).contains("<form class=\"composer\""));
+}
+
+#[test]
+fn the_notifications_page_lists_items_and_marks_the_new_ones() {
+    use crate::notifications::Notification;
+    let n = |key: &str, seen: bool| Notification {
+        key: key.into(),
+        text: format!("text of {key} <b>"),
+        link: "/m/1".into(),
+        at: 0,
+        seen,
+    };
+    let out = notifications_page(&nav(), &[n("a", false), n("b", true)], 120);
+    assert!(
+        out.contains(r#"<li class="new"><a href="/m/1">text of a &lt;b&gt;</a>"#),
+        "{out}"
+    );
+    assert!(out.contains(r#"<li class="seen">"#));
+    assert!(notifications_page(&nav(), &[], 0).contains("Nothing needs you now"));
+}
+
+#[test]
+fn the_sidebar_shows_how_many_notifications_are_new() {
+    let mut n = nav();
+    assert!(!nav_fragment(&n, None).contains(r#"title="2 new""#));
+    n.unseen = 2;
+    let out = nav_fragment(&n, None);
+    assert!(
+        out.contains(r#"🔔 Notifications <span class="unread" title="2 new">2</span>"#),
+        "{out}"
+    );
 }

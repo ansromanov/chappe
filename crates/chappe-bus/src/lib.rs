@@ -14,6 +14,7 @@ pub mod html;
 pub mod links;
 pub mod message;
 pub mod messaging;
+pub mod notifications;
 pub mod pages;
 pub mod registry;
 pub mod store;
