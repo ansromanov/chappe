@@ -1,6 +1,6 @@
 # ADR 0002: The task board
 
-Status: proposed (2026-12). Issue: [#99](https://github.com/ansromanov/chappe/issues/99).
+Status: on hold (2026-12): a task board inside chappe would compete with the issues of the forge as the record of work, so no code will be written until that is decided. Issue: [#99](https://github.com/ansromanov/chappe/issues/99).
 
 ## Context
 
