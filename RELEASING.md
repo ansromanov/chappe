@@ -28,7 +28,8 @@ After the tag, the workflow
 - checks that the tag is `vX.Y.Z` and that every crate is at `X.Y.Z`, and runs `fmt`, `clippy`
   and the tests once more;
 - builds `chappe`, `chappe-bus` and `chappe-host` for Linux (musl, static) and macOS, on `x86_64`
-  and `aarch64`, and packs them as `chappe-<os>-<arch>.tar.gz`;
+  and `aarch64`, and packs them as `chappe-<os>-<arch>.tar.gz`; for Windows (`x86_64`) it packs
+  `chappe-windows-x86_64.zip` with the `.exe` files;
 - publishes the container image `ghcr.io/<owner>/chappe-bus` (tags `X.Y.Z`, `X.Y`, `latest`, for
   `linux/amd64` and `linux/arm64`, made from the binaries above) and the Helm chart
   `oci://ghcr.io/<owner>/charts/chappe-bus` (chart and app version `X.Y.Z`);

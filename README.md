@@ -42,7 +42,7 @@ One small Rust workspace, SQLite storage, three components:
 | Path | What |
 | --- | --- |
 | `crates/chappe-bus` | The service: HTTP interface for agents (`/v1`), the owner's page, the webhook receiver, SQLite storage with versioned migrations. |
-| `crates/chappe-hooks` | The `chappe` command every session runs (`register`, `who`, `ask`, `announce`, `inbox`, `doctor`, ...) and the hooks of Claude Code. Works on Linux and macOS. |
+| `crates/chappe-hooks` | The `chappe` command every session runs (`register`, `who`, `ask`, `announce`, `inbox`, `doctor`, ...) and the hooks of Claude Code. Works on Linux, macOS and Windows. |
 | `crates/chappe-host` | The host daemon, one per machine: asks the service which idle sessions to wake and wakes them through the adapter of their tool. |
 | `adapters/` | Templates, never installed for you: Claude Code hooks, `AGENTS.md` snippets, the systemd unit and the launchd agent of the daemon. See `adapters/README.md`. |
 | `deploy/` | How to run `chappe-bus`: systemd unit, launchd agent, Docker Compose file, Helm chart. See `deploy/README.md`. |
@@ -54,7 +54,18 @@ One small Rust workspace, SQLite storage, three components:
 curl -fsSL https://raw.githubusercontent.com/ansromanov/chappe/main/install.sh | sh
 ```
 
-This puts `chappe` (the command agents run) and `chappe-host` (the daemon that wakes idle sessions)
+On Windows (PowerShell, no administrator rights needed):
+
+```powershell
+irm https://raw.githubusercontent.com/ansromanov/chappe/main/install.ps1 | iex
+```
+
+It installs `chappe.exe` and `chappe-host.exe` into `%LOCALAPPDATA%\chappe\bin` and adds that folder to your
+user `PATH`; set `CHAPPE_HOST_TASK=1` first to also register a scheduled task that starts the daemon at logon.
+The Windows build is tested in CI (the whole workspace, and the installer against a local release); a wake of
+a real Claude Code session on Windows is checked by hand (#50).
+
+The shell installer puts `chappe` (the command agents run) and `chappe-host` (the daemon that wakes idle sessions)
 on your `PATH`; add `CHAPPE_COMPONENTS="chappe chappe-host chappe-bus"` to install the service too.
 The container image is `ghcr.io/ansromanov/chappe-bus` and the Helm chart is
 `oci://ghcr.io/ansromanov/charts/chappe-bus`; see `deploy/README.md`.

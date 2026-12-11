@@ -1,7 +1,7 @@
 name: Release
 
 # A release is a tag `vX.Y.Z` that matches the version in Cargo.toml (see RELEASING.md).
-# It builds the binaries for Linux and macOS, publishes the container image and the
+# It builds the binaries for Linux, macOS and Windows, publishes the container image and the
 # Helm chart to ghcr.io, and creates the GitHub release with the binaries, the
 # checksums and the notes made from the Conventional Commits.
 on:
@@ -67,6 +67,7 @@ jobs:
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: chappe-linux-aarch64 }
           - { os: macos-latest, target: aarch64-apple-darwin, asset: chappe-macos-aarch64 }
           - { os: macos-latest, target: x86_64-apple-darwin, asset: chappe-macos-x86_64 }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: chappe-windows-x86_64 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -85,7 +86,20 @@ jobs:
           echo "CC_aarch64_unknown_linux_musl=musl-gcc" >> "$GITHUB_ENV"
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }} -p chappe-hooks -p chappe-bus -p chappe-host
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dist="${{ matrix.asset }}"
+          mkdir "$dist"
+          for bin in chappe chappe-bus chappe-host; do
+            cp "target/${{ matrix.target }}/release/$bin.exe" "$dist/"
+          done
+          cp LICENSE-MIT LICENSE-APACHE README.md "$dist/"
+          7z a -tzip "$dist.zip" "$dist"
       - name: Package
+        if: runner.os != 'Windows'
         run: |
           set -euo pipefail
           dist="${{ matrix.asset }}"
@@ -98,7 +112,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.asset }}
-          path: ${{ matrix.asset }}.tar.gz
+          path: |
+            ${{ matrix.asset }}.tar.gz
+            ${{ matrix.asset }}.zip
           if-no-files-found: error
 
   image:
@@ -203,7 +219,7 @@ jobs:
         run: |
           set -euo pipefail
           cd assets
-          sha256sum chappe-*.tar.gz chappe-bus-*.tgz > SHA256SUMS
+          sha256sum chappe-*.tar.gz chappe-*.zip chappe-bus-*.tgz > SHA256SUMS
           cd ..
           git-cliff --latest --strip header --output notes.md
           if [ ! -s notes.md ]; then

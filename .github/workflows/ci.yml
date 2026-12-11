@@ -43,6 +43,34 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
+      - name: install.ps1 against a local release
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $rel = Join-Path $env:RUNNER_TEMP 'rel'
+          $dist = Join-Path $rel 'chappe-windows-x86_64'
+          New-Item -ItemType Directory $dist -Force | Out-Null
+          cargo build --locked -p chappe-hooks -p chappe-host
+          Copy-Item target\debug\chappe.exe, target\debug\chappe-host.exe $dist
+          $zip = Join-Path $rel 'chappe-windows-x86_64.zip'
+          Compress-Archive -Path $dist -DestinationPath $zip
+          $h = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+          "$h  chappe-windows-x86_64.zip" | Set-Content (Join-Path $rel 'SHA256SUMS')
+          $env:CHAPPE_DOWNLOAD_BASE = $rel
+          $env:CHAPPE_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'inst'
+          $env:CHAPPE_HOST_TASK = '1'
+          ./install.ps1
+          foreach ($exe in 'chappe.exe', 'chappe-host.exe') {
+            if (-not (Test-Path (Join-Path $env:CHAPPE_INSTALL_DIR $exe))) { throw "$exe was not installed" }
+          }
+          Get-ScheduledTask -TaskName chappe-host | Out-Null
+          Unregister-ScheduledTask -TaskName chappe-host -Confirm:$false
+          # A checksum that does not match is refused.
+          "0000  chappe-windows-x86_64.zip" | Set-Content (Join-Path $rel 'SHA256SUMS')
+          $env:CHAPPE_HOST_TASK = ''
+          $refused = $false
+          try { ./install.ps1 } catch { $refused = $true }
+          if (-not $refused) { throw 'a wrong checksum was accepted' }
 
   msrv:
     name: builds with the minimum Rust version
