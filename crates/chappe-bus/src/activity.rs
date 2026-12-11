@@ -214,7 +214,9 @@ impl Store {
                 root
             ],
         )?;
-        crate::collision::tell(&conn, &session.handle, &new_files, now)?;
+        for _ in 0..crate::collision::tell(&conn, &session.handle, &new_files, now)? {
+            self.metrics().inc("chappe_collision_notes_total", &[]);
+        }
         Ok(changed)
     }
 

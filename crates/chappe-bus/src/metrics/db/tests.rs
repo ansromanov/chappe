@@ -195,3 +195,97 @@ fn a_scrape_is_read_once_in_ten_seconds() {
         "{later}"
     );
 }
+
+#[test]
+fn delivery_and_answer_times_are_histograms_in_seconds() {
+    let s = store();
+    let me = session(&s, "dev");
+    let audio = {
+        let new = NewSession {
+            roles: vec!["audio".into()],
+            project: "demo".into(),
+            ..NewSession::default()
+        };
+        let other = Agent {
+            machine: "mac".into(),
+            tool: "codex".into(),
+        };
+        (s.register(&other, new, T0).unwrap().handle, other)
+    };
+    let id = s
+        .send(
+            &host(),
+            Outgoing {
+                handle: me,
+                kind: "ask".into(),
+                to: Some("@audio".into()),
+                what: Some("x".into()),
+                why: Some("y".into()),
+                expect: Some("z".into()),
+                by: Some("30m".into()),
+                ..Outgoing::default()
+            },
+            T0 + 1,
+        )
+        .unwrap()
+        .id
+        .unwrap();
+    s.inbox(&audio.1, &audio.0, T0 + 10).unwrap();
+    s.conn()
+        .execute(
+            "UPDATE deliveries SET state = 'delivered', delivered_at = ?2 WHERE message_id = ?1",
+            rusqlite::params![id, T0 + 31],
+        )
+        .unwrap();
+    s.send(
+        &audio.1,
+        Outgoing {
+            handle: audio.0.clone(),
+            kind: "answer".into(),
+            ask: Some(id),
+            result: Some("done".into()),
+            ..Outgoing::default()
+        },
+        T0 + 121,
+    )
+    .unwrap();
+    let out = s.scrape(T0 + 200).unwrap();
+    assert!(
+        out.contains("# TYPE chappe_delivery_seconds histogram\n"),
+        "{out}"
+    );
+    // 30 s from send to delivery: not in 15 s, in 60 s.
+    assert!(
+        line(&out, "chappe_delivery_seconds_bucket{le=\"15\"} 0"),
+        "{out}"
+    );
+    assert!(
+        line(&out, "chappe_delivery_seconds_bucket{le=\"60\"} 1"),
+        "{out}"
+    );
+    assert!(
+        line(&out, "chappe_delivery_seconds_bucket{le=\"+Inf\"} 1"),
+        "{out}"
+    );
+    assert!(line(&out, "chappe_delivery_seconds_sum 30"), "{out}");
+    assert!(line(&out, "chappe_delivery_seconds_count 1"), "{out}");
+    // 120 s from ask to answer.
+    assert!(
+        line(
+            &out,
+            "chappe_answer_seconds_bucket{project=\"demo\",le=\"60\"} 0"
+        ),
+        "{out}"
+    );
+    assert!(
+        line(
+            &out,
+            "chappe_answer_seconds_bucket{project=\"demo\",le=\"300\"} 1"
+        ),
+        "{out}"
+    );
+    assert!(
+        line(&out, "chappe_answer_seconds_count{project=\"demo\"} 1"),
+        "{out}"
+    );
+}

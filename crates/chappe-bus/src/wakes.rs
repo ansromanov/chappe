@@ -438,6 +438,14 @@ impl Store {
             )?;
             Ok(())
         };
+        let outcome = match &finish {
+            Finish::Delivered { .. } => "woken",
+            Finish::Deferred { .. } => "deferred",
+            Finish::Failed { .. } => "failed",
+            Finish::Unsupported { .. } => "unsupported",
+        };
+        self.metrics()
+            .inc("chappe_wake_outcomes_total", &[("outcome", outcome)]);
         match finish {
             Finish::Delivered { message_ids } => {
                 for m in message_ids {

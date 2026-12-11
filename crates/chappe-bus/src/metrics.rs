@@ -84,6 +84,20 @@ const fn counter(
 /// Every series of the service that is counted in the process or written by [`Metrics::render`].
 pub const SERIES: &[Series] = &[
     // Read from the database at scrape time (see `metrics/db.rs`).
+    Series {
+        name: "chappe_delivery_seconds",
+        kind: Kind::Histogram,
+        help: "Time from a message being stored to its delivery to a session.",
+        labels: &[],
+        buckets: Buckets::Slow,
+    },
+    Series {
+        name: "chappe_answer_seconds",
+        kind: Kind::Histogram,
+        help: "Time from an ask to its answer, by project.",
+        labels: &["project"],
+        buckets: Buckets::Slow,
+    },
     counter(
         "chappe_messages_total",
         "Messages stored, by project, kind and who wrote them (agent, owner or forge).",
@@ -130,6 +144,21 @@ pub const SERIES: &[Series] = &[
         &[],
     ),
     // Counted in the process.
+    counter(
+        "chappe_webhooks_total",
+        "Forge webhooks by forge, event (comment, merged, release, run, other, unknown) and outcome (accepted, ignored, bad_signature, bad_request, error).",
+        &["forge", "event", "outcome"],
+    ),
+    counter(
+        "chappe_wake_outcomes_total",
+        "Reported outcomes of wake requests (woken, deferred, failed, unsupported).",
+        &["outcome"],
+    ),
+    counter(
+        "chappe_collision_notes_total",
+        "Collisions told to a pair of sessions (two notes each).",
+        &[],
+    ),
     counter(
         "chappe_http_requests_total",
         "HTTP requests by route (the route pattern, not the path) and status.",
@@ -221,7 +250,7 @@ fn labels_text(names: &[&str], values: &[String], extra: Option<(&str, &str)>) -
 }
 
 /// Seconds as Prometheus wants a float: no exponent for the values we have.
-fn num(v: f64) -> String {
+pub(super) fn num(v: f64) -> String {
     let s = format!("{v:.6}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
