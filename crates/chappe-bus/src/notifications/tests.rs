@@ -127,9 +127,15 @@ fn opening_the_list_marks_what_is_on_it_as_seen_and_a_new_occasion_is_new_again(
     let h = session(&s);
     say(&s, &h, Kind::Owner, "first question");
     assert_eq!(s.unseen_notifications(T0 + 5).unwrap(), 1);
-    s.mark_notifications_seen(T0 + 5).unwrap();
+    let shown = s.notifications(T0 + 5).unwrap();
+    // An item that appears while the page is being made is not marked.
+    say(&s, &h, Kind::Owner, "asked meanwhile");
+    s.mark_notifications_seen(&shown, T0 + 5).unwrap();
+    assert_eq!(s.unseen_notifications(T0 + 6).unwrap(), 1);
+    s.mark_notifications_seen(&s.notifications(T0 + 6).unwrap(), T0 + 6)
+        .unwrap();
     assert_eq!(s.unseen_notifications(T0 + 6).unwrap(), 0);
-    assert!(s.notifications(T0 + 6).unwrap()[0].seen);
+    assert!(s.notifications(T0 + 6).unwrap().iter().all(|n| n.seen));
     say(&s, &h, Kind::Owner, "second question");
     assert_eq!(s.unseen_notifications(T0 + 7).unwrap(), 1);
 }

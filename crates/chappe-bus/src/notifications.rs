@@ -175,16 +175,18 @@ impl Store {
         Ok(self.notifications(now)?.iter().filter(|n| !n.seen).count() as i64)
     }
 
-    /// The owner looked at the list: everything on it is seen.
-    pub fn mark_notifications_seen(&self, now: i64) -> Result<()> {
+    /// The owner looked at these items: they are seen. Only what was shown is marked, so an item
+    /// that appeared meanwhile stays new.
+    pub fn mark_notifications_seen(&self, shown: &[Notification], now: i64) -> Result<()> {
         let conn = self.conn();
-        for item in collect(&conn, now)? {
+        for item in shown {
             conn.execute(
-                "INSERT OR IGNORE INTO owner_seen (key, at) VALUES (?1, ?2)",
+                "INSERT INTO owner_seen (key, at) VALUES (?1, ?2)
+                 ON CONFLICT (key) DO UPDATE SET at = excluded.at",
                 params![item.key, now],
             )?;
         }
-        // What was seen long ago and is gone does not need a row.
+        // What was seen long ago and is not listed any more does not need a row.
         conn.execute("DELETE FROM owner_seen WHERE at < ?1", [now - 14 * DAY])?;
         Ok(())
     }

@@ -268,7 +268,7 @@ async fn notifications(State(state): State<Shared>) -> Response {
         Ok(items) => items,
         Err(e) => return server_error(e),
     };
-    if let Err(e) = state.store.mark_notifications_seen(now) {
+    if let Err(e) = state.store.mark_notifications_seen(&items, now) {
         eprintln!("chappe-bus: marking notifications seen: {e}");
     }
     let nav = match state.store.nav() {
