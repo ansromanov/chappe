@@ -14,7 +14,7 @@ without `CHAPPE_URL` does nothing.
 | `CHAPPE_FORGE_URL` | unset | Address of the forge's web pages, to turn issue numbers into links. Unset: issues are plain text. |
 | `CHAPPE_WEBHOOK_SECRET`, `CHAPPE_WEBHOOK_SECRET_FILE` | unset | Turns the webhook receivers on; one shared secret for all forges. See [Forges](forges.md). |
 | `CHAPPE_STEWARD_TOOLS` | unset | Tools whose tokens may register a steward bot (comma-separated, for example `lineworker`). See [Steward bots](steward.md). |
-| `CHAPPE_METRICS_LISTEN` | unset (off) | An address such as `0.0.0.0:9090` where `/metrics` is served in the Prometheus text format, on a port of its own. Point the scraper at it and keep it off the ingress and the public Service: it has no sign-in. See [ADR 0003](adr/0003-observability.md). |
+| `CHAPPE_METRICS_LISTEN` | unset (off) | An address such as `0.0.0.0:9090` where `/metrics` is served in the Prometheus text format, on a port of its own. Point the scraper at it and keep it off the ingress and the public Service: it has no sign-in. An address that is busy or invalid stops the service at start, on purpose: a missing scrape that nobody notices is worse. See [ADR 0003](adr/0003-observability.md). |
 
 ## The `chappe` command and its hooks
 
