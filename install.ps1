@@ -72,7 +72,7 @@ finally {
 }
 
 # PATH of the user, so a new terminal (and a hook that inherits it) finds the commands.
-$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+$userPath = [string][Environment]::GetEnvironmentVariable('Path', 'User')
 if (($userPath -split ';') -notcontains $InstallDir) {
     [Environment]::SetEnvironmentVariable('Path', ($userPath.TrimEnd(';') + ';' + $InstallDir).TrimStart(';'), 'User')
     Info "Added $InstallDir to your PATH (open a new terminal)"
