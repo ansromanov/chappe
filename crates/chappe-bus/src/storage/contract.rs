@@ -1,13 +1,13 @@
 //! The contract suite: one set of tests, run against every backend, the fake included.
 //! A test body is written once with `contract_tests!`, which instantiates it per backend.
-//! Each area that moves behind a trait adds its tests here; a coverage check (added with
-//! the first trait) fails for a trait method that no test exercises.
+//! Each area that moves behind a trait adds its tests here. The coverage check (a test that
+//! fails for a trait method that no test exercises) must be added with the first trait.
 
 use super::Sqlite;
 use super::fake::Fake;
 use crate::store::{Result, Store, StoreError};
 
-/// Instantiates `fn $name(s: &impl Backend)` once per backend.
+/// Runs each `name => |s| { body }` once per backend, with `s` a `Backend`.
 macro_rules! contract_tests {
     ($($name:ident => |$s:ident| $body:block)*) => {
         mod sqlite {

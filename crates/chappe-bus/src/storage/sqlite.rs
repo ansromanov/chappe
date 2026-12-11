@@ -56,6 +56,8 @@ impl Sqlite {
     }
 
     /// Runs `f` in one transaction; commits when it returns `Ok`, rolls back otherwise.
+    /// The connection mutex is held meanwhile, so `f` must use only the `Tx` it is given:
+    /// calling a `Store` method from inside deadlocks.
     pub fn atomic<R>(&self, f: impl FnOnce(&mut dyn Tx) -> Result<R>) -> Result<R> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
