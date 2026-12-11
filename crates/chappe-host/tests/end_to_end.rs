@@ -1,5 +1,6 @@
 //! The host daemon against a real chappe-bus on a local port, with a stand-in
 //! for `claude` that records how it was called.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -171,6 +172,8 @@ fn read(dir: &Path, name: &str) -> String {
     std::fs::read_to_string(dir.join(name)).unwrap_or_default()
 }
 
+// The stand-in `claude` is a shell script; there is no such stand-in for Windows yet.
+#[cfg(unix)]
 #[test]
 fn an_idle_session_on_another_machine_is_woken_and_the_ask_reaches_it() {
     let bus = Bus::start();
@@ -327,6 +330,8 @@ fn a_session_held_by_a_live_process_is_not_resumed_and_the_wake_is_tried_again_l
     );
 }
 
+// The stand-in `claude` is a shell script; there is no such stand-in for Windows yet.
+#[cfg(unix)]
 #[test]
 fn a_failing_wake_is_reported_and_the_message_stays_queued() {
     let bus = Bus::start();
