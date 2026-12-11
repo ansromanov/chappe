@@ -13,7 +13,7 @@ use rusqlite::Connection;
 
 #[cfg(test)]
 use crate::storage::MIGRATIONS;
-use crate::storage::{RegistryStore, Sqlite, StoredToken};
+use crate::storage::{RegistryStore, Sqlite, StoredToken, WakeStore};
 
 use crate::message::Invalid;
 
@@ -166,6 +166,12 @@ impl Store {
     /// Sessions and tokens, each call its own transaction. Like `conn()`, it locks the
     /// connection: calling it inside `atomic` deadlocks; use the `Tx` the closure gets.
     pub(crate) fn registry(&self) -> &dyn RegistryStore {
+        &self.db
+    }
+
+    /// Wakes, hosts, waiters and processes, each call its own transaction. Like
+    /// `registry`, calling it inside `atomic` deadlocks; use the `Tx` the closure gets.
+    pub(crate) fn wakes(&self) -> &dyn WakeStore {
         &self.db
     }
 

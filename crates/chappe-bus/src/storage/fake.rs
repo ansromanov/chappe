@@ -6,17 +6,29 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-use super::{StoredToken, Tx};
+use super::{StoredToken, Tx, WakeState};
 use crate::registry::Session;
 use crate::store::Result;
 
 mod registry;
+mod wake;
+
+pub use wake::{FakeDelivery, FakeMessage};
 
 #[derive(Clone, Debug, Default)]
 struct State {
     sessions: BTreeMap<String, FakeSession>,
     tokens: BTreeMap<String, StoredToken>,
     projects: BTreeSet<String>,
+    hosts: BTreeMap<String, i64>,
+    wakes: BTreeMap<i64, FakeWake>,
+    wake_log: Vec<(i64, String, String)>,
+    /// The messaging tables the wake area reads and writes (see `storage::wake`).
+    messages: BTreeMap<i64, FakeMessage>,
+    /// In the order they were added, as the real table returns them.
+    deliveries: Vec<FakeDelivery>,
+    notes: Vec<FakeNote>,
+    ask_closed: BTreeMap<i64, i64>,
 }
 
 /// A stored session and what the stored row has beyond [`Session`].
@@ -24,6 +36,26 @@ struct State {
 struct FakeSession {
     session: Session,
     name_by_hand: bool,
+    idle_since: Option<i64>,
+    waiter_seen: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+struct FakeWake {
+    handle: String,
+    created_at: i64,
+    not_before: i64,
+    state: WakeState,
+    attempts: i64,
+    note: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct FakeNote {
+    id: i64,
+    handle: String,
+    text: String,
+    delivered_at: Option<i64>,
 }
 
 /// An in-memory store for unit tests.

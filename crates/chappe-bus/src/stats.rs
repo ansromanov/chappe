@@ -11,7 +11,7 @@ use crate::store::{Result, Store};
 
 const DAY: i64 = 86_400;
 /// How long the two logs are kept.
-const KEEP_LOGS_SECS: i64 = 30 * DAY;
+pub(crate) const KEEP_LOGS_SECS: i64 = 30 * DAY;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct MessageCount {
@@ -209,21 +209,6 @@ fn read(conn: &Connection, now: i64) -> rusqlite::Result<Stats> {
     })
 }
 
-/// The same, on a connection the caller already holds.
-pub(crate) fn log_wake_on(
-    conn: &Connection,
-    machine: &str,
-    outcome: &str,
-    now: i64,
-) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM wake_log WHERE at < ?1", [now - KEEP_LOGS_SECS])?;
-    conn.execute(
-        "INSERT INTO wake_log (at, machine, outcome) VALUES (?1, ?2, ?3)",
-        params![now, machine, outcome],
-    )?;
-    Ok(())
-}
-
 impl Store {
     pub fn stats(&self, now: i64) -> Result<Stats> {
         Ok(read(&self.conn(), now)?)
@@ -253,7 +238,7 @@ impl Store {
 
     /// Keeps the outcome of a wake with the machine that reported it.
     pub fn log_wake(&self, machine: &str, outcome: &str, now: i64) -> Result<()> {
-        Ok(log_wake_on(&self.conn(), machine, outcome, now)?)
+        self.wakes().log_wake(machine, outcome, now)
     }
 }
 

@@ -9,6 +9,7 @@
 pub mod fake;
 pub mod registry;
 mod sqlite;
+pub mod wake;
 
 #[cfg(test)]
 mod contract;
@@ -20,8 +21,11 @@ pub(crate) use sqlite::MIGRATIONS;
 /// Transitional: removed when the last such caller moves behind its trait.
 pub(crate) use sqlite::registry as sqlite_registry;
 pub use sqlite::{Sqlite, SqliteTx};
+pub use wake::{
+    ProcessRecord, QueuedMessage, StoredWake, WaiterSeen, WakeState, WakeStore, WakeUpdate,
+};
 
 /// Everything a transaction can do: a supertrait of the area traits. It grows with
 /// each area that moves behind a trait. [`crate::store::Store::atomic`] hands it to the
 /// closure it runs.
-pub trait Tx: RegistryStore {}
+pub trait Tx: RegistryStore + WakeStore {}

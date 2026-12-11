@@ -156,6 +156,21 @@ pub(crate) fn queued_for(conn: &Connection, handle: &str) -> rusqlite::Result<Ve
     rows.collect()
 }
 
+/// Asks whose time ran out longer ago than this are not closed with a note any more.
+pub(crate) const CLOSE_ASKS_WITHIN: i64 = 7 * DAY;
+
+/// The note to the sender of ask `id` to `to` whose time ran out at `reply_by`.
+pub(crate) fn closed_ask_note(id: i64, to: &str, reply_by: i64, delivered: bool) -> String {
+    let until = format_hm(reply_by);
+    if delivered {
+        format!("No answer to request #{id} to {to} before {until} UTC: the request is closed.")
+    } else {
+        format!(
+            "Request #{id} to {to} was not delivered before {until} UTC: the request is closed."
+        )
+    }
+}
+
 /// Asks of `handle` whose time ran out without an answer are closed, once, and
 /// the sender finds one note about each in its inbox: silence of the other side
 /// is not left for the sender to guess. Only recent asks count.
@@ -169,7 +184,7 @@ pub(crate) fn close_unanswered(conn: &Connection, handle: &str, now: i64) -> rus
            AND NOT EXISTS (SELECT 1 FROM ask_closed c WHERE c.message_id = m.id)",
     )?;
     let due = stmt
-        .query_map(params![handle, now, now - 7 * DAY], |r| {
+        .query_map(params![handle, now, now - CLOSE_ASKS_WITHIN], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,
@@ -179,14 +194,7 @@ pub(crate) fn close_unanswered(conn: &Connection, handle: &str, now: i64) -> rus
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     for (id, to, reply_by, delivery) in due {
-        let until = format_hm(reply_by);
-        let text = if delivery == "delivered" {
-            format!("No answer to request #{id} to {to} before {until} UTC: the request is closed.")
-        } else {
-            format!(
-                "Request #{id} to {to} was not delivered before {until} UTC: the request is closed."
-            )
-        };
+        let text = closed_ask_note(id, &to, reply_by, delivery == "delivered");
         conn.execute(
             "INSERT INTO ask_closed (message_id, at) VALUES (?1, ?2)",
             params![id, now],

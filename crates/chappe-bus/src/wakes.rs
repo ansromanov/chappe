@@ -10,15 +10,25 @@
 //! A session whose own waiter asks for messages (`waiter`, an `asyncRewake` hook
 //! of Claude Code) is woken through it instead, by the same rules.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::HashSet;
+
+use rusqlite::Connection;
+#[cfg(test)]
+use rusqlite::params;
 use serde::Deserialize;
 
-use crate::messaging::{InboxItem, expire_queue, queued_for, render};
-use crate::registry::{Session, SessionError, State, load};
+use crate::messaging::InboxItem;
+use crate::registry::{GONE_AFTER_SECS, Session, SessionError, State, owned_in};
+use crate::storage::{SqliteTx, Tx, WakeState, WakeUpdate};
 use crate::store::{Agent, Store};
+
+mod decide;
+use decide::*;
 
 /// Wakes of one session in an hour.
 pub const MAX_WAKES_PER_HOUR: i64 = 2;
+/// The window [`MAX_WAKES_PER_HOUR`] counts in.
+const WAKES_WINDOW: i64 = 3600;
 /// A wake nobody carried out for this long expires.
 const WAKE_EXPIRY: i64 = 2 * 3600;
 /// A host that has not asked for work for this long is taken to be down.
@@ -27,6 +37,8 @@ const HOST_ALIVE: i64 = 120;
 const LEASE: i64 = 10 * 60;
 /// Failed attempts before the wake is given up.
 const MAX_FAILURES: i64 = 3;
+/// Wakes handed to a host in one poll.
+const CLAIM_AT_ONCE: usize = 8;
 /// The text of the woken session: its messages, one block each.
 const SEPARATOR: &str = "\n\n---\n\n";
 
@@ -61,89 +73,42 @@ impl WakeOutcome {
 }
 
 /// Decides, and unless it is a dry run asks for, the wake of an idle receiver.
+/// Transitional: for the modules that still hold a connection (messaging).
 pub(crate) fn decide_wake(
     conn: &Connection,
     receiver: &Session,
     now: i64,
     dry_run: bool,
-) -> rusqlite::Result<WakeOutcome> {
-    let handle = receiver.handle.as_str();
-    match waiter::live_waiter(conn, handle, now)? {
-        // Working: it reads the message at its next checkpoint. One that has
-        // been quiet for long is handed to the host daemon as before.
-        Some(false) if receiver.state(now) == State::Active => {
-            return Ok(WakeOutcome::NotNeeded);
-        }
-        Some(true) => {}
-        _ => return decide_host_wake(conn, receiver, now, dry_run),
-    }
-    {
-        let pending = conn
-            .query_row(
-                "SELECT 1 FROM wakes WHERE handle = ?1 AND state IN ('pending', 'claimed')",
-                [handle],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if !pending && wakes_lately(conn, handle, now)? >= MAX_WAKES_PER_HOUR {
-            return Ok(WakeOutcome::Limit);
-        }
-        Ok(WakeOutcome::Waiter)
-    }
+) -> crate::store::Result<WakeOutcome> {
+    decide_wake_in(&SqliteTx::over(conn), receiver, now, dry_run)
 }
 
-/// The wake of an idle receiver without a waiter, by its machine's host daemon.
-fn decide_host_wake(
-    conn: &Connection,
+/// Gives up wakes that nobody carried out, and tells the senders.
+/// Transitional: for the modules that still hold a connection (messaging).
+pub(crate) fn expire_wakes(conn: &Connection, now: i64) -> crate::store::Result<()> {
+    expire_wakes_in(&SqliteTx::over(conn), now)
+}
+
+/// See [`decide_wake`]: read, decide ([`wake_decision`]), apply.
+fn decide_wake_in(
+    tx: &dyn Tx,
     receiver: &Session,
     now: i64,
     dry_run: bool,
-) -> rusqlite::Result<WakeOutcome> {
+) -> crate::store::Result<WakeOutcome> {
     let handle = receiver.handle.as_str();
-    if receiver.state(now) == State::Active {
-        return Ok(WakeOutcome::NotNeeded);
+    let facts = WakeFacts {
+        waiter: live_waiter_idle(tx.waiter(handle)?, now),
+        active: receiver.state(now) == State::Active,
+        host_last_poll: tx.host_last_poll(&receiver.machine)?,
+        open_wake: tx.open_wake(handle)?.is_some(),
+        wakes_lately: tx.wakes_since(handle, now - WAKES_WINDOW)?,
+    };
+    let outcome = wake_decision(&facts, now);
+    if outcome == WakeOutcome::Requested && !dry_run {
+        tx.add_wake(handle, WakeState::Pending, None, now)?;
     }
-    let last_poll: Option<i64> = conn
-        .query_row(
-            "SELECT last_poll FROM hosts WHERE machine = ?1",
-            [&receiver.machine],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if !last_poll.is_some_and(|t| now - t < HOST_ALIVE) {
-        return Ok(WakeOutcome::NoHost);
-    }
-    let waiting = conn
-        .query_row(
-            "SELECT 1 FROM wakes WHERE handle = ?1 AND state IN ('pending', 'claimed')",
-            [handle],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some();
-    if waiting {
-        return Ok(WakeOutcome::Pending);
-    }
-    if wakes_lately(conn, handle, now)? >= MAX_WAKES_PER_HOUR {
-        return Ok(WakeOutcome::Limit);
-    }
-    if !dry_run {
-        conn.execute(
-            "INSERT INTO wakes (handle, created_at, not_before, state) VALUES (?1, ?2, ?2, 'pending')",
-            params![handle, now],
-        )?;
-    }
-    Ok(WakeOutcome::Requested)
-}
-
-/// Wakes of `handle` in the last hour, done or on their way.
-fn wakes_lately(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<i64> {
-    conn.query_row(
-        "SELECT COUNT(*) FROM wakes WHERE handle = ?1 AND created_at > ?2 AND state IN ('pending', 'claimed', 'done')",
-        params![handle, now - 3600],
-        |r| r.get(0),
-    )
+    Ok(outcome)
 }
 
 /// Whether a session needs waking was decided once, when the ask reached it. A
@@ -154,91 +119,54 @@ fn wakes_lately(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<i
 /// sessions of its machine that have an ask waiting (or an answer to an ask sent
 /// with `--wait`); the rules of [`decide_wake`] (idle only, two an hour, one
 /// wake at a time) are the same.
-fn request_missed_wakes(conn: &Connection, machine: &str, now: i64) -> rusqlite::Result<()> {
-    let mut stmt = conn.prepare(
-        "SELECT DISTINCT s.handle FROM deliveries d
-         JOIN messages m ON m.id = d.message_id
-         JOIN sessions s ON s.handle = d.handle
-         WHERE d.state = 'queued' AND s.machine = ?1 AND s.left_at IS NULL
-           AND m.created_at > ?2
-           AND ((m.kind = 'ask' AND (m.reply_by IS NULL OR m.reply_by > ?3))
-                OR (m.kind = 'answer' AND EXISTS (SELECT 1 FROM messages q WHERE q.id = m.answers AND q.wait = 1)))",
-    )?;
-    let handles = stmt
-        .query_map(params![machine, now - 86_400, now], |r| {
-            r.get::<_, String>(0)
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    drop(stmt);
-    for handle in handles {
-        if let Some(session) = load(conn, &handle)? {
-            decide_wake(conn, &session, now, false)?;
+fn request_missed_wakes(tx: &dyn Tx, machine: &str, now: i64) -> crate::store::Result<()> {
+    let queued = tx.queued_on(machine)?;
+    for handle in missed_wakes(&queued, now) {
+        if let Some(session) = tx.session(handle)? {
+            decide_wake_in(tx, &session, now, false)?;
         }
     }
-    Ok(())
-}
-
-fn host_seen(conn: &Connection, machine: &str, now: i64) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT INTO hosts (machine, last_poll) VALUES (?1, ?2)
-         ON CONFLICT (machine) DO UPDATE SET last_poll = excluded.last_poll",
-        params![machine, now],
-    )?;
     Ok(())
 }
 
 /// A note for every session that sent an ask still waiting in `handle`'s queue.
-fn tell_senders(conn: &Connection, handle: &str, text: &str, now: i64) -> rusqlite::Result<()> {
-    let mut stmt = conn.prepare(
-        "SELECT m.sender, m.id FROM deliveries d JOIN messages m ON m.id = d.message_id
-         WHERE d.handle = ?1 AND d.state = 'queued' AND m.kind = 'ask' AND m.sender <> 'owner'",
-    )?;
-    let asks = stmt
-        .query_map([handle], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    let mut told: Vec<&str> = Vec::new();
-    for (sender, id) in &asks {
-        if !told.contains(&sender.as_str()) {
-            told.push(sender);
-            conn.execute(
-                "INSERT INTO notes (handle, text, created_at) VALUES (?1, ?2, ?3)",
-                params![sender, text, now],
-            )?;
-        }
-        // The sender has heard about this ask: its time running out need not say it again.
-        conn.execute(
-            "INSERT OR IGNORE INTO ask_closed (message_id, at) VALUES (?1, ?2)",
-            params![id, now],
-        )?;
+fn tell_senders(tx: &dyn Tx, handle: &str, text: &str, now: i64) -> crate::store::Result<()> {
+    let queue = tx.queued(handle)?;
+    let (senders, asks) = senders_to_tell(&queue);
+    for sender in senders {
+        tx.leave_note(sender, text, now)?;
+    }
+    // The sender has heard about these asks: their time running out need not say it again.
+    for id in asks {
+        tx.mark_ask_told(id, now)?;
     }
     Ok(())
 }
 
-/// Gives up wakes that nobody carried out, and tells the senders.
-pub(crate) fn expire_wakes(conn: &Connection, now: i64) -> rusqlite::Result<()> {
-    let mut stmt = conn.prepare(
-        "SELECT id, handle FROM wakes WHERE state IN ('pending', 'claimed') AND created_at <= ?1",
-    )?;
-    let old = stmt
-        .query_map([now - WAKE_EXPIRY], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    drop(stmt);
-    for (id, handle) in old {
+/// A change of a wake to `state` with `note`.
+fn to_state(state: WakeState, note: &str) -> WakeUpdate<'_> {
+    WakeUpdate {
+        state,
+        note: Some(note),
+        attempts: None,
+        not_before: None,
+    }
+}
+
+fn expire_wakes_in(tx: &dyn Tx, now: i64) -> crate::store::Result<()> {
+    for wake in tx.stale_wakes(now - WAKE_EXPIRY)? {
+        let handle = &wake.handle;
         tell_senders(
-            conn,
-            &handle,
+            tx,
+            handle,
             &format!(
                 "[chappe] Not delivered: session {handle} was not woken within 2 hours (the machine is asleep, the service on it is not responding or cannot wake this session). The request stays in its queue; if it is urgent, write to another addressee."
             ),
             now,
         )?;
-        conn.execute(
-            "UPDATE wakes SET state = 'expired', note = 'not woken in 2 hours' WHERE id = ?1",
-            [id],
+        tx.update_wake(
+            wake.id,
+            to_state(WakeState::Expired, "not woken in 2 hours"),
         )?;
     }
     Ok(())
@@ -272,15 +200,11 @@ pub enum Finish {
     Failed { reason: String },
 }
 
-fn session_of(conn: &Connection, handle: &str) -> rusqlite::Result<Option<Session>> {
-    load(conn, handle)
-}
-
 impl Store {
     /// Notes that the host daemon of `machine` is up (tests; a poll does it too).
     #[cfg(test)]
     pub(crate) fn host_is_up(&self, machine: &str, now: i64) {
-        host_seen(&self.conn(), machine, now).unwrap();
+        self.wakes().host_seen(machine, now).unwrap();
     }
 
     /// What the host daemon of a machine says about processes: per tool, the ids of
@@ -295,58 +219,21 @@ impl Store {
         running: &std::collections::HashMap<String, Vec<String>>,
         now: i64,
     ) -> crate::store::Result<()> {
-        let conn = self.conn();
-        for (tool, ids) in running {
-            let alive: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
-            let mut stmt = conn.prepare(
-                "SELECT handle, session_id, process_gone_at FROM sessions
-                 WHERE machine = ?1 AND tool = ?2 AND left_at IS NULL AND session_id IS NOT NULL
-                   AND last_seen > ?3 AND steward = 0",
-            )?;
-            let rows = stmt
-                .query_map(
-                    params![host.machine, tool, now - crate::registry::GONE_AFTER_SECS],
-                    |r| {
-                        Ok((
-                            r.get::<_, String>(0)?,
-                            r.get::<_, String>(1)?,
-                            r.get::<_, Option<i64>>(2)?,
-                        ))
-                    },
-                )?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            drop(stmt);
-            for (handle, session_id, gone_at) in rows {
-                match (alive.contains(session_id.as_str()), gone_at) {
-                    (true, Some(_)) => {
-                        conn.execute(
-                            "UPDATE sessions SET process_gone_at = NULL WHERE handle = ?1",
-                            [&handle],
-                        )?;
-                    }
-                    (false, None) => {
-                        conn.execute(
-                            "UPDATE sessions SET process_gone_at = ?2 WHERE handle = ?1",
-                            params![handle, now],
-                        )?;
-                    }
-                    _ => {}
+        self.atomic(|tx| {
+            for (tool, ids) in running {
+                let alive: HashSet<&str> = ids.iter().map(String::as_str).collect();
+                let records = tx.process_records(&host.machine, tool, now - GONE_AFTER_SECS)?;
+                for (handle, at) in process_changes(&records, &alive, now) {
+                    tx.set_process_gone(&handle, at)?;
                 }
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     /// When the host daemon of `machine` last asked for work, if it ever did.
     pub fn host_last_poll(&self, machine: &str) -> crate::store::Result<Option<i64>> {
-        Ok(self
-            .conn()
-            .query_row(
-                "SELECT last_poll FROM hosts WHERE machine = ?1",
-                [machine],
-                |r| r.get(0),
-            )
-            .optional()?)
+        self.wakes().host_last_poll(machine)
     }
 
     /// Seconds without a poll after which a host is taken to be down.
@@ -355,52 +242,42 @@ impl Store {
     /// The wakes the host of a machine should carry out now. A claimed wake is
     /// leased for ten minutes; the host reports with [`Store::finish_wake`].
     pub fn claim_wakes(&self, host: &Agent, now: i64) -> crate::store::Result<Vec<WakeJob>> {
-        let conn = self.conn();
-        host_seen(&conn, &host.machine, now)?;
-        expire_wakes(&conn, now)?;
-        request_missed_wakes(&conn, &host.machine, now)?;
-        let mut stmt = conn.prepare(
-            "SELECT w.id, w.handle FROM wakes w JOIN sessions s ON s.handle = w.handle
-             WHERE w.state IN ('pending', 'claimed') AND w.not_before <= ?1 AND s.machine = ?2
-             ORDER BY w.id LIMIT 8",
-        )?;
-        let due = stmt
-            .query_map(params![now, host.machine], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        drop(stmt);
-        let mut jobs = Vec::new();
-        for (id, handle) in due {
-            let Some(session) = session_of(&conn, &handle)?.filter(|s| !s.ended(now)) else {
-                tell_senders(
-                    &conn,
-                    &handle,
-                    &format!("[chappe] Not delivered: session {handle} has already ended."),
-                    now,
+        self.atomic(|tx| {
+            tx.host_seen(&host.machine, now)?;
+            expire_wakes_in(tx, now)?;
+            request_missed_wakes(tx, &host.machine, now)?;
+            let mut jobs = Vec::new();
+            for wake in tx.due_wakes(&host.machine, now, CLAIM_AT_ONCE)? {
+                let (id, handle) = (wake.id, wake.handle.as_str());
+                let Some(session) = tx.session(handle)?.filter(|s| !s.ended(now)) else {
+                    tell_senders(
+                        tx,
+                        handle,
+                        &format!("[chappe] Not delivered: session {handle} has already ended."),
+                        now,
+                    )?;
+                    tx.update_wake(id, to_state(WakeState::Expired, "the session ended"))?;
+                    continue;
+                };
+                tx.expire_queue(handle, now)?;
+                let waiting = rendered(&tx.queued(handle)?);
+                if waiting.is_empty() {
+                    tx.update_wake(id, to_state(WakeState::Done, "nothing left to deliver"))?;
+                    continue;
+                }
+                tx.update_wake(
+                    id,
+                    WakeUpdate {
+                        state: WakeState::Claimed,
+                        note: None,
+                        attempts: None,
+                        not_before: Some(now + LEASE),
+                    },
                 )?;
-                conn.execute(
-                    "UPDATE wakes SET state = 'expired', note = 'the session ended' WHERE id = ?1",
-                    [id],
-                )?;
-                continue;
-            };
-            expire_queue(&conn, &handle, now)?;
-            let mut waiting = queued_for(&conn, &handle)?;
-            if waiting.is_empty() {
-                conn.execute("UPDATE wakes SET state = 'done', note = 'nothing left to deliver' WHERE id = ?1", [id])?;
-                continue;
+                jobs.push(job(id, &session, &waiting));
             }
-            for item in &mut waiting {
-                item.rendered = render(item);
-            }
-            conn.execute(
-                "UPDATE wakes SET state = 'claimed', not_before = ?2 WHERE id = ?1",
-                params![id, now + LEASE],
-            )?;
-            jobs.push(job(id, &session, &waiting));
-        }
-        Ok(jobs)
+            Ok(jobs)
+        })
     }
 
     /// The outcome of a wake, from the host of the session's machine.
@@ -411,90 +288,78 @@ impl Store {
         finish: Finish,
         now: i64,
     ) -> Result<(), SessionError> {
-        let conn = self.conn();
-        let wake: Option<(String, String, i64)> = conn
-            .query_row(
-                "SELECT handle, state, attempts FROM wakes WHERE id = ?1",
-                [id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-        let Some((handle, state, attempts)) = wake else {
-            return Err(SessionError::NotFound);
-        };
-        let session = session_of(&conn, &handle)?.ok_or(SessionError::NotFound)?;
-        if session.machine != host.machine {
-            return Err(SessionError::Forbidden);
-        }
-        if state != "claimed" {
-            // Reported twice, or too late: nothing more to do.
-            return Ok(());
-        }
-        let retry = |attempts: i64, note: &str| -> rusqlite::Result<()> {
-            let backoff = (60 * attempts).min(300);
-            conn.execute(
-                "UPDATE wakes SET state = 'pending', attempts = ?2, not_before = ?3, note = ?4 WHERE id = ?1",
-                params![id, attempts, now + backoff, note],
-            )?;
-            Ok(())
-        };
-        let outcome = match &finish {
-            Finish::Delivered { .. } => "woken",
-            Finish::Deferred { .. } => "deferred",
-            Finish::Failed { .. } => "failed",
-            Finish::Unsupported { .. } => "unsupported",
-        };
-        self.metrics()
-            .inc("chappe_wake_outcomes_total", &[("outcome", outcome)]);
-        if let Err(e) = crate::stats::log_wake_on(&conn, &session.machine, outcome, now) {
-            eprintln!("chappe-bus: wake log: {e}");
-        }
-        match finish {
-            Finish::Delivered { message_ids } => {
-                for m in message_ids {
-                    conn.execute(
-                        "UPDATE deliveries SET state = 'delivered', delivered_at = ?3
-                         WHERE message_id = ?1 AND handle = ?2 AND state = 'queued'",
-                        params![m, handle, now],
-                    )?;
-                }
-                conn.execute(
-                    "UPDATE wakes SET state = 'done', note = 'woken' WHERE id = ?1",
-                    [id],
-                )?;
+        self.atomically(|tx| {
+            let Some(wake) = tx.wake(id)? else {
+                return Ok(Err(SessionError::NotFound));
+            };
+            let Some(session) = tx.session(&wake.handle)? else {
+                return Ok(Err(SessionError::NotFound));
+            };
+            if session.machine != host.machine {
+                return Ok(Err(SessionError::Forbidden));
             }
-            Finish::Deferred { reason } => retry(attempts + 1, &reason)?,
-            Finish::Failed { reason } => {
-                if attempts + 1 >= MAX_FAILURES {
+            if wake.state != WakeState::Claimed {
+                // Reported twice, or too late: nothing more to do.
+                return Ok(Ok(()));
+            }
+            let outcome = outcome_label(&finish);
+            self.metrics()
+                .inc("chappe_wake_outcomes_total", &[("outcome", outcome)]);
+            // Fine on SQLite, where a failed statement leaves the transaction usable. On
+            // PostgreSQL it would abort it: the backend must make this one fatal or isolate it.
+            if let Err(e) = tx.log_wake(&session.machine, outcome, now) {
+                eprintln!("chappe-bus: wake log: {e}");
+            }
+            let handle = wake.handle.as_str();
+            match finish_step(&finish, wake.attempts, now) {
+                FinishStep::Delivered(message_ids) => {
+                    tx.mark_delivered(handle, message_ids, now)?;
+                    tx.update_wake(id, to_state(WakeState::Done, "woken"))?;
+                }
+                FinishStep::Retry {
+                    attempts,
+                    not_before,
+                    note,
+                } => tx.update_wake(
+                    id,
+                    WakeUpdate {
+                        state: WakeState::Pending,
+                        note: Some(note),
+                        attempts: Some(attempts),
+                        not_before: Some(not_before),
+                    },
+                )?,
+                FinishStep::GiveUp { attempts, reason } => {
                     tell_senders(
-                        &conn,
-                        &handle,
+                        tx,
+                        handle,
                         &format!(
                             "[chappe] Not delivered: session {handle} could not be woken ({reason}). The request stays in its queue."
                         ),
                         now,
                     )?;
-                    conn.execute("UPDATE wakes SET state = 'expired', attempts = ?2, note = ?3 WHERE id = ?1", params![id, attempts + 1, reason])?;
-                } else {
-                    retry(attempts + 1, &reason)?;
+                    tx.update_wake(
+                        id,
+                        WakeUpdate {
+                            attempts: Some(attempts),
+                            ..to_state(WakeState::Expired, reason)
+                        },
+                    )?;
+                }
+                FinishStep::Unsupported { reason } => {
+                    tell_senders(
+                        tx,
+                        handle,
+                        &format!(
+                            "[chappe] Not woken: the machine of session {handle} has no way to wake sessions of its tool ({reason}). The request is in its queue: it will see it at the nearest checkpoint."
+                        ),
+                        now,
+                    )?;
+                    tx.update_wake(id, to_state(WakeState::Expired, reason))?;
                 }
             }
-            Finish::Unsupported { reason } => {
-                tell_senders(
-                    &conn,
-                    &handle,
-                    &format!(
-                        "[chappe] Not woken: the machine of session {handle} has no way to wake sessions of its tool ({reason}). The request is in its queue: it will see it at the nearest checkpoint."
-                    ),
-                    now,
-                )?;
-                conn.execute(
-                    "UPDATE wakes SET state = 'expired', note = ?2 WHERE id = ?1",
-                    params![id, reason],
-                )?;
-            }
-        }
-        Ok(())
+            Ok(Ok(()))
+        })
     }
 }
 
