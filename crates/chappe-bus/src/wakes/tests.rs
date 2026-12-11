@@ -736,3 +736,33 @@ fn the_host_status_says_when_the_daemon_of_a_machine_last_asked() {
     assert_eq!(w.s.host_last_poll("mac").unwrap(), Some(IDLE));
     assert_eq!(w.s.host_last_poll("host-a").unwrap(), None);
 }
+
+#[test]
+fn the_outcome_of_a_wake_is_counted_once_however_often_it_is_reported() {
+    let w = world();
+    send(&w, &gm(), ask(&w.browser, "@audio", "x"), IDLE);
+    let job = w.s.claim_wakes(&mac_host(), IDLE + 1).unwrap().remove(0);
+    let done = Finish::Delivered {
+        message_ids: job.message_ids.clone(),
+    };
+    w.s.finish_wake(&mac_host(), job.id, done, IDLE + 5)
+        .unwrap();
+    w.s.finish_wake(
+        &mac_host(),
+        job.id,
+        Finish::Failed {
+            reason: "late".into(),
+        },
+        IDLE + 7,
+    )
+    .unwrap();
+    let out = w.s.metrics().render();
+    assert!(
+        out.contains("chappe_wake_outcomes_total{outcome=\"woken\"} 1\n"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("outcome=\"failed\""),
+        "a late report counts for nothing: {out}"
+    );
+}

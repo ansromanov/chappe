@@ -45,18 +45,41 @@ async fn receive(
     let Some(secret) = state.webhook_secret.as_deref() else {
         return StatusCode::NOT_FOUND;
     };
+    let count = |event: &str, outcome: &str| {
+        state.store.metrics().inc(
+            "chappe_webhooks_total",
+            &[
+                ("forge", forge.name()),
+                ("event", event),
+                ("outcome", outcome),
+            ],
+        );
+    };
     if !forge.verify(secret, &headers, &body) {
+        count("unknown", "bad_signature");
         return StatusCode::UNAUTHORIZED;
     }
     let Some(delivery) = forge.delivery(&headers) else {
+        count("unknown", "bad_request");
         return StatusCode::BAD_REQUEST;
     };
     let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        count("unknown", "bad_request");
         return StatusCode::BAD_REQUEST;
     };
     let event = forge.parse(&delivery.event, &payload);
+    // The kind of event we read, never the forge's own name for it: that is not ours to bound.
+    let kind = event.as_ref().map_or("other", |e| e.kind());
     match state.store.forge_event(&delivery.id, event.as_ref(), now()) {
         Ok(refresh) => {
+            count(
+                kind,
+                if event.is_some() {
+                    "accepted"
+                } else {
+                    "ignored"
+                },
+            );
             // What came, never what it says.
             let repo = event.as_ref().map_or("?", |e| e.repo());
             let posted = refresh.iter().filter(|p| p.starts_with("msg:")).count();
@@ -71,6 +94,7 @@ async fn receive(
             StatusCode::OK
         }
         Err(e) => {
+            count(kind, "error");
             eprintln!(
                 "chappe-bus: webhook {} {}: {e}",
                 forge.name(),

@@ -136,6 +136,16 @@ pub enum ForgeEvent {
 }
 
 impl ForgeEvent {
+    /// A name for the metrics: bounded, ours.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            ForgeEvent::Comment(_) => "comment",
+            ForgeEvent::Merged(_) => "merged",
+            ForgeEvent::Release(_) => "release",
+            ForgeEvent::Run(_) => "run",
+        }
+    }
+
     pub fn repo(&self) -> &str {
         match self {
             ForgeEvent::Comment(e) => &e.repo,

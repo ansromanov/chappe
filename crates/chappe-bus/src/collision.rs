@@ -105,9 +105,15 @@ fn as_edit(r: &Row) -> Edit<'_> {
 }
 
 /// Leaves a note for both sessions of each new collision of `handle`'s fresh edits.
-pub(crate) fn tell(conn: &Connection, handle: &str, new_files: &[String], now: i64) -> Result<()> {
+/// Returns how many pairs were told.
+pub(crate) fn tell(
+    conn: &Connection,
+    handle: &str,
+    new_files: &[String],
+    now: i64,
+) -> Result<usize> {
     if new_files.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     let project: Option<String> = conn
         .query_row(
@@ -117,13 +123,14 @@ pub(crate) fn tell(conn: &Connection, handle: &str, new_files: &[String], now: i
         )
         .ok();
     let Some(project) = project else {
-        return Ok(());
+        return Ok(0);
     };
     let rows = live_rows(conn, &project, now)?;
     conn.execute("DELETE FROM collisions WHERE at < ?1", [now - 24 * 3600])?;
     let Some(me) = rows.iter().find(|r| r.handle == handle) else {
-        return Ok(());
+        return Ok(0);
     };
+    let mut told_pairs = 0;
     let others: Vec<Edit<'_>> = rows
         .iter()
         .filter(|r| r.handle != handle)
@@ -151,6 +158,7 @@ pub(crate) fn tell(conn: &Connection, handle: &str, new_files: &[String], now: i
              ON CONFLICT (repo, path, a, b) DO UPDATE SET at = ?5",
             params![repo, hit.path, a, b, now],
         )?;
+        told_pairs += 1;
         let other = rows.iter().find(|r| r.handle == hit.other);
         let on = |r: Option<&Row>| {
             r.and_then(|r| r.branch.as_deref())
@@ -173,7 +181,7 @@ pub(crate) fn tell(conn: &Connection, handle: &str, new_files: &[String], now: i
             )?;
         }
     }
-    Ok(())
+    Ok(told_pairs)
 }
 
 #[cfg(test)]

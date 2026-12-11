@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use rusqlite::Connection;
 
-use super::{SERIES, escape};
+use super::{SERIES, escape, num};
 use crate::registry::Filter;
 use crate::store::{Result, Store};
 
@@ -55,6 +55,83 @@ fn grouped(
         Ok((values, r.get::<_, i64>(labels)?))
     })?;
     rows.collect()
+}
+
+/// A histogram of whole seconds, counted by the database: `inner` selects the label columns
+/// (as many as the series has) and `d`, the duration.
+fn emit_hist(conn: &Connection, out: &mut String, name: &str, inner: &str) -> rusqlite::Result<()> {
+    let Some(s) = SERIES.iter().find(|s| s.name == name) else {
+        return Ok(());
+    };
+    let bounds = s.buckets.bounds();
+    let cols: String = bounds
+        .iter()
+        .map(|b| format!(", COALESCE(SUM(d <= {b}), 0)"))
+        .collect();
+    let labels = s.labels.len();
+    let group = (1..=labels)
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let select = (0..labels).map(|i| format!("l{i}, ")).collect::<String>();
+    let sql = format!(
+        "SELECT {select}COUNT(*), COALESCE(SUM(d), 0){cols} FROM ({inner}) {}",
+        if labels == 0 {
+            String::new()
+        } else {
+            format!("GROUP BY {group} ORDER BY {group}")
+        }
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let mut body = String::new();
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let values: Vec<String> = (0..labels)
+            .map(|i| r.get::<_, String>(i))
+            .collect::<rusqlite::Result<_>>()?;
+        let count: i64 = r.get(labels)?;
+        if count == 0 {
+            continue;
+        }
+        let sum: i64 = r.get(labels + 1)?;
+        let labelled = |extra: Option<(&str, String)>| {
+            let mut parts: Vec<String> = s
+                .labels
+                .iter()
+                .zip(&values)
+                .map(|(l, v)| format!("{l}=\"{}\"", escape(v)))
+                .collect();
+            if let Some((k, v)) = extra {
+                parts.push(format!("{k}=\"{v}\""));
+            }
+            if parts.is_empty() {
+                String::new()
+            } else {
+                format!("{{{}}}", parts.join(","))
+            }
+        };
+        for (i, bound) in bounds.iter().enumerate() {
+            let n: i64 = r.get(labels + 2 + i)?;
+            let _ = writeln!(
+                body,
+                "{name}_bucket{} {n}",
+                labelled(Some(("le", num(*bound))))
+            );
+        }
+        let _ = writeln!(
+            body,
+            "{name}_bucket{} {count}",
+            labelled(Some(("le", "+Inf".into())))
+        );
+        let _ = writeln!(body, "{name}_sum{} {}", labelled(None), num(sum as f64));
+        let _ = writeln!(body, "{name}_count{} {count}", labelled(None));
+    }
+    if !body.is_empty() {
+        let _ = writeln!(out, "# HELP {name} {}", s.help);
+        let _ = writeln!(out, "# TYPE {name} histogram");
+        out.push_str(&body);
+    }
+    Ok(())
 }
 
 fn read(conn: &Connection, now: i64) -> rusqlite::Result<String> {
@@ -106,6 +183,21 @@ fn read(conn: &Connection, now: i64) -> rusqlite::Result<String> {
     ] {
         emit(&mut out, name, &grouped(conn, sql, 1)?);
     }
+    emit_hist(
+        conn,
+        &mut out,
+        "chappe_delivery_seconds",
+        "SELECT d.delivered_at - m.created_at AS d FROM deliveries d
+         JOIN messages m ON m.id = d.message_id
+         WHERE d.state = 'delivered' AND d.delivered_at IS NOT NULL",
+    )?;
+    emit_hist(
+        conn,
+        &mut out,
+        "chappe_answer_seconds",
+        "SELECT m.project AS l0, a.created_at - m.created_at AS d FROM messages a
+         JOIN messages m ON m.id = a.answers",
+    )?;
     // Sessions: the state is the one the page shows, so it is computed, not stored.
     let sessions = match crate::registry::live_sessions(conn, Filter::default(), now) {
         Ok(s) => s,

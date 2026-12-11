@@ -331,3 +331,30 @@ async fn the_hook_is_post_only() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
 }
+
+#[tokio::test]
+async fn webhooks_are_counted_by_forge_event_and_outcome_and_never_by_what_they_say() {
+    let st = state(Some(SECRET));
+    let body = lease_body();
+    let good = sign(SECRET, &body);
+    send(&st, Some(&good), Some("issue_comment"), "d1", &body).await;
+    send(&st, Some("00"), Some("issue_comment"), "d2", &body).await;
+    send(&st, Some(&sign(SECRET, b"{}")), Some("ping"), "d3", b"{}").await;
+    let out = st.store.metrics().render();
+    let line = |l: &str| out.lines().any(|x| x == l);
+    assert!(
+        line("chappe_webhooks_total{forge=\"gitea\",event=\"comment\",outcome=\"accepted\"} 1"),
+        "{out}"
+    );
+    assert!(
+        line(
+            "chappe_webhooks_total{forge=\"gitea\",event=\"unknown\",outcome=\"bad_signature\"} 1"
+        ),
+        "{out}"
+    );
+    assert!(
+        line("chappe_webhooks_total{forge=\"gitea\",event=\"other\",outcome=\"ignored\"} 1"),
+        "{out}"
+    );
+    assert!(!out.contains("ping") && !out.contains("acme"), "{out}");
+}

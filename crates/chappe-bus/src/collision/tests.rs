@@ -203,3 +203,18 @@ fn an_old_edit_of_an_idle_session_is_not_a_collision() {
         .unwrap();
     assert!(notes(&store, &a).is_empty() && notes(&store, &b).is_empty());
 }
+
+#[test]
+fn a_told_collision_is_counted_once_per_pair_not_per_note() {
+    let store = Store::open_in_memory().unwrap();
+    let a = session(&store, "/w/one");
+    let b = session(&store, "/w/two");
+    store
+        .set_activity(&agent(), &a, edits("/w/one", "src/a.rs"), T0 + 1)
+        .unwrap();
+    store
+        .set_activity(&agent(), &b, edits("/w/two", "src/a.rs"), T0 + 2)
+        .unwrap();
+    let out = store.metrics().render();
+    assert!(out.contains("chappe_collision_notes_total 1\n"), "{out}");
+}
