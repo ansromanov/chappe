@@ -384,3 +384,21 @@ fn an_old_activity_is_not_shown_as_what_the_session_does() {
     });
     assert!(who_table(&rows).lines().nth(1).unwrap().ends_with("-"));
 }
+
+#[test]
+fn an_older_service_that_does_not_know_name_by_hand_is_told_again_without_it() {
+    let refused = |status, reason: &str| Reply::Refused {
+        status,
+        reason: reason.into(),
+    };
+    assert!(refuses_name_by_hand(&refused(
+        422,
+        "unknown field `name_by_hand`, expected one of `roles`"
+    )));
+    assert!(!refuses_name_by_hand(&refused(
+        422,
+        "role: Bad is not valid"
+    )));
+    assert!(!refuses_name_by_hand(&refused(403, "name_by_hand")));
+    assert!(!refuses_name_by_hand(&Reply::Ok("{}".into())));
+}

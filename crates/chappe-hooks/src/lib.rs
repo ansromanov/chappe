@@ -381,7 +381,7 @@ fn register(client: &Client, r: Register, env: &Env) -> Result<Reply, String> {
     // The tool tells its commands the id of the session: the host needs it to wake it.
     let session_id = r.session_id.as_deref().or(env.tool_session_id());
     let name = r.name.clone().or_else(|| env.session_name(session_id));
-    let body = RegisterBody {
+    let mut body = RegisterBody {
         roles: &r.roles,
         project,
         issue: r.issue.as_deref(),
@@ -392,7 +392,18 @@ fn register(client: &Client, r: Register, env: &Env) -> Result<Reply, String> {
         name: name.as_deref(),
         name_by_hand: r.name.is_some(),
     };
-    Ok(client.post_json("/v1/sessions", &body))
+    let reply = client.post_json("/v1/sessions", &body);
+    if body.name_by_hand && refuses_name_by_hand(&reply) {
+        // A service older than this client does not know the field: register without it.
+        body.name_by_hand = false;
+        return Ok(client.post_json("/v1/sessions", &body));
+    }
+    Ok(reply)
+}
+
+/// Whether a service that predates `name_by_hand` turned the registration away for it.
+fn refuses_name_by_hand(reply: &Reply) -> bool {
+    matches!(reply, Reply::Refused { status: 422, reason } if reason.contains("name_by_hand"))
 }
 
 /// A message of one of the kinds. An `ask` without `--send` only looks: it asks
