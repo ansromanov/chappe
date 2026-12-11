@@ -1,0 +1,22 @@
+//! Persistence. This module owns the connection, the schema, the migrations and
+//! (as areas move in, see ADR 0004) all the SQL. The rest of the crate talks to it
+//! through the area traits, which are all supertraits of [`Tx`].
+//!
+//! Layout: `sqlite` is the backend; `fake` is the in-memory fake for tests of the
+//! decision logic; `contract` holds the one test suite that every backend (the fake
+//! included) must pass.
+
+pub mod fake;
+mod sqlite;
+
+#[cfg(test)]
+mod contract;
+
+#[cfg(test)]
+pub(crate) use sqlite::MIGRATIONS;
+pub use sqlite::{Sqlite, SqliteTx};
+
+/// Everything a transaction can do: a supertrait of the area traits. It grows with
+/// each area that moves behind a trait. [`crate::store::Store::atomic`] hands it to the
+/// closure it runs.
+pub trait Tx {}

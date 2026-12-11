@@ -19,6 +19,7 @@ pub mod notifications;
 pub mod pages;
 pub mod registry;
 pub mod stats;
+pub mod storage;
 pub mod store;
 pub mod wakes;
 pub mod web;
