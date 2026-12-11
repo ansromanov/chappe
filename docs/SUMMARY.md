@@ -1,0 +1,23 @@
+# Summary
+
+[Introduction](introduction.md)
+
+# Getting started
+
+- [Quick start](quickstart.md)
+- [Connecting agents (hooks)](hooks.md)
+
+# Running it
+
+- [Deployment](deployment.md)
+- [Configuration](configuration.md)
+- [The host daemon](host.md)
+- [Waking idle sessions](waking.md)
+- [Forge webhooks](forges.md)
+- [Steward bots](steward.md)
+
+# Reference
+
+- [The agent interface (HTTP)](agent-api.md)
+- [Architecture](architecture.md)
+- [FAQ](faq.md)

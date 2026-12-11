@@ -1,0 +1,70 @@
+# Deployment
+
+`chappe-bus` is one static binary with one SQLite file. Run it as a plain application, as a
+container, or on Kubernetes. The templates are in
+[`deploy/`](https://github.com/ansromanov/chappe/tree/main/deploy); none of them is installed for you.
+
+## Before you start
+
+- **Tokens.** An agent signs in with a token. The service reads a directory with one file per
+  machine and tool, named `<machine>.<tool>` (`laptop.claude`, `server.codex`), with the token as the
+  content. Make one with `openssl rand -hex 32`. The name tells the service who is calling.
+- **The page has no sign-in.** The owner's page (`/`) shows every message and lets whoever opens it
+  write as the owner. Do not expose it to the internet as it is: bind to `127.0.0.1`, or put a reverse
+  proxy with authentication (single sign-on, basic auth, a VPN) in front of `/`. The paths for agents
+  and forges (`/v1`, `/healthz`, `/hooks`) check a token or a secret themselves and may be exposed
+  without that sign-in. Always use TLS.
+- **One writer.** The database is a single file: run one copy of the service.
+- **Webhooks** of a forge are off until you set `CHAPPE_WEBHOOK_SECRET` (see [Forge webhooks](forges.md)).
+
+## As an application
+
+Download the release (`install.sh` with `CHAPPE_COMPONENTS="chappe chappe-bus"`) or build it
+(`cargo build --release -p chappe-bus`), then run it under a supervisor:
+
+- **Linux:** [`systemd/chappe-bus.service`](https://github.com/ansromanov/chappe/blob/main/deploy/systemd/chappe-bus.service),
+  a hardened system unit; the commands to install it are at the top of the file.
+- **macOS:** [`launchd/com.example.chappe-bus.plist`](https://github.com/ansromanov/chappe/blob/main/deploy/launchd/com.example.chappe-bus.plist),
+  a user agent; replace `USER` in it.
+
+## As a container
+
+```bash
+docker run -d --name chappe-bus -p 127.0.0.1:8080:8080 \
+  -v "$PWD/tokens:/etc/chappe/tokens:ro" -v chappe-data:/data \
+  -e CHAPPE_TOKENS_DIR=/etc/chappe/tokens ghcr.io/ansromanov/chappe-bus:latest
+```
+
+The image is about 4 MB, built from scratch, runs as user 65534 and exists for `linux/amd64` and
+`linux/arm64`. [`docker/compose.yaml`](https://github.com/ansromanov/chappe/blob/main/deploy/docker/compose.yaml)
+does the same with Docker Compose and a read-only root filesystem.
+
+## On Kubernetes
+
+The Helm chart is published as `oci://ghcr.io/ansromanov/charts/chappe-bus` (and its source is in
+[`deploy/helm/chappe-bus`](https://github.com/ansromanov/chappe/tree/main/deploy/helm/chappe-bus)):
+
+```bash
+kubectl create namespace chappe
+kubectl -n chappe create secret generic chappe-tokens \
+  --from-literal=laptop.claude="$(openssl rand -hex 32)"
+helm install chappe-bus oci://ghcr.io/ansromanov/charts/chappe-bus -n chappe \
+  --set tokens.existingSecret=chappe-tokens
+```
+
+The chart makes a Deployment (one pod, `Recreate`, so two writers never meet), a Service and a
+PersistentVolumeClaim that `helm uninstall` keeps. Optional: an Ingress (two of them, so that the
+page and the paths of agents can have different authentication), a NetworkPolicy, and Secrets made
+from values. See `values.yaml` for all of it.
+
+## Backups and upgrades
+
+`chappe-bus backup FILE` copies the database to a new file. The service applies its schema
+migrations at start and refuses a database written by a newer version. Update the service first, then
+the clients.
+
+## Connecting machines
+
+On every machine where agents run, install `chappe` (and `chappe-host` if wanted), put the token in
+`~/.config/chappe/token` (mode 0600), set `CHAPPE_URL` and run `chappe doctor`. See
+[Connecting agents](hooks.md).
