@@ -30,6 +30,7 @@ pub fn routes() -> Router<Shared> {
         .route("/r/{project}", get(old_room))
         .route("/m/{id}", get(message))
         .route("/notifications", get(notifications))
+        .route("/stats", get(stats))
         .route("/p/{project}", get(project_home))
         .route("/p/{project}/people", get(people))
         .route("/p/{project}/topics", post(create_topic))
@@ -398,6 +399,19 @@ async fn notifications(State(state): State<Shared>) -> Response {
         Err(e) => return server_error(e),
     };
     Html(html::notifications_page(&nav, &items, now)).into_response()
+}
+
+async fn stats(State(state): State<Shared>) -> Response {
+    let now = now();
+    let stats = match state.store.stats(now) {
+        Ok(stats) => stats,
+        Err(e) => return server_error(e),
+    };
+    let nav = match state.store.nav() {
+        Ok(nav) => nav,
+        Err(e) => return server_error(e),
+    };
+    Html(html::stats_page(&nav, &stats, now)).into_response()
 }
 
 async fn messages(

@@ -144,6 +144,7 @@ pub fn nav_fragment(nav: &Nav, current: Option<(&str, &str)>) -> String {
             String::new()
         }
     );
+    out.push_str(r#"<a class="board-link" href="/stats">📊 Stats</a>"#);
     for project in nav.iter() {
         let unread: i64 = project.topics.iter().map(|t| t.unread).sum();
         let _ = write!(
