@@ -151,7 +151,8 @@ impl Store {
         self.steward_tools.iter().any(|t| t == tool)
     }
 
-    /// Sessions and tokens, each call its own transaction.
+    /// Sessions and tokens, each call its own transaction. Like `conn()`, it locks the
+    /// connection: calling it inside `atomic` deadlocks; use the `Tx` the closure gets.
     pub(crate) fn registry(&self) -> &dyn RegistryStore {
         &self.db
     }

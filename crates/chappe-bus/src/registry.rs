@@ -360,7 +360,8 @@ fn owned_in(tx: &dyn Tx, agent: &Agent, handle: &str) -> StoreResult<Result<Sess
 
 impl Store {
     /// Runs `f` in one transaction. A refusal (an `Err` inside the `Ok`) is decided before
-    /// anything is written, so committing it changes nothing.
+    /// anything is written, so committing it changes nothing. Keep it so: a closure that
+    /// writes and then refuses would commit the write.
     fn atomically<R>(&self, f: impl FnOnce(&mut dyn Tx) -> StoreResult<Result<R>>) -> Result<R> {
         self.atomic(f)?
     }
