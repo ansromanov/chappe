@@ -580,7 +580,7 @@ fn an_ended_or_unknown_session_and_yourself_are_not_addressable() {
             .contains("has ended")
     );
     assert!(
-        unavailable_text(w.s.send(&gm(), ask(&w.browser, "audio-0000", "x"), T0 + 2))
+        unavailable_text(w.s.send(&gm(), ask(&w.browser, "audio-zzzz", "x"), T0 + 2))
             .contains("no session")
     );
     assert!(

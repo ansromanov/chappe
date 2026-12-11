@@ -165,10 +165,15 @@ working session gets its messages there, as before.
 
 `text` is `null` when nothing came. Only what wakes through the host daemon wakes here too: an
 ask, or the answer to an ask sent with `--wait`; a notice waits for the next checkpoint. When
-something wakes, every message waiting for the session is handed over and marked delivered, at
-once (the five-minute interval of the inbox does not apply), and the wake counts towards the
+something wakes, every message waiting for the session is handed over at once (the five-minute interval of the inbox does not apply), and the wake counts towards the
 session's two wakes an hour. While a session has a live waiter (one that asked in the last 45
 seconds), the host daemon is never asked to wake it, and the sender of an ask gets
 `"wake": "waiter"` (idle, it gets the ask within seconds), `"not_needed"` (working, it reads the
 ask at its next checkpoint) or `"limit"`. Errors: `403` for another machine's session, `410` for
 a session that has ended, `422` for a malformed body.
+
+Two-step delivery: what was handed over is not yet delivered. The hook prints it and then calls
+`POST /v1/wait/ack` with `{"handle": "dev-3c4d", "message_ids": [41]}` (`204`; `403` for another
+machine's session). Without that call (the hook was killed, the reply was lost) the messages
+return to the queue after two minutes and are handed over again, so a delivery can repeat but
+cannot be lost.

@@ -27,6 +27,7 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/messages", post(send_message))
         .route("/v1/inbox", post(read_inbox))
         .route("/v1/wait", post(wait_for_wake))
+        .route("/v1/wait/ack", post(ack_wake))
         .route("/v1/host/status", get(host_status))
         .route("/v1/host/claim", post(host_claim))
         .route("/v1/host/wakes/{id}", post(host_report))
@@ -646,6 +647,26 @@ async fn wait_for_wake(
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         waited += 1;
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AckRequest {
+    handle: String,
+    message_ids: Vec<i64>,
+}
+
+/// The hook of a waiter has printed what `/v1/wait` handed over: it is delivered now.
+async fn ack_wake(
+    State(state): State<Shared>,
+    Authenticated(agent): Authenticated,
+    body: Result<Json<AckRequest>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Json(req) = body.map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.body_text()))?;
+    state
+        .store
+        .ack_handed(&agent, &req.handle, &req.message_ids, now())?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The host daemon of a machine: a token named `<machine>.host`.

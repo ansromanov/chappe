@@ -18,6 +18,7 @@ const MAC: &str = "mac-token-long-enough-0123456789-ABCDEF";
 
 struct Bus {
     addr: SocketAddr,
+    state: std::sync::Arc<AppState>,
     _stop: watch::Sender<bool>,
 }
 
@@ -41,6 +42,7 @@ impl Bus {
             .unwrap();
         let (stop, shutdown) = watch::channel(false);
         let state = AppState::new(store, shutdown);
+        let shared = state.clone();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let addr = listener.local_addr().unwrap();
@@ -58,7 +60,11 @@ impl Bus {
                 .await;
             });
         });
-        Bus { addr, _stop: stop }
+        Bus {
+            addr,
+            state: shared,
+            _stop: stop,
+        }
     }
 }
 
@@ -203,6 +209,17 @@ fn an_ask_wakes_the_waiting_session_within_seconds() {
     );
     assert!(err.contains("check the sound"), "{err}");
     assert!(err.contains("chappe answer --ask"), "{err}");
+    // Nothing is left handed over: the hook acknowledged what it printed.
+    let agent = chappe_bus::store::Agent {
+        machine: "host-a".into(),
+        tool: "claude".into(),
+    };
+    let settled = bus
+        .state
+        .store
+        .ack_handed(&agent, &idle, &[1, 2, 3], chappe_bus::store::now())
+        .unwrap();
+    assert_eq!(settled, 0, "the hook acknowledged what it printed");
     assert!(
         sent_at.elapsed() < Duration::from_secs(5),
         "woken {:?} after the ask",
