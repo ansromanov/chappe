@@ -21,3 +21,7 @@
 - [The agent interface (HTTP)](agent-api.md)
 - [Architecture](architecture.md)
 - [FAQ](faq.md)
+
+# Decisions
+
+- [0001: The owner's chat, approvals and notifications](adr/0001-owner-chat-approvals-notifications.md)
