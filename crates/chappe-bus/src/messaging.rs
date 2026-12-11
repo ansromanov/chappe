@@ -28,6 +28,9 @@ pub use dm::*;
 mod threads;
 pub use threads::*;
 
+mod approvals;
+pub use approvals::*;
+
 mod inbox;
 pub use inbox::*;
 
@@ -95,6 +98,10 @@ pub struct Outgoing {
     pub pull: Option<String>,
     pub head: Option<String>,
     pub reason: Option<String>,
+    /// `approve` only: what the owner is asked to allow (one of [`APPROVE_ACTIONS`]) and its
+    /// target (a pull request `owner/repo#7`, a branch, a name). `head` is the commit it is bound to.
+    pub action: Option<String>,
+    pub target: Option<String>,
     /// Check everything and say who would get it, but send nothing.
     #[serde(default)]
     pub dry_run: bool,
@@ -338,6 +345,7 @@ impl Store {
             );
         }
         expire_wakes(&conn, now)?;
+        approvals::expire_approvals(&conn, now)?;
         let route = route(&conn, kind, &me, &fields, now)?;
         let text = match &route.note {
             Some(note) => format!("{text}\n{note}"),
@@ -403,13 +411,16 @@ impl Store {
             "INSERT INTO messages (project, topic, sender, kind, text, created_at, target, to_handle, reply_by, answers, from_project, wait, sender_name)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
-                route.project, route.topic, me.handle, kind.as_str(), text, now, route.target, route.to_handle,
+                route.project, route.topic, me.handle, kind.stored(), text, now, route.target, route.to_handle,
                 reply_by, route.answers, me.project, o.wait, me.name
             ],
         )?;
         let id = conn.last_insert_rowid();
         if let Some(key) = &fields.pull {
             steward::record(&conn, &me, key, id, now)?;
+        }
+        if kind == Kind::Approve {
+            approvals::record(&conn, &me, &fields, id, reply_by.unwrap_or(now), now)?;
         }
         for s in &route.receivers {
             conn.execute(
@@ -468,6 +479,7 @@ impl Store {
             "UPDATE sessions SET last_seen = ?2, process_gone_at = NULL, idle_since = NULL WHERE handle = ?1",
             params![handle, now],
         )?;
+        approvals::expire_approvals(&conn, now)?;
         expire_wakes(&conn, now)?;
         expire_queue(&conn, handle, now)?;
         close_unanswered(&conn, handle, now)?;

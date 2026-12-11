@@ -99,3 +99,10 @@ reaches that session only and wakes it when idle. A reply carries `reply_to`, th
 message, so a reply to a reply stays in the same thread. A thread is open, closed (takes no more
 replies) or archived (left out of the topic's feed, still reachable by its address); the state is
 kept in `threads` for the first message.
+
+An approval request (`approve`) is a message to the owner with a row in `approvals` that holds the
+request (action, target, commit, expiry) and its state. It is stored as a message of kind `owner`,
+so the schema of `messages` did not change; the row says it is a request. The card shows on
+`/notifications` until it is decided, and the owner decides on the thread page of the card. The
+decision and an expiry are written as a message of the owner in that thread for the agent. Expiry is
+done on the next read (an inbox, a page, the notifications) and is a denial.

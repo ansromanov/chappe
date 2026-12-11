@@ -15,6 +15,10 @@ pub(super) struct Fields {
     pub(super) result: Option<String>,
     /// A steward's notice: what it is about.
     pub(super) pull: Option<steward::PullKey>,
+    /// An approval request: what, of what, and the commit it is bound to.
+    pub(super) action: Option<String>,
+    pub(super) target: Option<String>,
+    pub(super) head: Option<String>,
 }
 
 /// A single-line optional field: trimmed, empty means absent.
@@ -63,6 +67,8 @@ pub(super) fn check_allowed(kind: Kind, o: &Outgoing) -> Result<()> {
         ("pull", o.pull.is_some()),
         ("head", o.head.is_some()),
         ("reason", o.reason.is_some()),
+        ("action", o.action.is_some()),
+        ("target", o.target.is_some()),
     ];
     let allowed: &[&str] = match kind {
         Kind::Announce => &["topic", "what", "why", "link"],
@@ -72,6 +78,7 @@ pub(super) fn check_allowed(kind: Kind, o: &Outgoing) -> Result<()> {
             "to", "topic", "what", "why", "link", "pull", "head", "reason",
         ],
         Kind::Owner => &["topic", "what", "why", "expect", "link"],
+        Kind::Approve => &["topic", "action", "target", "why", "by", "head", "link"],
     };
     for (name, used) in used {
         if used && !allowed.contains(&name) {
@@ -118,8 +125,27 @@ impl Fields {
             link,
             ask: o.ask,
             result: field("result", &o.result, 500)?,
-            pull: steward::clean_pull(o)?,
+            pull: if kind == Kind::Approve {
+                None
+            } else {
+                steward::clean_pull(o)?
+            },
+            action: field("action", &o.action, 20)?,
+            target: field("target", &o.target, 120)?,
+            head: if kind == Kind::Approve {
+                field("head", &o.head, 64)?
+            } else {
+                None
+            },
         };
+        if kind == Kind::Approve
+            && let Some(a) = f.action.as_deref().filter(|a| !APPROVE_ACTIONS.contains(a))
+        {
+            return invalid(format!(
+                "--action {a}: one of {}",
+                APPROVE_ACTIONS.join(", ")
+            ));
+        }
         let missing = |names: &[(&str, bool)]| -> Result<()> {
             let gone: Vec<_> = names
                 .iter()
@@ -151,6 +177,11 @@ impl Fields {
                 ("what", f.what.is_some()),
                 ("why", f.why.is_some()),
                 ("expect", f.expect.is_some()),
+            ])?,
+            Kind::Approve => missing(&[
+                ("action", f.action.is_some()),
+                ("target", f.target.is_some()),
+                ("why", f.why.is_some()),
             ])?,
         }
         Ok(f)
@@ -191,6 +222,15 @@ pub(super) fn compose(kind: Kind, f: &Fields, now: i64) -> (String, Option<i64>)
             put("Needed from the owner", &f.what);
             put("Why", &f.why);
             put("Expect", &f.expect);
+        }
+        Kind::Approve => {
+            put("Approval needed for", &f.action);
+            put("Target", &f.target);
+            put("Commit", &f.head);
+            put("Why", &f.why);
+            let by = now + f.by_secs.unwrap_or(APPROVE_DEFAULT_SECS);
+            reply_by = Some(by);
+            lines.push(("Expires", format!("by {} UTC", format_hm(by))));
         }
     }
     if let Some(l) = &f.link {

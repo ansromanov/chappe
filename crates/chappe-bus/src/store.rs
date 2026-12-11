@@ -306,6 +306,22 @@ const MIGRATIONS: &[&str] = &[
         at INTEGER NOT NULL
     ) STRICT;
 ",
+    "
+    -- Approval requests of agents: the card is a message (id = message id); the decision is here.
+    CREATE TABLE approvals (
+        id INTEGER PRIMARY KEY REFERENCES messages(id),
+        handle TEXT NOT NULL,
+        project TEXT NOT NULL,
+        action TEXT NOT NULL,
+        target TEXT NOT NULL,
+        ref TEXT,
+        state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'approved', 'denied', 'expired')),
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        decided_at INTEGER
+    ) STRICT;
+    CREATE INDEX approvals_by_handle ON approvals (handle, created_at);
+",
 ];
 
 /// `last_used_at` is refreshed at most this often, so polling does not write.

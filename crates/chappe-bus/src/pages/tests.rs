@@ -518,3 +518,52 @@ async fn the_owner_replies_in_a_thread_closes_and_archives_it() {
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn the_owner_decides_an_approval_on_the_page_once() {
+    let (app, state) = app();
+    let dev = register(&app, TOKEN, r#"{"roles":["dev"],"project":"demo"}"#).await;
+    let card = format!(
+        r#"{{"handle":"{dev}","kind":"approve","action":"merge","target":"o/r#7","why":"green","head":"abc"}}"#
+    );
+    let (status, _, out) = call(&app, api("POST", "/v1/messages", Some(TOKEN), Some(&card))).await;
+    assert_eq!(status, StatusCode::CREATED, "{out}");
+    let id = state.store.pending_approvals(crate::store::now()).unwrap()[0].id;
+    let (_, _, nav) = call(&app, get_req("/nav")).await;
+    assert!(nav.contains(r#"title="1 new""#), "{nav}");
+    let (_, _, page) = call(&app, get_req(&format!("/t/{id}"))).await;
+    assert!(
+        page.contains(&format!(r#"action="/t/{id}/decide""#)),
+        "{page}"
+    );
+    let url = format!("/t/{id}/decide");
+    assert_eq!(
+        call(
+            &app,
+            form_req(&url, "decision=approve", Some("https://evil.test"))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(&app, form_req(&url, "decision=maybe", None)).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let (status, headers, _) = call(&app, form_req(&url, "decision=approve", None)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[LOCATION], format!("/t/{id}").as_str());
+    // A second click, even the other button, changes nothing.
+    call(&app, form_req(&url, "decision=deny", None)).await;
+    let (_, _, page) = call(&app, get_req(&format!("/t/{id}"))).await;
+    assert!(
+        page.contains("approved.") && !page.contains("/decide"),
+        "{page}"
+    );
+    assert_eq!(
+        call(&app, form_req("/t/9999/decide", "decision=deny", None))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+}

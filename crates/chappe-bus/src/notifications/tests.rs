@@ -190,3 +190,60 @@ mod page {
         assert!(page.contains(r#"<li class="seen">"#), "{page}");
     }
 }
+
+mod approvals {
+    use super::*;
+    use crate::messaging::Outgoing;
+
+    #[test]
+    fn a_pending_approval_is_listed_once_not_as_a_question_and_leaves_when_decided() {
+        let s = store();
+        let h = session(&s);
+        let card = s
+            .send(
+                &crate::store::Agent {
+                    machine: "host-a".into(),
+                    tool: "claude".into(),
+                },
+                Outgoing {
+                    handle: h.clone(),
+                    kind: "approve".into(),
+                    action: Some("merge".into()),
+                    target: Some("o/r#7".into()),
+                    why: Some("green".into()),
+                    ..Outgoing::default()
+                },
+                T0,
+            )
+            .unwrap()
+            .id
+            .unwrap();
+        assert_eq!(keys(&s, T0 + 1), [format!("approve:{card}")]);
+        let item = &s.notifications(T0 + 1).unwrap()[0];
+        assert!(item.text.contains("approve: merge o/r#7") && item.link == format!("/t/{card}"));
+        s.decide_approval(card, true, T0 + 2).unwrap();
+        assert!(keys(&s, T0 + 3).is_empty());
+        // One that runs out unanswered leaves the list too.
+        let second = s
+            .send(
+                &crate::store::Agent {
+                    machine: "host-a".into(),
+                    tool: "claude".into(),
+                },
+                Outgoing {
+                    handle: h,
+                    kind: "approve".into(),
+                    action: Some("release".into()),
+                    target: Some("v1".into()),
+                    why: Some("ready".into()),
+                    ..Outgoing::default()
+                },
+                T0 + 4,
+            )
+            .unwrap()
+            .id
+            .unwrap();
+        assert_eq!(keys(&s, T0 + 5), [format!("approve:{second}")]);
+        assert!(keys(&s, T0 + 4 + 3600).is_empty());
+    }
+}

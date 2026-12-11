@@ -329,7 +329,7 @@ impl Store {
                 new.project,
                 new.topic,
                 new.sender,
-                new.kind.as_str(),
+                new.kind.stored(),
                 text,
                 created_at
             ],

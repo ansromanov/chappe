@@ -25,15 +25,17 @@ pub enum Kind {
     Answer,
     Notice,
     Owner,
+    Approve,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [
+    pub const ALL: [Kind; 6] = [
         Kind::Announce,
         Kind::Ask,
         Kind::Answer,
         Kind::Notice,
         Kind::Owner,
+        Kind::Approve,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -43,6 +45,16 @@ impl Kind {
             Kind::Answer => "answer",
             Kind::Notice => "notice",
             Kind::Owner => "owner",
+            Kind::Approve => "approve",
+        }
+    }
+
+    /// The kind as the table `messages` stores it. An approval request is a message to the owner;
+    /// that it is a request is the row in `approvals` with the same id.
+    pub fn stored(self) -> &'static str {
+        match self {
+            Kind::Approve => Kind::Owner.as_str(),
+            k => k.as_str(),
         }
     }
 
@@ -58,6 +70,7 @@ impl Kind {
             Kind::Answer => "answer",
             Kind::Notice => "notice",
             Kind::Owner => "to the owner",
+            Kind::Approve => "approval",
         }
     }
 }

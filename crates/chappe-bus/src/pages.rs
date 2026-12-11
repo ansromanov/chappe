@@ -39,6 +39,7 @@ pub fn routes() -> Router<Shared> {
         .route("/t/{id}", get(thread_page))
         .route("/t/{id}/reply", post(post_reply))
         .route("/t/{id}/state", post(set_state))
+        .route("/t/{id}/decide", post(decide))
         .route("/s/{handle}", get(session_page))
         .route("/s/{handle}/post", post(post_dm))
 }
@@ -275,7 +276,12 @@ async fn thread_page(State(state): State<Shared>, Path(id): Path<i64>) -> Respon
         Ok(nav) => nav,
         Err(e) => return server_error(e),
     };
-    Html(html::thread_page(&nav, &thread, now())).into_response()
+    let now = now();
+    let approval = match state.store.approval(id, now) {
+        Ok(a) => a,
+        Err(e) => return server_error(e),
+    };
+    Html(html::thread_page(&nav, &thread, approval.as_ref(), now)).into_response()
 }
 
 /// Free text of the owner to the author of the first message of a thread.
@@ -311,6 +317,44 @@ async fn post_reply(
 #[derive(Deserialize)]
 struct StateForm {
     state: String,
+}
+
+#[derive(Deserialize)]
+struct DecideForm {
+    decision: String,
+}
+
+/// The owner approves or denies an approval request. A second click changes nothing.
+async fn decide(
+    State(state): State<Shared>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Form(form): Form<DecideForm>,
+) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "foreign origin").into_response();
+    }
+    let back = format!("/t/{id}");
+    let approve = match form.decision.as_str() {
+        "approve" => true,
+        "deny" => false,
+        _ => {
+            return refusal(
+                &state,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "the decision is approve or deny",
+                &back,
+            );
+        }
+    };
+    match state.store.decide_approval(id, approve, now()) {
+        Ok(Some(_)) => {
+            state.notify("approvals".to_string());
+            Redirect::to(&back).into_response()
+        }
+        Ok(None) => not_found("no such approval request"),
+        Err(e) => server_error(e),
+    }
 }
 
 /// Opens, closes or archives a thread.

@@ -11,6 +11,7 @@ pub fn render(item: &InboxItem) -> String {
         Kind::Answer => "answer",
         Kind::Notice => "notice",
         Kind::Owner => "message",
+        Kind::Approve => "approval request",
     };
     let mut out = if item.from == OWNER {
         format!(
