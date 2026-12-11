@@ -1060,15 +1060,20 @@ fn two_sessions_editing_one_path_of_one_repository_are_told_once() {
         env
     };
     let (a, b) = (start("collide-a", "sess-ca"), start("collide-b", "sess-cb"));
+    // JSON built by a serializer: a Windows directory has backslashes.
     let batch = |session: &str, dir: &str| {
-        format!(
-            r#"{{"session_id":"{session}","cwd":"{dir}","hook_event_name":"PostToolBatch","tool_calls":[{{"tool_name":"Edit","tool_input":{{"file_path":"{dir}/src/a.rs"}}}}]}}"#
-        )
+        serde_json::json!({
+            "session_id": session,
+            "cwd": dir,
+            "hook_event_name": "PostToolBatch",
+            "tool_calls": [{"tool_name": "Edit", "tool_input": {"file_path": format!("{dir}/src/a.rs")}}]
+        })
+        .to_string()
     };
     for (env, session, dir) in [(&a, "sess-ca", &one), (&b, "sess-cb", &two)] {
-        let payload = format!(
-            r#"{{"session_id":"{session}","cwd":"{dir}","hook_event_name":"SessionStart"}}"#
-        );
+        let payload =
+            serde_json::json!({"session_id": session, "cwd": dir, "hook_event_name": "SessionStart"})
+                .to_string();
         assert_eq!(hook(env, "SessionStart", &payload).code, 0);
     }
     assert_eq!(hook(&a, "PostToolBatch", &batch("sess-ca", &one)).out, "");
