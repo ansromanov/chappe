@@ -468,12 +468,12 @@ impl Store {
         }
         let last: Option<i64> = conn.query_row(
             "SELECT MAX(d.delivered_at) FROM deliveries d JOIN messages m ON m.id = d.message_id
-             WHERE d.handle = ?1 AND m.kind IN ('announce', 'notice')",
+             WHERE d.handle = ?1 AND m.kind <> 'ask'",
             [handle],
             |r| r.get(0),
         )?;
-        // The interval runs from the last notice or announcement handed over, so a stream
-        // of asks does not keep one back. Inside it only what is waiting for an answer comes at once: an ask,
+        // The interval runs from the last delivery that was not an ask, so a stream of
+        // asks does not keep a notice back. Inside it only what is waiting for an answer comes at once: an ask,
         // an answer, a message of the owner. Notices and announcements wait for it.
         let held = last.filter(|l| now - l < INBOX_INTERVAL);
         let mut waiting_back = 0;
