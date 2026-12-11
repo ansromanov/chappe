@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use args::{Command, KINDS, Message, Register, USAGE};
 
+mod activity;
 mod client;
 use client::*;
 
@@ -258,6 +259,33 @@ fn ago(secs: i64) -> String {
     }
 }
 
+/// An activity older than this is not what the session does now.
+const DOING_FRESH_SECS: i64 = 600;
+
+/// `Bash: cargo test, 2 files`; `-` when nothing is known or it is old.
+fn doing_cell(activity: Option<&ActivityRow>) -> String {
+    let Some(a) = activity.filter(|a| a.secs_ago <= DOING_FRESH_SECS) else {
+        return "-".into();
+    };
+    let mut parts: Vec<String> = Vec::new();
+    match (a.tool.as_deref(), a.command.as_deref()) {
+        (Some(tool), Some(command)) => parts.push(format!("{tool}: {command}")),
+        (Some(tool), None) => parts.push(tool.to_string()),
+        (None, Some(command)) => parts.push(command.to_string()),
+        (None, None) => {}
+    }
+    match a.files.len() {
+        0 => {}
+        1 => parts.push("1 file".into()),
+        n => parts.push(format!("{n} files")),
+    }
+    if parts.is_empty() {
+        "-".into()
+    } else {
+        parts.join(", ")
+    }
+}
+
 fn who_table(rows: &[Row]) -> String {
     if rows.is_empty() {
         return "nobody is registered\n".to_string();
@@ -269,8 +297,12 @@ fn who_table(rows: &[Row]) -> String {
         .map(String::from)
         .to_vec(),
     ];
+    let doing = rows.iter().any(|r| r.activity.is_some());
+    if doing {
+        cells[0].push("DOING".into());
+    }
     for r in rows {
-        cells.push(vec![
+        let mut cell = vec![
             r.handle.clone(),
             r.name.clone().unwrap_or_else(|| "-".into()),
             r.roles.join(","),
@@ -279,7 +311,11 @@ fn who_table(rows: &[Row]) -> String {
             r.issue.clone().unwrap_or_else(|| "-".into()),
             r.state.clone(),
             ago(r.last_seen_secs_ago),
-        ]);
+        ];
+        if doing {
+            cell.push(doing_cell(r.activity.as_ref()));
+        }
+        cells.push(cell);
     }
     table(&cells)
 }
@@ -550,6 +586,7 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                     name: None,
                     worktree: None,
                     branch: None,
+                    activity: None,
                 },
             )
         }),

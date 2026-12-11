@@ -257,6 +257,13 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE deliveries_new RENAME TO deliveries;
     CREATE INDEX deliveries_by_handle ON deliveries (handle, state);
 ",
+    "
+    -- What a live session is doing now (see activity.rs): the latest record only.
+    ALTER TABLE sessions ADD COLUMN activity_tool TEXT;
+    ALTER TABLE sessions ADD COLUMN activity_command TEXT;
+    ALTER TABLE sessions ADD COLUMN activity_files TEXT;
+    ALTER TABLE sessions ADD COLUMN activity_at INTEGER;
+",
 ];
 
 /// `last_used_at` is refreshed at most this often, so polling does not write.

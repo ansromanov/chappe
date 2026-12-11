@@ -63,6 +63,7 @@ fn session(handle: &str, project: &str, last_seen: i64) -> Session {
         left_at: None,
         process_gone_at: None,
         steward: false,
+        activity: None,
     }
 }
 
@@ -755,4 +756,39 @@ fn pages_say_they_are_english() {
 fn error_page_escapes_reason() {
     let out = error_page(&nav(), "Error", "<b>", "/p/all/general");
     assert!(!out.contains("<b>") && out.contains("&lt;b&gt;"));
+}
+
+#[test]
+fn the_board_says_what_a_session_does_and_escapes_it() {
+    let mut s = session("dev-1", "demo", 1000);
+    s.activity = Some(crate::activity::Activity {
+        tool: Some("Bash".into()),
+        command: Some("echo <b>x</b>".into()),
+        files: vec!["a.rs".into(), "b.rs".into()],
+        at: 990,
+    });
+    let out = board_fragment_with(
+        &[s.clone()],
+        &[],
+        &[],
+        &HashMap::new(),
+        &AnswerStats::default(),
+        1000,
+    );
+    assert!(out.contains("<th>Doing</th>"), "{out}");
+    assert!(
+        out.contains("Bash: echo &lt;b&gt;x&lt;/b&gt;, 2 files"),
+        "{out}"
+    );
+    assert!(!out.contains("<b>x</b>"));
+    // An old record is not what the session does now.
+    let out = board_fragment_with(
+        &[s],
+        &[],
+        &[],
+        &HashMap::new(),
+        &AnswerStats::default(),
+        5000,
+    );
+    assert!(!out.contains("Bash:"), "{out}");
 }

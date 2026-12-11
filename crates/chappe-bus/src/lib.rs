@@ -2,6 +2,7 @@
 //! owner's page. Design: `docs/architecture/agent-coordination.md`.
 
 mod access_log;
+pub mod activity;
 pub mod api;
 pub mod auth;
 pub mod chat;

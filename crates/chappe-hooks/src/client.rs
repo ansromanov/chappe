@@ -68,6 +68,18 @@ pub(super) struct Row {
     pub(super) branch: Option<String>,
     pub(super) state: String,
     pub(super) last_seen_secs_ago: i64,
+    /// What the session did last, when its hook reported it.
+    #[serde(default)]
+    pub(super) activity: Option<ActivityRow>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct ActivityRow {
+    pub(super) tool: Option<String>,
+    pub(super) command: Option<String>,
+    #[serde(default)]
+    pub(super) files: Vec<String>,
+    pub(super) secs_ago: i64,
 }
 
 #[derive(Deserialize)]
@@ -163,6 +175,9 @@ pub(crate) struct InboxBody<'a> {
     pub(crate) worktree: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) branch: Option<&'a str>,
+    /// What the session did since the last checkpoint, for the registry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) activity: Option<&'a crate::activity::ActivityBody>,
 }
 
 #[derive(Deserialize)]

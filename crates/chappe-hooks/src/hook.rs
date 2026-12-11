@@ -59,8 +59,8 @@ pub fn run_hook(
 
     let context = match event.as_str() {
         "SessionStart" => start(&client, env, session_id, &payload, err),
-        "PostToolBatch" => inbox(&client, env, session_id, &payload, true),
-        "UserPromptSubmit" => inbox(&client, env, session_id, &payload, false),
+        "PostToolBatch" => inbox(&client, env, session_id, &payload, event, true),
+        "UserPromptSubmit" => inbox(&client, env, session_id, &payload, event, false),
         other => {
             let _ = writeln!(err, "chappe hook: no handler for {other:?}");
             None
@@ -296,6 +296,7 @@ fn inbox(
     env: &Env,
     session_id: &str,
     payload: &Value,
+    event: &str,
     rate_limited: bool,
 ) -> Option<String> {
     let handle = env.remembered_handle(session_id)?;
@@ -307,6 +308,7 @@ fn inbox(
     // finds its issue by them.
     let cwd = payload["cwd"].as_str();
     let branch = cwd.and_then(git_branch);
+    let activity = crate::activity::activity_of(event, payload);
     match client.post_json(
         "/v1/inbox",
         &InboxBody {
@@ -314,6 +316,7 @@ fn inbox(
             name: name.as_deref(),
             worktree: cwd,
             branch: branch.as_deref(),
+            activity: activity.as_ref(),
         },
     ) {
         Reply::Ok(reply) => {
