@@ -22,6 +22,8 @@ pub struct TopicInfo {
     pub about: Option<String>,
     pub messages: i64,
     pub last_at: Option<i64>,
+    /// Messages of agents the owner has not seen: those after the topic was last opened.
+    pub unread: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,8 +136,11 @@ impl Store {
     pub fn nav(&self) -> Result<Vec<ProjectNav>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT t.project, t.name, t.about, COUNT(m.id), MAX(m.created_at)
-             FROM topics t LEFT JOIN messages m ON m.project = t.project AND m.topic = t.name
+            "SELECT t.project, t.name, t.about, COUNT(m.id), MAX(m.created_at),
+                    COALESCE(SUM(m.sender != 'owner' AND m.id > COALESCE(r.last_id, 0)), 0)
+             FROM topics t
+             LEFT JOIN messages m ON m.project = t.project AND m.topic = t.name
+             LEFT JOIN owner_reads r ON r.project = t.project AND r.topic = t.name
              GROUP BY t.project, t.name
              ORDER BY t.project <> 'all', t.project, t.name <> 'general', t.name",
         )?;
@@ -147,6 +152,7 @@ impl Store {
                     about: row.get(2)?,
                     messages: row.get(3)?,
                     last_at: row.get(4)?,
+                    unread: row.get(5)?,
                 },
             ))
         })?;
@@ -164,6 +170,17 @@ impl Store {
         Ok(nav)
     }
 
+    /// The owner has seen the topic up to its last message.
+    pub fn mark_read(&self, project: &str, topic: &str) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO owner_reads (project, topic, last_id)
+             SELECT ?1, ?2, COALESCE(MAX(id), 0) FROM messages WHERE project = ?1 AND topic = ?2
+             ON CONFLICT (project, topic) DO UPDATE SET last_id = MAX(last_id, excluded.last_id)",
+            params![project, topic],
+        )?;
+        Ok(())
+    }
+
     pub fn topic(&self, project: &str, topic: &str) -> Result<Option<TopicInfo>> {
         let conn = self.conn();
         let found = conn
@@ -178,6 +195,7 @@ impl Store {
                         about: row.get(1)?,
                         messages: row.get(2)?,
                         last_at: row.get(3)?,
+                        unread: 0,
                     })
                 },
             )
@@ -247,6 +265,7 @@ impl Store {
             about,
             messages: 0,
             last_at: None,
+            unread: 0,
         })
     }
 
@@ -639,5 +658,44 @@ mod tests {
         let raw = "<script>alert('x')</script> & \"quotes\"";
         post(&s, "all", "general", raw).unwrap();
         assert_eq!(s.recent_messages("all", "general", 1).unwrap()[0].text, raw);
+    }
+
+    fn unread(s: &Store, project: &str, topic: &str) -> i64 {
+        let nav = s.nav().unwrap();
+        let p = nav.iter().find(|p| p.name == project).unwrap();
+        p.topics.iter().find(|t| t.name == topic).unwrap().unread
+    }
+
+    fn agent_post(s: &Store, project: &str, topic: &str, text: &str) {
+        s.add_message(&NewMessage {
+            project,
+            topic,
+            sender: "dev-1",
+            kind: Kind::Announce,
+            text,
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn messages_of_agents_are_unread_until_the_owner_opens_the_topic() {
+        let s = store();
+        s.ensure_project("demo").unwrap();
+        agent_post(&s, "demo", "general", "one");
+        agent_post(&s, "demo", "general", "two");
+        // The owner's own messages are never unread.
+        post(&s, "demo", "general", "mine").unwrap();
+        assert_eq!(unread(&s, "demo", "general"), 2);
+        s.mark_read("demo", "general").unwrap();
+        assert_eq!(unread(&s, "demo", "general"), 0);
+        agent_post(&s, "demo", "general", "three");
+        assert_eq!(unread(&s, "demo", "general"), 1);
+        // Reading is per topic, and reading twice changes nothing.
+        s.create_topic("demo", "audio", None, OWNER, 1).unwrap();
+        agent_post(&s, "demo", "audio", "x");
+        s.mark_read("demo", "general").unwrap();
+        s.mark_read("demo", "general").unwrap();
+        assert_eq!(unread(&s, "demo", "audio"), 1);
+        assert_eq!(unread(&s, "demo", "general"), 0);
     }
 }

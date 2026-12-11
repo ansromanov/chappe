@@ -135,24 +135,31 @@ fn avatar_class(sender: &str) -> String {
 pub fn nav_fragment(nav: &[ProjectNav], current: Option<(&str, &str)>) -> String {
     let mut out = String::new();
     for project in nav {
+        let unread: i64 = project.topics.iter().map(|t| t.unread).sum();
         let _ = write!(
             out,
-            r#"<details class="proj" open><summary>{}</summary><ul>"#,
-            escape(&project.name)
+            r#"<details class="proj" open><summary>{}{}</summary><ul>"#,
+            escape(&project.name),
+            if unread > 0 {
+                format!(r#" <span class="unread" title="{unread} unread">{unread}</span>"#)
+            } else {
+                String::new()
+            }
         );
         for topic in &project.topics {
             let is_current = current == Some((project.name.as_str(), topic.name.as_str()));
-            let count = if topic.messages > 0 {
-                format!(r#"<span class="count">{}</span>"#, topic.messages)
-            } else {
-                String::new()
+            let count = match (topic.unread, topic.messages) {
+                (n, _) if n > 0 => format!(r#"<span class="unread" title="{n} unread">{n}</span>"#),
+                (_, m) if m > 0 => format!(r#"<span class="count">{m}</span>"#),
+                _ => String::new(),
             };
             let _ = write!(
                 out,
-                r##"<li><a href="/p/{p}/{t}" class="topic{cur}" title="{about}"><span class="hash">#</span> {name}{count}</a></li>"##,
+                r##"<li><a href="/p/{p}/{t}" class="topic{cur}{new}" title="{about}"><span class="hash">#</span> {name}{count}</a></li>"##,
                 p = path_escape(&project.name),
                 t = path_escape(&topic.name),
                 cur = if is_current { " current" } else { "" },
+                new = if topic.unread > 0 { " has-unread" } else { "" },
                 about = escape(topic.about.as_deref().unwrap_or("")),
                 name = escape(&topic.name),
             );
@@ -343,8 +350,12 @@ pub fn people_fragment(sessions: &[Session], now: i64) -> String {
         let state = s.state(now);
         let _ = write!(
             out,
-            r#"<li class="{state}"><span class="dot"></span><div><div class="who">{who}</div><div class="meta">{agent} · {roles}</div></div></li>"#,
+            r#"<li class="{state}"><span class="dot"></span><div><div class="who">{who}</div><div class="meta">{agent} · {roles}</div>{doing}</div></li>"#,
             state = state.as_str(),
+            doing = s.activity.as_ref().and_then(|a| a.summary(now)).map_or(
+                String::new(),
+                |d| format!(r#"<div class="meta doing">{}</div>"#, escape(&d))
+            ),
             who = session_label(&s.handle, s.name.as_deref()),
             agent = escape(&s.agent()),
             roles = escape(&s.roles.join(", ")),

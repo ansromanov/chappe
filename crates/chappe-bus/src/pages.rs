@@ -171,6 +171,10 @@ async fn topic_page(
         Ok(None) => return not_found("no such topic"),
         Err(e) => return server_error(e),
     };
+    // Opening a topic is reading it: the sidebar below already shows it without a mark.
+    if let Err(e) = state.store.mark_read(&project, &topic) {
+        eprintln!("chappe-bus: marking {project}/{topic} read: {e}");
+    }
     let nav = match state.store.nav() {
         Ok(nav) => nav,
         Err(e) => return server_error(e),
@@ -201,7 +205,13 @@ async fn messages(
 ) -> Response {
     match state.store.topic(&project, &topic) {
         Ok(Some(_)) => match state.store.recent_messages(&project, &topic, PAGE_MESSAGES) {
-            Ok(messages) => Html(html::messages_fragment(&messages, now())).into_response(),
+            Ok(messages) => {
+                // The open page shows the new messages as they come: they are read.
+                if let Err(e) = state.store.mark_read(&project, &topic) {
+                    eprintln!("chappe-bus: marking {project}/{topic} read: {e}");
+                }
+                Html(html::messages_fragment(&messages, now())).into_response()
+            }
             Err(e) => server_error(e),
         },
         Ok(None) => not_found("no such topic"),
@@ -441,6 +451,31 @@ mod tests {
             sidebar.contains(r#"<span class="count">1</span>"#)
                 && sidebar.contains("topic current")
         );
+    }
+
+    #[tokio::test]
+    async fn a_message_of_an_agent_is_unread_until_the_topic_is_opened() {
+        let (app, state) = app();
+        state
+            .store
+            .add_message(&NewMessage {
+                project: "demo",
+                topic: "general",
+                sender: "dev-1",
+                kind: Kind::Announce,
+                text: "done",
+            })
+            .unwrap();
+        let (_, _, nav) = call(&app, get_req("/nav")).await;
+        assert!(
+            nav.contains(r#"<span class="unread" title="1 unread">1</span>"#),
+            "{nav}"
+        );
+        // Opening the topic reads it: its own sidebar shows no mark.
+        let (_, _, page) = call(&app, get_req("/p/demo/general")).await;
+        assert!(!page.contains(r#"class="unread""#), "{page}");
+        let (_, _, nav) = call(&app, get_req("/nav")).await;
+        assert!(!nav.contains(r#"class="unread""#), "{nav}");
     }
 
     #[tokio::test]

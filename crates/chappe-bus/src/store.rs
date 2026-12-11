@@ -282,6 +282,15 @@ const MIGRATIONS: &[&str] = &[
     -- A name given by hand is not replaced by the title the tool shows for the session.
     ALTER TABLE sessions ADD COLUMN name_by_hand INTEGER NOT NULL DEFAULT 0;
 ",
+    "
+    -- How far the owner has read each topic (one owner, so one mark per topic).
+    CREATE TABLE owner_reads (
+        project TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        last_id INTEGER NOT NULL,
+        PRIMARY KEY (project, topic)
+    ) STRICT;
+",
 ];
 
 /// `last_used_at` is refreshed at most this often, so polling does not write.

@@ -23,6 +23,7 @@ fn topic(name: &str, messages: i64) -> TopicInfo {
         about: None,
         messages,
         last_at: None,
+        unread: 0,
     }
 }
 
@@ -822,4 +823,40 @@ fn the_page_fits_a_phone() {
     ] {
         assert!(narrow.contains(rule), "{rule}");
     }
+
+fn the_sidebar_marks_topics_with_unread_messages_and_their_project() {
+    let n = vec![ProjectNav {
+        name: "demo".into(),
+        topics: vec![
+            TopicInfo {
+                unread: 3,
+                ..topic("audio", 5)
+            },
+            topic("general", 2),
+        ],
+    }];
+    let out = nav_fragment(&n, None);
+    assert!(out.contains(r#"class="topic has-unread""#));
+    assert!(out.contains(r#"<span class="unread" title="3 unread">3</span>"#));
+    // A topic with nothing unread keeps its plain count, and the project shows the sum.
+    assert!(out.contains(r#"<span class="count">2</span>"#));
+    assert!(out.contains(r#"demo <span class="unread" title="3 unread">3</span></summary>"#));
+}
+
+#[test]
+fn a_session_that_is_working_shows_what_it_does_in_the_people_column() {
+    let mut s = session("audio-1", "demo", 0);
+    s.activity = Some(crate::activity::Activity {
+        tool: Some("Edit".into()),
+        command: None,
+        files: vec!["a.rs".into()],
+        repo: None,
+        root: None,
+        at: 5,
+    });
+    let out = people_fragment(&[s], 10);
+    assert!(
+        out.contains(r#"<div class="meta doing">Edit, 1 file</div>"#),
+        "{out}"
+    );
 }
