@@ -57,6 +57,16 @@ pub struct Series {
     pub buckets: Buckets,
 }
 
+const fn gauge(name: &'static str, help: &'static str, labels: &'static [&'static str]) -> Series {
+    Series {
+        name,
+        kind: Kind::Gauge,
+        help,
+        labels,
+        buckets: Buckets::Fast,
+    }
+}
+
 const fn counter(
     name: &'static str,
     help: &'static str,
@@ -73,6 +83,53 @@ const fn counter(
 
 /// Every series of the service that is counted in the process or written by [`Metrics::render`].
 pub const SERIES: &[Series] = &[
+    // Read from the database at scrape time (see `metrics/db.rs`).
+    counter(
+        "chappe_messages_total",
+        "Messages stored, by project, kind and who wrote them (agent, owner or forge).",
+        &["project", "kind", "source"],
+    ),
+    counter(
+        "chappe_rejections_total",
+        "Messages the rules turned away, by project and reason (secret, hour, asks, duplicate, pair, paused, announce).",
+        &["project", "reason"],
+    ),
+    counter(
+        "chappe_asks_closed_total",
+        "Asks whose time ran out unanswered, by project.",
+        &["project"],
+    ),
+    gauge(
+        "chappe_deliveries",
+        "Deliveries to sessions now, by state (queued, handed, delivered, expired).",
+        &["state"],
+    ),
+    gauge(
+        "chappe_sessions",
+        "Sessions that have not ended, by state (active, idle) and tool.",
+        &["state", "tool"],
+    ),
+    gauge(
+        "chappe_wakes",
+        "Wake requests, by state (pending, claimed, done, expired).",
+        &["state"],
+    ),
+    gauge(
+        "chappe_approvals",
+        "Approval requests, by state (pending, approved, denied, expired).",
+        &["state"],
+    ),
+    gauge(
+        "chappe_database_size_bytes",
+        "Size of the database in bytes.",
+        &[],
+    ),
+    gauge(
+        "chappe_database_schema_version",
+        "The schema version of the database.",
+        &[],
+    ),
+    // Counted in the process.
     counter(
         "chappe_http_requests_total",
         "HTTP requests by route (the route pattern, not the path) and status.",
@@ -98,6 +155,9 @@ fn series(name: &str) -> Option<&'static Series> {
     SERIES.iter().find(|s| s.name == name)
 }
 
+/// The database is read at most this often, whatever the scrape interval.
+const SCRAPE_CACHE_SECS: i64 = 10;
+
 type Key = (&'static str, Vec<String>);
 
 #[derive(Default)]
@@ -117,6 +177,8 @@ struct Inner {
 #[derive(Default)]
 pub struct Metrics {
     inner: Mutex<Inner>,
+    /// The last scrape of the database and when it was made.
+    cache: Mutex<Option<(i64, String)>>,
 }
 
 /// The values in the order of the declared labels, or none when the call does not name exactly
@@ -136,7 +198,7 @@ fn ordered(s: &Series, labels: &[(&str, &str)]) -> Option<Vec<String>> {
         .collect()
 }
 
-fn escape(v: &str) -> String {
+pub(super) fn escape(v: &str) -> String {
     v.replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('\n', "\\n")
@@ -167,6 +229,20 @@ fn num(v: f64) -> String {
 impl Metrics {
     pub fn new() -> Metrics {
         Metrics::default()
+    }
+
+    /// The text read from the database, as of at most [`SCRAPE_CACHE_SECS`] ago.
+    pub(crate) fn cached(&self, now: i64, read: impl FnOnce() -> Option<String>) -> Option<String> {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, text)) = cache
+            .as_ref()
+            .filter(|(at, _)| now - at < SCRAPE_CACHE_SECS)
+        {
+            return Some(text.clone());
+        }
+        let text = read()?;
+        *cache = Some((now, text.clone()));
+        Some(text)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -307,10 +383,12 @@ async fn scrape(State(state): State<Shared>) -> Response {
             header::CONTENT_TYPE,
             "text/plain; version=0.0.4; charset=utf-8",
         )],
-        state.store.metrics().render(),
+        state.store.scrape(crate::store::now()).unwrap_or_default(),
     )
         .into_response()
 }
+
+mod db;
 
 #[cfg(test)]
 mod tests;
