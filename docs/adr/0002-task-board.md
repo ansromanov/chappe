@@ -44,7 +44,7 @@ for a decision.
 - its **owner**: the session that holds a claim on it (already in the registry), else the forge
   assignee, else "nobody";
 - its **state**: *open*, *claimed* (a live session works on it), *in review* (an open pull request
-  closes it), *stale* (claimed but the session has been silent for long), and closed ones for a day;
+  closes it), *stale* (claimed, and the session has been silent for more than a day), and closed ones for a day;
 - a link to the issue and to its pull request on the forge (`CHAPPE_FORGE_URL`).
 
 It is read-only. Taking a task is what it is now: the agent claims the issue with a comment in the
@@ -70,6 +70,7 @@ for more than a day on a silent session is shown as stale on the board only.
 ## Consequences
 
 - One new table and two event types on the existing receivers; no outbound calls, no new secret.
+- The `issues` event arrives only if the webhook of the repository sends it. Adding it to each repository's webhook is the owner's action (GitHub: tick "Issues"; Gitea: "Issues"), and the first change must say so in docs/forges.md.
 - The page can be wrong exactly as far as webhooks were lost: a missed delivery leaves a task open on
   the board until the next event for it. The forge page is one click away.
 - "Done when" of #99 (the page shows tasks and owners for a GitHub and a Gitea repository) needs the
@@ -87,6 +88,6 @@ for more than a day on a silent session is shown as stale on the board only.
 
 ## Implementation order
 
-1. The two events in the GitHub receiver and the table (tests from recorded payloads), then Gitea.
+1. The two events in the GitHub receiver (and the line in docs/forges.md about the webhook setting) and the table (tests from recorded payloads), then Gitea.
 2. The page: owner and state of each task.
 3. Later, separately: the backfill.
