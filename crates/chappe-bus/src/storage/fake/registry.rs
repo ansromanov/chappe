@@ -114,6 +114,8 @@ macro_rules! registry_over_state {
                         FakeSession {
                             session,
                             name_by_hand,
+                            idle_since: None,
+                            waiter_seen: None,
                         },
                     )
                 });
@@ -212,6 +214,7 @@ macro_rules! registry_over_state {
                     if let Some(f) = session_mut(st, handle) {
                         f.session.last_seen = now;
                         f.session.process_gone_at = None;
+                        f.idle_since = None;
                     }
                 });
                 Ok(())

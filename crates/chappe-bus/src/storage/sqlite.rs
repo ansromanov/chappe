@@ -12,6 +12,7 @@ use crate::store::{Result, StoreError};
 
 pub(crate) mod registry;
 mod schema;
+mod wake;
 #[cfg(test)]
 pub(crate) use schema::MIGRATIONS;
 #[cfg(not(test))]
@@ -27,6 +28,45 @@ pub struct SqliteTx<'a> {
 }
 
 impl Tx for SqliteTx<'_> {}
+
+impl<'a> SqliteTx<'a> {
+    /// A handle over a connection the caller already holds. Transitional: for the
+    /// modules that still query a connection and call code that moved behind a trait.
+    pub(crate) fn over(conn: &'a Connection) -> SqliteTx<'a> {
+        SqliteTx { conn }
+    }
+}
+
+/// Where the SQL of an area runs: the store's connection, or an open transaction.
+/// The area traits are implemented once over it, for both.
+pub(crate) trait OnConn {
+    /// Runs one statement (or several that need no transaction of their own).
+    fn on<R>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<R>) -> Result<R>;
+    /// Runs several statements as one transaction (inside `atomic`, the open one).
+    fn in_tx<R>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<R>) -> Result<R>;
+}
+
+impl OnConn for Sqlite {
+    fn on<R>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<R>) -> Result<R> {
+        Ok(f(&self.conn())?)
+    }
+    fn in_tx<R>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<R>) -> Result<R> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let out = f(&tx)?;
+        tx.commit()?;
+        Ok(out)
+    }
+}
+
+impl OnConn for SqliteTx<'_> {
+    fn on<R>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<R>) -> Result<R> {
+        Ok(f(self.conn)?)
+    }
+    fn in_tx<R>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<R>) -> Result<R> {
+        Ok(f(self.conn)?)
+    }
+}
 
 impl Sqlite {
     pub fn open(path: &Path) -> Result<Sqlite> {

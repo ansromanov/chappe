@@ -59,3 +59,5 @@ fn the_store_runs_atomic_over_sqlite() {
 }
 
 mod registry;
+mod wake;
+mod wake_queue;

@@ -63,7 +63,7 @@ const DUPLICATE_WINDOW: i64 = 30 * 60;
 /// A session gets its inbox at most once in this long.
 pub const INBOX_INTERVAL: i64 = 5 * 60;
 /// A message nobody read for this long is no longer delivered.
-const QUEUE_TTL: i64 = DAY;
+pub(crate) const QUEUE_TTL: i64 = DAY;
 /// How long a message handed to a waiter's hook waits for its acknowledgement.
 pub(crate) const HAND_LEASE: i64 = 2 * 60;
 const MIN_BY: i64 = 60;
@@ -136,6 +136,12 @@ impl std::error::Error for SendError {}
 impl From<SessionError> for SendError {
     fn from(e: SessionError) -> Self {
         SendError::Session(e)
+    }
+}
+
+impl From<StoreError> for SendError {
+    fn from(e: StoreError) -> Self {
+        SendError::Store(e)
     }
 }
 

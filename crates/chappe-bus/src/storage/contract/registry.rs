@@ -2,7 +2,7 @@
 //! directly and once inside `atomic` (see [`Backend::each_way`]).
 
 use super::*;
-use crate::registry::{Filter, NewSession, Session};
+use crate::registry::{Filter, NewSession, PROCESS_GONE_AFTER_SECS, Session};
 use crate::storage::RegistryStore;
 use crate::storage::registry::{METHODS, StoredToken};
 use crate::store::{Agent, TokenEntry};
@@ -66,14 +66,14 @@ fn tokens(r: &dyn RegistryStore) -> Vec<StoredToken> {
 
 impl Backend {
     /// A new, empty backend of the same kind.
-    fn fresh(&self) -> Backend {
+    pub(super) fn fresh(&self) -> Backend {
         match self {
             Backend::Sqlite(_) => Backend::sqlite(),
             Backend::Fake(_) => Backend::fake(),
         }
     }
 
-    fn registry(&self) -> &dyn RegistryStore {
+    pub(super) fn registry(&self) -> &dyn RegistryStore {
         match self {
             Backend::Sqlite(s) => s,
             Backend::Fake(s) => s,
@@ -373,6 +373,25 @@ contract_tests! {
             assert_eq!(last(), Some(T0), "recent: not written");
             r.touch_token("a.claude", T0 + 60, T0).unwrap();
             assert_eq!(last(), Some(T0 + 60));
+        });
+    }
+
+    live_sessions_leave_out_one_silent_without_a_process => |s| {
+        // Written by the wake area, which knows what the host daemons report.
+        s.both_ways(|_| {}, |r, w| {
+            let a = agent("claude");
+            r.insert_session("audio-1", &a, &new("audio", "p"), false, T0).unwrap();
+            r.insert_session("audio-2", &a, &new("audio", "p"), false, T0).unwrap();
+            r.insert_session("steward-1", &agent("bot"), &new("steward", "p"), true, T0).unwrap();
+            let later = T0 + PROCESS_GONE_AFTER_SECS;
+            assert_eq!(handles(r.live_sessions(everyone(), later).unwrap()), ["audio-1", "audio-2", "steward-1"]);
+            for handle in ["audio-1", "steward-1"] {
+                w.set_process_gone(handle, Some(T0 + 1)).unwrap();
+            }
+            assert_eq!(handles(r.live_sessions(everyone(), later - 1).unwrap()), ["audio-1", "audio-2", "steward-1"], "a signal is recent");
+            assert_eq!(handles(r.live_sessions(everyone(), later).unwrap()), ["audio-2", "steward-1"], "a steward whenever");
+            r.touch("audio-1", later).unwrap();
+            assert_eq!(handles(r.live_sessions(everyone(), later).unwrap()), ["audio-1", "audio-2", "steward-1"], "a signal clears it");
         });
     }
 
