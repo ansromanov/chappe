@@ -188,7 +188,7 @@ fn read(conn: &Connection, now: i64) -> rusqlite::Result<Stats> {
                     COALESCE(r.tool, '?'), COUNT(*)
              FROM messages m
              LEFT JOIN sessions s ON s.handle = m.sender
-             JOIN sessions r ON r.handle = m.to_handle
+             LEFT JOIN sessions r ON r.handle = m.to_handle
              WHERE m.created_at > ?1 AND m.to_handle IS NOT NULL
              GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2",
         )?

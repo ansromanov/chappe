@@ -357,4 +357,10 @@ async fn webhooks_are_counted_by_forge_event_and_outcome_and_never_by_what_they_
         "{out}"
     );
     assert!(!out.contains("ping") && !out.contains("acme"), "{out}");
+    let log: i64 = st
+        .store
+        .conn()
+        .query_row("SELECT COUNT(*) FROM webhook_log", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(log, 2, "the unsigned request leaves no row");
 }

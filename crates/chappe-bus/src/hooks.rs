@@ -55,9 +55,11 @@ async fn receive(
                 ("outcome", outcome),
             ],
         );
-        if let Err(e) = state
-            .store
-            .log_webhook(forge.name(), repo, event, outcome, now())
+        // Before the signature is checked anyone can send this: it is a counter, not a row.
+        if outcome != "bad_signature"
+            && let Err(e) = state
+                .store
+                .log_webhook(forge.name(), repo, event, outcome, now())
         {
             eprintln!("chappe-bus: webhook log: {e}");
         }
