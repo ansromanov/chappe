@@ -86,7 +86,9 @@ impl Store {
         now: i64,
     ) -> Result<usize, SessionError> {
         let conn = self.conn();
-        crate::registry::owned(&conn, agent, handle)?;
+        if crate::registry::owned(&conn, agent, handle)?.ended(now) {
+            return Err(SessionError::Gone);
+        }
         let mut settled = 0;
         for id in message_ids {
             settled += conn.execute(

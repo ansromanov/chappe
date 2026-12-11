@@ -207,7 +207,11 @@ pub fn wait(env: &Env, payload: &Value, limits: &WaitLimits, err: &mut dyn Write
         }
         std::thread::sleep(Duration::from_millis(200));
     };
-    let client = Client::with_timeout(&url, token, Duration::from_secs(limits.poll_secs + 15));
+    let client = Client::with_timeout(
+        &url,
+        token.clone(),
+        Duration::from_secs(limits.poll_secs + 15),
+    );
     let mut start = turn_ended(payload);
     let mut backoff = Duration::from_secs(1);
     while born.elapsed() < limits.lifetime && lock.mine() && !orphaned(env, first_parent) {
@@ -233,7 +237,9 @@ pub fn wait(env: &Env, payload: &Value, limits: &WaitLimits, err: &mut dyn Write
                         handle: &handle,
                         message_ids: &message_ids,
                     };
-                    let _ = client.post_json("/v1/wait/ack", &body);
+                    // A short timeout of its own: the wake must not wait for a slow service.
+                    let _ = Client::with_timeout(&url, token, Duration::from_secs(5))
+                        .post_json("/v1/wait/ack", &body);
                     return 2;
                 }
             }

@@ -10,11 +10,13 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
+mod waiter;
+
 use crate::auth;
 use crate::messaging::{InboxItem, Outgoing, Receiver, SendError, Sent};
 use crate::registry::{Filter, NewSession, Session, SessionError, State as SessionState};
 use crate::store::{Agent, StoreError, now};
-use crate::wakes::{Finish, WaitCall, WakeJob};
+use crate::wakes::{Finish, WakeJob};
 use crate::web::{Shared, server_error};
 
 pub fn routes() -> Router<Shared> {
@@ -26,8 +28,8 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/topics", post(create_topic).get(list_topics))
         .route("/v1/messages", post(send_message))
         .route("/v1/inbox", post(read_inbox))
-        .route("/v1/wait", post(wait_for_wake))
-        .route("/v1/wait/ack", post(ack_wake))
+        .route("/v1/wait", post(waiter::wait_for_wake))
+        .route("/v1/wait/ack", post(waiter::ack_wake))
         .route("/v1/host/status", get(host_status))
         .route("/v1/host/claim", post(host_claim))
         .route("/v1/host/wakes/{id}", post(host_report))
@@ -590,83 +592,6 @@ async fn read_inbox(
         waiting: inbox.waiting,
         next_in_secs: inbox.next_in_secs,
     }))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WaitRequest {
-    handle: String,
-    /// The first call of a waiter: the session's turn has just ended.
-    #[serde(default)]
-    start: bool,
-    /// Seconds to wait for something to wake the session (at most 25).
-    wait_secs: Option<u64>,
-}
-
-#[derive(Serialize)]
-struct WaitView {
-    /// The messages to wake the session with; none when nothing came in time.
-    text: Option<String>,
-    message_ids: Vec<i64>,
-}
-
-/// The waiting read of the waiter of a session (`chappe hook claude Wait`).
-async fn wait_for_wake(
-    State(state): State<Shared>,
-    Authenticated(agent): Authenticated,
-    body: Result<Json<WaitRequest>, JsonRejection>,
-) -> Result<Json<WaitView>, ApiError> {
-    let Json(req) = body.map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.body_text()))?;
-    let wait = req.wait_secs.unwrap_or(0).min(25);
-    let mut call = if req.start {
-        WaitCall::Start
-    } else {
-        WaitCall::Poll
-    };
-    let mut waited = 0;
-    loop {
-        if let Some(woken) = state
-            .store
-            .wait_for_wake(&agent, &req.handle, call, now())?
-        {
-            for topic in woken.topics {
-                state.notify(topic);
-            }
-            return Ok(Json(WaitView {
-                text: Some(woken.text),
-                message_ids: woken.message_ids,
-            }));
-        }
-        if waited >= wait || *state.shutdown.borrow() {
-            return Ok(Json(WaitView {
-                text: None,
-                message_ids: vec![],
-            }));
-        }
-        call = WaitCall::Again;
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        waited += 1;
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AckRequest {
-    handle: String,
-    message_ids: Vec<i64>,
-}
-
-/// The hook of a waiter has printed what `/v1/wait` handed over: it is delivered now.
-async fn ack_wake(
-    State(state): State<Shared>,
-    Authenticated(agent): Authenticated,
-    body: Result<Json<AckRequest>, JsonRejection>,
-) -> Result<StatusCode, ApiError> {
-    let Json(req) = body.map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.body_text()))?;
-    state
-        .store
-        .ack_handed(&agent, &req.handle, &req.message_ids, now())?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The host daemon of a machine: a token named `<machine>.host`.

@@ -402,3 +402,17 @@ fn only_the_owner_of_a_session_acknowledges_its_handover() {
     assert!(w.s.ack_handed(&mac(), &w.idle, &[id], t + 7).is_err());
     assert_eq!(delivery_state(&w.s, &w.idle, id), "handed");
 }
+
+#[test]
+fn an_acknowledgement_for_a_session_that_left_is_refused() {
+    let w = world();
+    let t = T0 + 30;
+    wait(&w, true, t);
+    let id = send(&w, ask(&w.other, &w.idle, "x"), t + 5).id.unwrap();
+    wait(&w, false, t + 6).unwrap();
+    w.s.leave(&gm(), &w.idle, t + 7).unwrap();
+    assert!(matches!(
+        w.s.ack_handed(&gm(), &w.idle, &[id], t + 8),
+        Err(SessionError::Gone)
+    ));
+}
