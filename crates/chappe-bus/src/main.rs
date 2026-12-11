@@ -91,6 +91,9 @@ async fn digests(state: chappe_bus::web::Shared) {
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
     loop {
         tick.tick().await;
+        if let Err(e) = state.store.sweep_queue(chappe_bus::store::now()) {
+            eprintln!("chappe-bus: queue sweep: {e}");
+        }
         match state.store.post_digests(chappe_bus::store::now()) {
             Ok(pages) => pages.into_iter().for_each(|p| state.notify(p)),
             Err(e) => eprintln!("chappe-bus: digest: {e}"),

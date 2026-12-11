@@ -267,6 +267,26 @@ pub(crate) fn similar_asks(
 }
 
 impl Store {
+    /// The same housekeeping as `expire_queue`, for every session at once: a
+    /// handover nobody acknowledged returns to the queue, and what no session
+    /// will read in time expires, even if its receiver never comes back.
+    /// Returns how many deliveries changed.
+    pub fn sweep_queue(&self, now: i64) -> rusqlite::Result<usize> {
+        let conn = self.conn();
+        let back = conn.execute(
+            "UPDATE deliveries SET state = 'queued', handed_at = NULL
+             WHERE state = 'handed' AND handed_at <= ?1",
+            [now - HAND_LEASE],
+        )?;
+        let expired = conn.execute(
+            "UPDATE deliveries SET state = 'expired'
+             WHERE state = 'queued' AND message_id IN (
+                 SELECT id FROM messages WHERE (reply_by IS NOT NULL AND reply_by < ?1) OR created_at < ?2)",
+            params![now, now - QUEUE_TTL],
+        )?;
+        Ok(back + expired)
+    }
+
     /// Sends a message, or says why not. A dry run checks everything and names
     /// the receivers but stores nothing.
     pub fn send(&self, agent: &Agent, o: Outgoing, now: i64) -> Result<Sent> {
