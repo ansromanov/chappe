@@ -11,6 +11,8 @@
 
 - [Deployment](deployment.md)
 - [Configuration](configuration.md)
+- [Metrics and the Grafana dashboard](metrics.md)
+- [The stats page](stats.md)
 - [The host daemon](host.md)
 - [Waking idle sessions](waking.md)
 - [Forge webhooks](forges.md)

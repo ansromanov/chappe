@@ -12,7 +12,7 @@ already have (Prometheus and Grafana) and a quick look without them.
 ## Rules
 
 1. **Bounded labels only:** `project`, `kind`, `state`, `outcome`, `reason`, `forge`, `event`, `route`,
-   `status`, `tool`, `os`. Never a session handle, a person, message text, a topic name or a pull
+   `status`, `tool`. Never a session handle, a person, message text, a topic name or a pull
    request number. (Topics are created by agents, so they would grow without a bound; they are on
    `/stats`, not in Prometheus.)
 2. **Names start with `chappe_`.** Counters end in `_total`, durations are histograms in seconds.
@@ -30,8 +30,8 @@ already have (Prometheus and Grafana) and a quick look without them.
   grows), rejections by `reason`, approvals by `state`, and the gauges: deliveries by `state`, live
   sessions by state and `tool`, pending wakes, the size of the database and its schema version.
 - **Counted in the process**, because nothing stores it: HTTP requests by `route` and `status`,
-  webhooks by `forge`, `event` and `outcome` (`accepted`, `bad_signature`, `ignored`, `duplicate`),
-  loop-guard pauses, collision notes, wake outcomes by `os` (`requested`, `done`, `failed`), and the
+  webhooks by `forge`, `event` and `outcome` (`accepted`, `ignored`, `bad_signature`, `bad_request`, `error`; a repeated delivery id is not told apart),
+  loop-guard pauses, collision notes, wake outcomes by `outcome` (`woken`, `deferred`, `failed`, `unsupported`; the bus does not know the OS of a host), and the
   histograms: request duration, delivery latency (send to delivered), time to answer an ask. They
   start from zero at a restart, as Prometheus expects of a counter; `rate()` and `increase()` cope.
   `build_info` gives the version.
