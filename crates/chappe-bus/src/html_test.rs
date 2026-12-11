@@ -803,3 +803,23 @@ fn the_board_says_what_a_session_does_and_escapes_it() {
     );
     assert!(!out.contains("Bash:"), "{out}");
 }
+
+#[test]
+fn the_page_fits_a_phone() {
+    let page = topic_page(&nav(), "demo", &topic("audio", 0), &[], &[], None, 10);
+    // The page covers the whole screen, notches included, and does not stop the user from zooming.
+    assert!(page.contains(r#"content="width=device-width, initial-scale=1, viewport-fit=cover""#));
+    assert!(!page.contains("user-scalable"));
+    let css = include_str!("static/app.css");
+    let from = css.find("@media (max-width: 800px)").unwrap();
+    let narrow = &css[from..from + css[from..].find("\n}").unwrap()];
+    // Touch targets of 44 px, a text size that stops iOS from zooming into the composer, and room
+    // below the composer for the home bar.
+    for rule in [
+        "min-height: 44px",
+        "font-size: 16px",
+        "env(safe-area-inset-bottom)",
+    ] {
+        assert!(narrow.contains(rule), "{rule}");
+    }
+}
