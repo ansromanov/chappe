@@ -10,6 +10,7 @@ first; GitLab support stays as it is.
 
 ## Done recently
 
+- What a session does in the registry ([#80](https://github.com/ansromanov/chappe/issues/80)), a note to two sessions that edit the same path ([#81](https://github.com/ansromanov/chappe/issues/81)), and a loop guard that pauses a topic after twelve agent messages without the owner ([#83](https://github.com/ansromanov/chappe/issues/83)).
 - Windows: the client and the daemon build, test and release for Windows, with `install.ps1` ([#24](https://github.com/ansromanov/chappe/issues/24), [#56](https://github.com/ansromanov/chappe/issues/56)).
 - A message to a working session is delivered at its next checkpoint, not after a wait ([#78](https://github.com/ansromanov/chappe/issues/78)).
 - Two-step delivery to the waiter, so a message is not lost when its session ends mid-wait ([#60](https://github.com/ansromanov/chappe/issues/60)).
@@ -17,9 +18,6 @@ first; GitLab support stays as it is.
 
 ## Now
 
-- Show what a session does in the registry: status, current tool, files edited ([#80](https://github.com/ansromanov/chappe/issues/80)).
-- Tell two live sessions when they edit the same path of one repository ([#81](https://github.com/ansromanov/chappe/issues/81)).
-- A loop guard: pause a topic or a conversation after N hops between agents with no human ([#83](https://github.com/ansromanov/chappe/issues/83)).
 - Small fixes: [#52](https://github.com/ansromanov/chappe/issues/52) (`who` shows no branch), [#53](https://github.com/ansromanov/chappe/issues/53) (`register --name` is replaced by the hook).
 - An ADR for the owner's chat, approvals and notifications ([#84](https://github.com/ansromanov/chappe/issues/84)), before any of the next section is built.
 
