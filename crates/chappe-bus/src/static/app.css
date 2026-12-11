@@ -40,6 +40,10 @@ button, input, textarea { font: inherit; color: inherit; }
 .topic.current .hash { color: #cfe3f5; }
 .topic .count { margin-left: auto; font-size: .75rem; color: var(--side-dim); }
 .topic.current .count { color: #cfe3f5; }
+.unread { margin-left: auto; min-width: 1.4em; padding: 0 6px; border-radius: 9px; background: #e01e5a; color: #fff; font-size: .72rem; font-weight: 700; text-align: center; }
+.proj > summary .unread { margin-left: .5em; }
+.topic.has-unread { color: #fff; font-weight: 700; }
+.people .doing { font-style: italic; overflow-wrap: anywhere; }
 .new-topic { margin: 2px 0 6px 14px; font-size: .9rem; }
 .new-topic > summary { cursor: pointer; list-style: none; padding: 3px 10px; color: var(--side-dim); border-radius: 6px; }
 .new-topic > summary::-webkit-details-marker { display: none; }
