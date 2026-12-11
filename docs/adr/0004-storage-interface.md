@@ -53,11 +53,14 @@ behind an interface that has an in-memory fake. This is enforced, not hoped for:
    of all area traits. The backend runs it in one transaction under the one mutex and commits on
    `Ok`. A trait method called on the `Store` outside `atomic` is its own transaction. The handle
    cannot outlive the closure. Read, decide, apply that must be atomic goes in one `atomic`.
-6. **Two implementations, SQL written explicitly for each:** `storage::sqlite` (today's SQL, moved)
-   and later `storage::postgres`. Each method has its own SQL per backend; a `const` is shared only
-   where the text is really identical. There is **no dialect translator**: a string rewrite fails
-   silently and only on one backend, at run time. Explicit SQL per backend is more lines and is
-   checked by the contract tests (below).
+6. **Two implementations; explicit SQL per backend by default:** `storage::sqlite` (today's SQL, moved)
+   and later `storage::postgres`. A method carries its own SQL for each backend; a `const` is shared
+   only where the text is really identical. A small translator (`?N` to `$N`, `INSERT OR IGNORE` to
+   `ON CONFLICT DO NOTHING`, and similar) is allowed *inside `storage::postgres` only*, under three
+   conditions: (a) it handles only a listed set of constructs, with a unit test per construct; (b) it
+   returns an error for anything else, never a silent pass-through, so a mistranslation cannot reach
+   run time unnoticed; (c) any method may bypass it with explicit PostgreSQL SQL when translation would be
+   awkward.
 7. **Migrations: one ordered list of steps, each step holding its SQLite DDL and its PostgreSQL DDL
    side by side.** A step added without both fails to compile (a struct with two fields, not two
    lists). SQLite keeps `PRAGMA user_version`; PostgreSQL uses a one-row `schema_version` table. Each
@@ -67,7 +70,10 @@ behind an interface that has an in-memory fake. This is enforced, not hoped for:
    - service logic: unit tests against the in-memory fake (`storage::fake`), whose `atomic` works on a
      copy and swaps it in on `Ok`, so rollback behaves like the real thing;
    - one **contract test suite**, a single set of tests parametrised over backends, run against
-     the fake, SQLite and (from step 9 below) PostgreSQL. It is what keeps the fake and both
+     the fake, SQLite and (from step 5 of the plan) PostgreSQL. **It must exercise every
+     storage-trait method:** a coverage check (a test that lists the trait methods and fails for one
+     with no contract test) is part of the suite. From the PostgreSQL PR on it runs on both backends in
+     CI on every PR. It is what keeps the fake and both
      backends in agreement; existing integration tests keep their assertions unchanged.
 9. **Waiters** stay polling. The wait logic is a pure function over what `WakeStore` returns
    (live-waiter check, queue expiry, `wake_worthy`). `LISTEN/NOTIFY` is not used: with one
