@@ -31,6 +31,9 @@ cargo test --workspace --locked
 python3 scripts/check-file-size.py
 ```
 
+The whole workspace builds and tests on Windows too (CI has a `windows-latest` job). Tests that need a
+shell script or a POSIX path are `#[cfg(unix)]` and say why.
+
 ## Testing
 
 Every feature and fix starts with a failing test: write the test, run it and see it fail, then change the
