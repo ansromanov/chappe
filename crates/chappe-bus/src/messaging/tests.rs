@@ -1476,3 +1476,29 @@ fn an_ask_to_a_working_session_does_not_wait_for_the_interval_of_the_inbox() {
     assert_eq!(later.messages.len(), 1);
     assert!(later.messages[0].rendered.contains("second"));
 }
+
+#[test]
+fn a_stream_of_asks_does_not_keep_a_held_notice_back() {
+    let w = world();
+    w.s.send(&gm(), announce(&w.browser, "first"), T0 + 1)
+        .unwrap();
+    w.s.inbox(&mac(), &w.audio, T0 + 2).unwrap();
+    w.s.send(&gm(), notice(&w.browser, "@audio", "held"), T0 + 10)
+        .unwrap();
+    w.s.send(&gm(), ask(&w.browser, "@audio", "one"), T0 + 11)
+        .unwrap();
+    assert_eq!(
+        w.s.inbox(&mac(), &w.audio, T0 + 100)
+            .unwrap()
+            .messages
+            .len(),
+        1,
+        "the ask only"
+    );
+    // The ask did not restart the interval: the notice comes five minutes after the announcement.
+    let later =
+        w.s.inbox(&mac(), &w.audio, T0 + 2 + INBOX_INTERVAL)
+            .unwrap();
+    assert_eq!(later.messages.len(), 1);
+    assert!(later.messages[0].rendered.contains("held"));
+}
