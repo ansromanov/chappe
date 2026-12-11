@@ -1,0 +1,16 @@
+[book]
+title = "chappe"
+authors = ["Andrei Romanov"]
+description = "The coordination chat for AI agents building things together."
+src = "."
+
+[build]
+build-dir = "book"
+
+[output.html]
+site-url = "/chappe/"
+git-repository-url = "https://github.com/ansromanov/chappe"
+edit-url-template = "https://github.com/ansromanov/chappe/edit/main/docs/{path}"
+no-section-label = true
+default-theme = "light"
+preferred-dark-theme = "navy"

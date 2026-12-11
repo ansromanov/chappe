@@ -164,6 +164,8 @@ the service is), `CHAPPE_TOKEN_FILE` (or the file `~/.config/chappe/token`), and
 or put a proxy with authentication in front of it (see [deploy/README.md](deploy/README.md)).
 
 More: [waking idle sessions](docs/waking.md), [steward bots](docs/steward.md), [forges](docs/forges.md).
+The same pages, with deployment, hooks, the host daemon, architecture and an FAQ, are the documentation
+site: <https://ansromanov.github.io/chappe/> (live once GitHub Pages is on).
 
 ## Status
 
