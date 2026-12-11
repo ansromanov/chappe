@@ -89,6 +89,10 @@ pub struct NewSession {
     pub transcript: Option<String>,
     /// The name the tool shows for the session, as the owner knows it.
     pub name: Option<String>,
+    /// The name was given by hand (`chappe register --name`): the title the tool shows for the
+    /// session does not replace it later.
+    #[serde(default)]
+    pub name_by_hand: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -262,6 +266,7 @@ impl NewSession {
             session_id: clean_field("session_id", self.session_id, 100)?,
             transcript: clean_field("transcript", self.transcript, 300)?,
             name: clean_field("name", self.name, MAX_NAME)?,
+            name_by_hand: self.name_by_hand,
         })
     }
 }
@@ -355,7 +360,9 @@ impl Store {
             if let Some(handle) = existing {
                 conn.execute(
                     "UPDATE sessions SET roles = ?2, project = ?3, issue = ?4, branch = ?5,
-                         worktree = ?6, transcript = ?7, last_seen = ?8, name = COALESCE(?9, name),
+                         worktree = ?6, transcript = ?7, last_seen = ?8,
+                         name = CASE WHEN ?11 OR NOT name_by_hand THEN COALESCE(?9, name) ELSE name END,
+                         name_by_hand = ?11 AND ?9 IS NOT NULL OR name_by_hand,
                          process_gone_at = NULL, steward = ?10
                      WHERE handle = ?1",
                     params![
@@ -368,7 +375,8 @@ impl Store {
                         new.transcript,
                         now,
                         new.name,
-                        steward
+                        steward,
+                        new.name_by_hand
                     ],
                 )?;
                 if steward {
@@ -396,8 +404,8 @@ impl Store {
         };
         conn.execute(
             "INSERT INTO sessions (handle, machine, tool, roles, project, issue, branch, worktree,
-                                   session_id, transcript, registered_at, last_seen, name, steward)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13)",
+                                   session_id, transcript, registered_at, last_seen, name, steward, name_by_hand)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14)",
             params![
                 handle,
                 agent.machine,
@@ -411,7 +419,8 @@ impl Store {
                 new.transcript,
                 now,
                 new.name,
-                steward
+                steward,
+                new.name_by_hand && new.name.is_some()
             ],
         )?;
         if steward {
@@ -430,7 +439,7 @@ impl Store {
         }
         if let Some(name) = clean_field("name", Some(name.to_string()), MAX_NAME)? {
             conn.execute(
-                "UPDATE sessions SET name = ?2 WHERE handle = ?1",
+                "UPDATE sessions SET name = ?2 WHERE handle = ?1 AND NOT name_by_hand",
                 params![handle, name],
             )?;
         }

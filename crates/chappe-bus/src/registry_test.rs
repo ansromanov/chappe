@@ -628,3 +628,41 @@ fn stewards_are_listed_only_when_asked_for() {
     assert_eq!(s.sessions(Filter::default(), T0).unwrap().len(), 1);
     assert_eq!(s.sessions(everyone(), T0).unwrap().len(), 2);
 }
+
+#[test]
+fn a_name_given_by_hand_stays_until_it_is_given_by_hand_again() {
+    let s = store();
+    let by = |name: &str, hand: bool| NewSession {
+        session_id: Some("sid-9".into()),
+        name: Some(name.into()),
+        name_by_hand: hand,
+        ..new("dev", "demo")
+    };
+    let first = s
+        .register(&devbox(), by("Bus test (desktop)", true), T0)
+        .unwrap();
+    // The hook registers again with the title of the tool, and sends it with every inbox call.
+    let hook = s
+        .register(&devbox(), by("Tool title", false), T0 + 1)
+        .unwrap();
+    assert_eq!(hook.name.as_deref(), Some("Bus test (desktop)"));
+    s.set_name(&devbox(), &first.handle, "Tool title", T0 + 2)
+        .unwrap();
+    let loaded = load(&s.conn(), &first.handle).unwrap().unwrap();
+    assert_eq!(loaded.name.as_deref(), Some("Bus test (desktop)"));
+    // By hand again replaces it.
+    let again = s.register(&devbox(), by("Renamed", true), T0 + 3).unwrap();
+    assert_eq!(again.name.as_deref(), Some("Renamed"));
+    // A session never named by hand follows the title of the tool.
+    let other = NewSession {
+        session_id: Some("sid-10".into()),
+        name: Some("A".into()),
+        ..new("dev", "demo")
+    };
+    let o = s.register(&devbox(), other, T0 + 4).unwrap();
+    s.set_name(&devbox(), &o.handle, "B", T0 + 5).unwrap();
+    assert_eq!(
+        load(&s.conn(), &o.handle).unwrap().unwrap().name.as_deref(),
+        Some("B")
+    );
+}

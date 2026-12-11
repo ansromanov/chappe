@@ -278,6 +278,10 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (repo, path, a, b)
     ) STRICT;
 ",
+    "
+    -- A name given by hand is not replaced by the title the tool shows for the session.
+    ALTER TABLE sessions ADD COLUMN name_by_hand INTEGER NOT NULL DEFAULT 0;
+",
 ];
 
 /// `last_used_at` is refreshed at most this often, so polling does not write.

@@ -292,7 +292,7 @@ fn who_table(rows: &[Row]) -> String {
     }
     let mut cells = vec![
         [
-            "HANDLE", "NAME", "ROLES", "AGENT", "PROJECT", "ISSUE", "STATE", "SIGNAL",
+            "HANDLE", "NAME", "ROLES", "AGENT", "PROJECT", "BRANCH", "ISSUE", "STATE", "SIGNAL",
         ]
         .map(String::from)
         .to_vec(),
@@ -308,6 +308,7 @@ fn who_table(rows: &[Row]) -> String {
             r.roles.join(","),
             r.agent.clone(),
             r.project.clone(),
+            r.branch.clone().unwrap_or_else(|| "-".into()),
             r.issue.clone().unwrap_or_else(|| "-".into()),
             r.state.clone(),
             ago(r.last_seen_secs_ago),
@@ -389,6 +390,7 @@ fn register(client: &Client, r: Register, env: &Env) -> Result<Reply, String> {
         session_id,
         transcript: r.transcript.as_deref(),
         name: name.as_deref(),
+        name_by_hand: r.name.is_some(),
     };
     Ok(client.post_json("/v1/sessions", &body))
 }

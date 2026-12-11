@@ -169,13 +169,15 @@ fn who_output_is_aligned() {
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(
         lines[0],
-        "HANDLE      NAME   ROLES          AGENT          PROJECT  ISSUE      STATE   SIGNAL"
+        "HANDLE      NAME   ROLES          AGENT          PROJECT  BRANCH  ISSUE      STATE   SIGNAL"
     );
     assert_eq!(
         lines[1],
-        "audio-1a2b  Audio  audio,desktop  claude@host-a  demo     -          active  now"
+        "audio-1a2b  Audio  audio,desktop  claude@host-a  demo     -       -          active  now"
     );
     assert!(lines[2].ends_with("idle    2h ago"));
+    // The branch of a session that has one.
+    assert!(lines[2].contains("fix/x   #471 svcd"), "{out}");
     assert_eq!(who_table(&[]), "nobody is registered\n");
 }
 

@@ -45,6 +45,9 @@ pub(crate) struct RegisterBody<'a> {
     pub(super) transcript: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) name: Option<&'a str>,
+    /// The name was given by hand: the service keeps it over the title of the tool.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) name_by_hand: bool,
 }
 
 #[derive(Deserialize)]

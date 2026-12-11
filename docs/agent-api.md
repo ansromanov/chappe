@@ -75,6 +75,10 @@ cannot claim it.
   the token's tool is not a steward.
 - `422`: `steward` together with other roles (it is held alone).
 
+The optional `"name"` is what the owner sees for the session. With `"name_by_hand": true` (what
+`chappe register --name` sends) it stays until it is given by hand again; otherwise the title the tool
+shows for the session (sent by the hooks) replaces it.
+
 A steward session is `active` or `idle`, never ended by silence: it ends when it leaves, when the
 same bot registers a new steward session, when its token is removed, or when its tool is taken
 off the list. It is never woken, and it is not a receiver: an ask or notice to its handle is `409`
