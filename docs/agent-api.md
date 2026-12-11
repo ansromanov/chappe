@@ -45,6 +45,17 @@ two hours whose process the host daemon did not find are not listed.
 `state` is `active` (a signal in the last 10 minutes) or `idle`. `issue` is what the session said,
 or else the issue its branch or worktree claims in the forge.
 
+A session whose hook reported what it does also has `activity`, the latest record only:
+
+```json
+"activity": {"tool": "Bash", "command": "cargo test", "files": ["src/a.rs"], "secs_ago": 12}
+```
+
+`command` is a shell command cut to 80 characters, without the values of environment assignments and
+of secret flags (a command that holds a token is dropped); `files` are the paths edited in the current
+turn (at most 8, the latest). The output of a command is never sent. `chappe who` shows it in a
+`DOING` column (a record older than ten minutes is not shown), and so does the board.
+
 From the command line: `chappe who [--project P] [--role R] [--branch NAME]`.
 
 ## Stewards: bots that follow pull requests
@@ -151,6 +162,10 @@ its messages in the middle of a turn, after the tool calls of that round (the ho
 3 seconds). An ask, an answer or a message of the owner is handed over at once; notices and
 announcements wait for the five-minute interval of the inbox (`waiting` and `next_in_secs` say how
 many are held and for how long).
+
+The body may carry `activity` for the registry: `{"tool": "Bash", "command": "...", "files": ["..."],
+"turn_start": true}` (all optional; `turn_start` forgets the files of the previous turn). The service
+cuts and cleans it, and an `activity` it cannot take does not cost the session its inbox.
 
 ## The waiter of an idle session: `POST /v1/wait`
 

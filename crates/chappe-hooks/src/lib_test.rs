@@ -122,6 +122,7 @@ fn who_keeps_only_the_branch_asked_for_even_from_an_old_server() {
         branch: branch.map(str::to_string),
         state: "active".into(),
         last_seen_secs_ago: 0,
+        activity: None,
     };
     let rows = vec![
         row("a-1", Some("feat/x")),
@@ -149,6 +150,7 @@ fn who_output_is_aligned() {
             branch: None,
             state: "active".into(),
             last_seen_secs_ago: 5,
+            activity: None,
         },
         Row {
             handle: "k-1".into(),
@@ -160,6 +162,7 @@ fn who_output_is_aligned() {
             branch: Some("fix/x".into()),
             state: "idle".into(),
             last_seen_secs_ago: 7300,
+            activity: None,
         },
     ];
     let out = who_table(&rows);
@@ -334,4 +337,48 @@ fn handle_comes_from_the_flag_or_the_environment() {
         )
         .is_err()
     );
+}
+
+fn plain_row(handle: &str) -> Row {
+    Row {
+        handle: handle.into(),
+        name: None,
+        roles: vec!["dev".into()],
+        agent: "claude@host-a".into(),
+        project: "demo".into(),
+        issue: None,
+        branch: None,
+        state: "active".into(),
+        last_seen_secs_ago: 0,
+        activity: None,
+    }
+}
+
+#[test]
+fn who_shows_what_a_session_does_only_when_somebody_reports() {
+    let mut rows = vec![plain_row("a-1"), plain_row("b-2")];
+    assert!(!who_table(&rows).contains("DOING"));
+    rows[0].activity = Some(ActivityRow {
+        tool: Some("Bash".into()),
+        command: Some("cargo test".into()),
+        files: vec!["a.rs".into(), "b.rs".into()],
+        secs_ago: 40,
+    });
+    let out = who_table(&rows);
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].ends_with("DOING"), "{out}");
+    assert!(lines[1].ends_with("Bash: cargo test, 2 files"), "{out}");
+    assert!(lines[2].ends_with("now     -"), "{out}");
+}
+
+#[test]
+fn an_old_activity_is_not_shown_as_what_the_session_does() {
+    let mut rows = vec![plain_row("a-1")];
+    rows[0].activity = Some(ActivityRow {
+        tool: Some("Edit".into()),
+        command: None,
+        files: vec!["a.rs".into()],
+        secs_ago: 3600,
+    });
+    assert!(who_table(&rows).lines().nth(1).unwrap().ends_with("-"));
 }

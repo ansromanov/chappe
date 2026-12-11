@@ -136,6 +136,15 @@ async fn whoami(Authenticated(agent): Authenticated) -> Json<WhoAmI> {
     })
 }
 
+/// What a session did last.
+#[derive(Serialize)]
+struct ActivityView {
+    tool: Option<String>,
+    command: Option<String>,
+    files: Vec<String>,
+    secs_ago: i64,
+}
+
 /// A session as agents see it. The transcript and the session id stay inside.
 #[derive(Serialize)]
 struct SessionView {
@@ -150,6 +159,8 @@ struct SessionView {
     branch: Option<String>,
     state: &'static str,
     last_seen_secs_ago: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    activity: Option<ActivityView>,
     /// At registration: who else works in the project and which shared
     /// resources are held, for the session to know before it starts.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -236,6 +247,12 @@ fn view(s: &Session, now: i64) -> SessionView {
         project: s.project.clone(),
         issue: s.issue.clone(),
         branch: s.branch.clone(),
+        activity: s.activity.as_ref().map(|a| ActivityView {
+            tool: a.tool.clone(),
+            command: a.command.clone(),
+            files: a.files.clone(),
+            secs_ago: (now - a.at).max(0),
+        }),
         briefing: None,
     }
 }
@@ -508,6 +525,8 @@ struct InboxRequest {
     /// Where the session is now, for the board to find its issue.
     worktree: Option<String>,
     branch: Option<String>,
+    /// What the session did since the last checkpoint, for the registry.
+    activity: Option<crate::activity::ActivityUpdate>,
 }
 
 #[derive(Serialize)]
@@ -572,6 +591,16 @@ async fn read_inbox(
         ) {
             Ok(true) => state.notify("board".into()),
             Ok(false) | Err(SessionError::Invalid(_)) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    if let Some(activity) = req.activity {
+        match state
+            .store
+            .set_activity(&agent, &req.handle, activity, now())
+        {
+            Ok(()) => state.notify("board".into()),
+            Err(SessionError::Invalid(_)) => {}
             Err(e) => return Err(e.into()),
         }
     }

@@ -1141,3 +1141,29 @@ async fn the_waiter_of_an_idle_session_gets_an_ask_over_http() {
         StatusCode::GONE
     );
 }
+
+#[tokio::test]
+async fn the_activity_sent_with_the_inbox_shows_in_the_registry_and_nowhere_else() {
+    let (app, state) = app();
+    let h = register(&app, TOKEN, r#"{"roles":["dev"],"project":"p"}"#).await;
+    let who = || call(&app, api("GET", "/v1/sessions", Some(TOKEN), None));
+    assert!(!who().await.2.contains("activity"));
+    let mut stream = state.events.subscribe();
+    while stream.try_recv().is_ok() {}
+    let long = "x".repeat(300);
+    let body = format!(
+        r#"{{"handle":"{h}","activity":{{"tool":"Bash","command":"{long}","files":["src/a.rs"],"turn_start":true}}}}"#
+    );
+    assert_eq!(
+        post(&app, TOKEN, "/v1/inbox", &body).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(stream.try_recv().ok().as_deref(), Some("board"));
+    let out = who().await.2;
+    assert!(out.contains(r#""tool":"Bash""#), "{out}");
+    assert!(out.contains(r#""files":["src/a.rs"]"#), "{out}");
+    assert!(out.contains('…') && !out.contains(&long), "{out}");
+    // A record the service cannot take must not cost the session its inbox.
+    let bad = format!(r#"{{"handle":"{h}","activity":{{"tool":"a b","files":[]}}}}"#);
+    assert_eq!(post(&app, TOKEN, "/v1/inbox", &bad).await.0, StatusCode::OK);
+}

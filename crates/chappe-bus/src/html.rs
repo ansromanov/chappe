@@ -449,7 +449,7 @@ pub fn board_fragment_with(
     for project in projects {
         let _ = write!(
             out,
-            r#"<section class="project"><h3><a href="/p/{p}/{g}">{name}</a></h3><table><thead><tr><th>Session</th><th>Roles</th><th>Agent</th><th>Task</th><th>Branch</th><th>State</th><th>Signal</th></tr></thead><tbody>"#,
+            r#"<section class="project"><h3><a href="/p/{p}/{g}">{name}</a></h3><table><thead><tr><th>Session</th><th>Roles</th><th>Agent</th><th>Task</th><th>Branch</th><th>State</th><th>Signal</th><th>Doing</th></tr></thead><tbody>"#,
             p = path_escape(project),
             g = GENERAL,
             name = escape(project),
@@ -458,7 +458,7 @@ pub fn board_fragment_with(
             let state = s.state(now);
             let _ = write!(
                 out,
-                r#"<tr class="{class}"><td>{who}</td><td>{roles}</td><td>{agent}</td><td>{issue}</td><td>{branch}</td><td>{state}</td><td>{ago}</td></tr>"#,
+                r#"<tr class="{class}"><td>{who}</td><td>{roles}</td><td>{agent}</td><td>{issue}</td><td>{branch}</td><td>{state}</td><td>{ago}</td><td>{doing}</td></tr>"#,
                 class = state.as_str(),
                 who = session_label(&s.handle, s.name.as_deref()),
                 roles = escape(&s.roles.join(", ")),
@@ -467,6 +467,11 @@ pub fn board_fragment_with(
                 branch = escape(s.branch.as_deref().unwrap_or("—")),
                 state = state.label(),
                 ago = format_ago(now - s.last_seen),
+                doing = s
+                    .activity
+                    .as_ref()
+                    .and_then(|a| a.summary(now))
+                    .map_or_else(|| "—".to_string(), |d| escape(&d)),
             );
         }
         let c = counters.get(project).copied().unwrap_or_default();

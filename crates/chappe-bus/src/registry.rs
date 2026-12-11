@@ -113,6 +113,8 @@ pub struct Session {
     /// `steward` by a tool listed in `CHAPPE_STEWARD_TOOLS`. It does not expire while
     /// its token is valid, is never woken, and receives no messages of agents.
     pub steward: bool,
+    /// What the session did last, as its hook reported it.
+    pub activity: Option<crate::activity::Activity>,
 }
 
 impl Session {
@@ -274,7 +276,7 @@ fn short_id(extra: usize) -> String {
     )
 }
 
-const COLUMNS: &str = "handle, machine, tool, roles, project, issue, branch, worktree, session_id, transcript, registered_at, last_seen, left_at, name, process_gone_at, steward";
+const COLUMNS: &str = "handle, machine, tool, roles, project, issue, branch, worktree, session_id, transcript, registered_at, last_seen, left_at, name, process_gone_at, steward, activity_tool, activity_command, activity_files, activity_at";
 
 fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
     let roles: String = row.get(3)?;
@@ -295,6 +297,12 @@ fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
         name: row.get(13)?,
         process_gone_at: row.get(14)?,
         steward: row.get(15)?,
+        activity: crate::activity::from_columns(
+            row.get(16)?,
+            row.get(17)?,
+            row.get(18)?,
+            row.get(19)?,
+        ),
     })
 }
 

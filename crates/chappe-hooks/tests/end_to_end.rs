@@ -997,3 +997,35 @@ fn the_doctor_checks_the_token_the_service_and_the_host_daemon_and_prints_no_tok
     assert!(r.out.contains("FAIL  agent token"), "{}", r.out);
     assert_eq!(r.code, 1);
 }
+
+#[test]
+fn what_the_hooks_report_shows_in_who_without_output_or_secrets() {
+    let bus = Bus::start();
+    let mut browser = in_session(bus.env(Some(DEVBOX)), "hooks", "sess-act");
+    browser.vars.insert("CHAPPE_PROJECT".into(), "demo".into());
+    browser.vars.insert("CHAPPE_ROLES".into(), "dev".into());
+    let mac = bus.env(Some(MAC));
+    assert_eq!(
+        hook(
+            &browser,
+            "SessionStart",
+            &payload("sess-act", "SessionStart")
+        )
+        .code,
+        0
+    );
+    assert!(!chappe(&mac, "who --project demo").out.contains("DOING"));
+
+    let batch = r#"{"session_id":"sess-act","cwd":"/work/tree","hook_event_name":"PostToolBatch","tool_calls":[
+        {"tool_name":"Edit","tool_input":{"file_path":"/work/tree/src/a.rs"}},
+        {"tool_name":"Bash","tool_input":{"command":"API_KEY=hunter2 cargo test"},"tool_response":{"stdout":"OUTPUT-NOT-SENT"}}]}"#;
+    assert_eq!(hook(&browser, "PostToolBatch", batch).code, 0);
+    let who = chappe(&mac, "who --project demo");
+    assert!(who.out.contains("DOING"), "{}", who.out);
+    assert!(
+        who.out.contains("Bash: API_KEY=… cargo test, 1 file"),
+        "{}",
+        who.out
+    );
+    assert!(!who.out.contains("hunter2") && !who.out.contains("OUTPUT-NOT-SENT"));
+}
