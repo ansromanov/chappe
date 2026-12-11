@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.4.0 (2026-12-11)
+
+### Bug fixes
+- **bus:** Hand messages to the waiter in two steps (#71)
+- **bus:** Sweep expired and lost deliveries for every session in the ten-minute tick (#75)
+
+### Features
+- **bus:** Log every webhook and every failed request (#73)
+
 ## v0.3.0 (2026-12-06)
 
 ### Bug fixes
