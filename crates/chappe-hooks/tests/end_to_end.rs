@@ -1076,7 +1076,7 @@ fn two_sessions_editing_one_path_of_one_repository_are_told_once() {
     let told = hook(&b, "PostToolBatch", &batch("sess-cb", &two));
     assert!(
         told.out
-            .contains("Collision: src/a.rs of github.com/acme/core"),
+            .contains("Collision: the path `src/a.rs` of github.com/acme/core"),
         "{}",
         told.out
     );
@@ -1086,7 +1086,11 @@ fn two_sessions_editing_one_path_of_one_repository_are_told_once() {
         "UserPromptSubmit",
         &payload("sess-ca", "UserPromptSubmit"),
     );
-    assert!(prompt.out.contains("Collision: src/a.rs"), "{}", prompt.out);
+    assert!(
+        prompt.out.contains("Collision: the path `src/a.rs`"),
+        "{}",
+        prompt.out
+    );
     let again = hook(
         &a,
         "UserPromptSubmit",
