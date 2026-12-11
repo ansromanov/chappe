@@ -164,11 +164,14 @@ fn both_sessions_get_one_note_and_the_pair_is_not_told_again_within_the_hour() {
         .set_activity(&agent(), &a, edits("/w/one", "src/a.rs"), T0 + 600)
         .unwrap();
     assert!(notes(&store, &a).is_empty() && notes(&store, &b).is_empty());
-    // After the hour: once more.
+    // After the hour, while both are still working: once more.
     store
-        .set_activity(&agent(), &a, edits("/w/one", "src/a.rs"), T0 + 3700)
+        .set_activity(&agent(), &a, edits("/w/one", "src/a.rs"), T0 + 3600)
         .unwrap();
-    assert_eq!(notes(&store, &b).len(), 1);
+    store
+        .set_activity(&agent(), &b, edits("/w/two", "src/a.rs"), T0 + 3650)
+        .unwrap();
+    assert_eq!(notes(&store, &a).len(), 1);
 }
 
 #[test]
@@ -184,4 +187,19 @@ fn an_ended_session_is_not_told() {
         .set_activity(&agent(), &b, edits("/w/two", "x.rs"), T0 + 3)
         .unwrap();
     assert!(notes(&store, &b).is_empty());
+}
+
+#[test]
+fn an_old_edit_of_an_idle_session_is_not_a_collision() {
+    let store = Store::open_in_memory().unwrap();
+    let a = session(&store, "/w/one");
+    let b = session(&store, "/w/two");
+    store
+        .set_activity(&agent(), &a, edits("/w/one", "x.rs"), T0 + 1)
+        .unwrap();
+    // Five hours later the other session edits the same path.
+    store
+        .set_activity(&agent(), &b, edits("/w/two", "x.rs"), T0 + 5 * 3600)
+        .unwrap();
+    assert!(notes(&store, &a).is_empty() && notes(&store, &b).is_empty());
 }

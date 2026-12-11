@@ -83,9 +83,9 @@ pub(crate) fn locate(body: &mut ActivityBody, root: &str, remote: Option<&str>) 
         return;
     }
     for file in &mut body.files {
-        *file = relative(&resolved(file), Some(root));
+        *file = relative(&slashes(&resolved(file)), Some(&slashes(root)));
     }
-    body.root = Some(root.to_string());
+    body.root = Some(slashes(root));
     body.repo = remote.and_then(normalize_remote);
 }
 
@@ -101,6 +101,13 @@ fn resolved(path: &str) -> String {
         (Some(dir), Some(name)) => dir.join(name).display().to_string(),
         _ => path.to_string(),
     }
+}
+
+/// Forward slashes, and no `\\?\` prefix of a canonical Windows path, as git shows paths.
+fn slashes(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    path.strip_prefix("//?/")
+        .map_or(path.clone(), str::to_string)
 }
 
 /// `git@github.com:Owner/name.git`, `https://user:tok@github.com/owner/name` and

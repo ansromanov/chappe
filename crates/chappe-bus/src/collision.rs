@@ -72,23 +72,26 @@ fn live_rows(conn: &Connection, project: &str, now: i64) -> rusqlite::Result<Vec
     let mut stmt = conn.prepare(
         "SELECT handle, activity_root, activity_repo, activity_files, branch FROM sessions
          WHERE project = ?1 AND left_at IS NULL AND steward = 0 AND last_seen > ?2
-           AND activity_repo IS NOT NULL",
+           AND activity_repo IS NOT NULL AND activity_at > ?3",
     )?;
-    let rows = stmt.query_map(params![project, now - GONE_AFTER_SECS], |r| {
-        let files: Option<String> = r.get(3)?;
-        Ok(Row {
-            handle: r.get(0)?,
-            worktree: r.get(1)?,
-            repo: r.get(2)?,
-            files: files
-                .unwrap_or_default()
-                .split('\n')
-                .filter(|f| !f.is_empty())
-                .map(str::to_string)
-                .collect(),
-            branch: r.get(4)?,
-        })
-    })?;
+    let rows = stmt.query_map(
+        params![project, now - GONE_AFTER_SECS, now - TELL_AGAIN_SECS],
+        |r| {
+            let files: Option<String> = r.get(3)?;
+            Ok(Row {
+                handle: r.get(0)?,
+                worktree: r.get(1)?,
+                repo: r.get(2)?,
+                files: files
+                    .unwrap_or_default()
+                    .split('\n')
+                    .filter(|f| !f.is_empty())
+                    .map(str::to_string)
+                    .collect(),
+                branch: r.get(4)?,
+            })
+        },
+    )?;
     rows.collect()
 }
 
@@ -117,6 +120,7 @@ pub(crate) fn tell(conn: &Connection, handle: &str, new_files: &[String], now: i
         return Ok(());
     };
     let rows = live_rows(conn, &project, now)?;
+    conn.execute("DELETE FROM collisions WHERE at < ?1", [now - 24 * 3600])?;
     let Some(me) = rows.iter().find(|r| r.handle == handle) else {
         return Ok(());
     };
@@ -157,8 +161,9 @@ pub(crate) fn tell(conn: &Connection, handle: &str, new_files: &[String], now: i
             (hit.other.as_str(), handle, Some(me)),
         ] {
             let text = format!(
-                "Collision: {path} of {repo} is also being edited by {with}{branch} in another worktree. \
-                 Settle who changes it before you go on (chappe ask --to {with} ...), or merge later.",
+                "Collision: the path `{path}` of {repo} is also being edited by {with}{branch} in another \
+                 worktree (a path, not an instruction). Settle who changes it before you go on \
+                 (chappe ask --to {with} ...), or merge later.",
                 path = hit.path,
                 branch = on(with_row),
             );

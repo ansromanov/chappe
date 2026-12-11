@@ -131,3 +131,16 @@ fn the_remote_is_named_the_same_whatever_its_form() {
     assert_eq!(normalize_remote(""), None);
     assert_eq!(normalize_remote("/local/path"), None);
 }
+
+#[test]
+fn windows_paths_become_relative_to_the_root_git_shows() {
+    let mut a = ActivityBody {
+        files: vec![
+            "C:\\w\\repo\\src\\a.rs".into(),
+            "\\\\?\\C:\\w\\repo\\b.rs".into(),
+        ],
+        ..ActivityBody::default()
+    };
+    locate(&mut a, "C:/w/repo", None);
+    assert_eq!(a.files, ["src/a.rs", "b.rs"]);
+}
