@@ -331,3 +331,65 @@ fn the_doctor_without_hooks_or_tokens_says_what_is_missing_and_never_prints_a_to
     );
     assert!(text.contains("not working"), "{text}");
 }
+
+#[test]
+fn the_env_of_a_claude_code_settings_file_is_read() {
+    let text = r#"{"env": {"CHAPPE_URL": "https://bus.example", "N": 3}, "hooks": {}}"#;
+    assert_eq!(
+        settings_env_in(text, "CHAPPE_URL").as_deref(),
+        Some("https://bus.example")
+    );
+    assert_eq!(settings_env_in(text, "N"), None, "only strings");
+    assert_eq!(settings_env_in(text, "CHAPPE_PROJECT"), None);
+    assert_eq!(settings_env_in("not json", "CHAPPE_URL"), None);
+}
+
+#[test]
+fn a_plain_shell_is_judged_by_what_a_session_of_the_tool_would_have() {
+    let home = temp_dir("plain");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(
+        home.join(".claude/settings.json"),
+        r#"{"env": {"CHAPPE_URL": "http://127.0.0.1:9", "CHAPPE_PROJECTS_ROOT": "/work"}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(home.join(".config/chappe")).unwrap();
+    std::fs::write(home.join(".config/chappe/token.claude"), "t".repeat(64)).unwrap();
+    let mut vars = std::collections::HashMap::new();
+    vars.insert("HOME".to_string(), home.display().to_string());
+    vars.insert("PATH".into(), String::new());
+    vars.insert("CHAPPE_DOCTOR_HOOK_PATH".into(), "/nonexistent".into());
+    let env = Env {
+        vars,
+        cwd: Some("/nonexistent-doctor-cwd".into()),
+    };
+    let mut out = Vec::new();
+    run(&env, &mut out);
+    let text = String::from_utf8(out).unwrap();
+    assert!(!text.contains("FAIL  agent token"), "{text}");
+    assert!(!text.contains("FAIL  service address"), "{text}");
+    assert!(
+        text.contains("ok    service address") && text.contains("settings.json"),
+        "says where the address came from: {text}"
+    );
+    assert!(
+        text.contains("agent token") && text.contains("token.claude"),
+        "{text}"
+    );
+    assert!(
+        !text.contains(&"t".repeat(64)),
+        "never prints a token: {text}"
+    );
+}
+
+#[test]
+fn the_hook_of_another_tool_is_not_taken_for_ours() {
+    let text = r#"{"hooks": {
+        "PreToolUse": [{"hooks": [{"type": "command", "command": "rtk hook claude"}]}],
+        "Stop": [{"hooks": [{"type": "command", "command": "PATH=$HOME/.local/bin:$PATH chappe hook claude Stop"},
+                            {"type": "command", "command": "\"C:\\Users\\dev\\bin\\chappe.exe\" hook claude SessionStart"}]}]
+    }}"#;
+    let found = hook_commands_in(text);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.iter().all(|c| !c.starts_with("rtk")), "{found:?}");
+}
