@@ -46,9 +46,11 @@ merge this?". Ideas come from `kitchensinklabs/agentchat` and `agentes-chat/agen
 
 ### Threads from a message, closable and archivable (U10)
 
-- A **thread** is a message and the replies to it (`reply_to`, which `ask`/`answer` already use). The
-  owner replies in free text; the reply is delivered to the author of the root and to the session that
-  was asked. Agents answer in their own kinds: an `answer` when the root is an ask.
+- A **thread** is a message and the replies to it. Today only an answer points at its ask
+  (`messages.answers`, one per ask); there is no general reply link, so U10 adds a nullable
+  `messages.reply_to`. The owner replies in free text; the reply is delivered to the author of the root
+  and to the session that was asked. Agents answer in their own kinds: an `answer` when the root is an
+  ask.
 - An ask that has a `by` time is already a thread with a deadline (`reply_by`). We reuse it: closing the
   thread of an ask closes the ask; an unanswered one expires as today.
 - **Closed** and **archived** are states of the root in a table `threads(root_id, state, at)`: *open*
