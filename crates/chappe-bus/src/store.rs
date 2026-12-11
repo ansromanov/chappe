@@ -240,6 +240,23 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE sessions ADD COLUMN idle_since INTEGER;
     ALTER TABLE sessions ADD COLUMN waiter_seen INTEGER;
 ",
+    "
+    -- Two-step delivery of the waiter: a message handed to the hook is `handed` until
+    -- the hook has printed it and says so; after a lease it returns to `queued`.
+    CREATE TABLE deliveries_new (
+        message_id INTEGER NOT NULL REFERENCES messages(id),
+        handle TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('queued', 'handed', 'delivered', 'expired')),
+        delivered_at INTEGER,
+        handed_at INTEGER,
+        PRIMARY KEY (message_id, handle)
+    ) STRICT;
+    INSERT INTO deliveries_new (message_id, handle, state, delivered_at)
+        SELECT message_id, handle, state, delivered_at FROM deliveries;
+    DROP TABLE deliveries;
+    ALTER TABLE deliveries_new RENAME TO deliveries;
+    CREATE INDEX deliveries_by_handle ON deliveries (handle, state);
+",
 ];
 
 /// `last_used_at` is refreshed at most this often, so polling does not write.

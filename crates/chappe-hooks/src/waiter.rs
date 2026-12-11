@@ -65,6 +65,14 @@ struct WaitBody<'a> {
 #[derive(Deserialize)]
 struct WaitAnswer {
     text: Option<String>,
+    #[serde(default)]
+    message_ids: Vec<i64>,
+}
+
+#[derive(Serialize)]
+struct AckBody<'a> {
+    handle: &'a str,
+    message_ids: &'a [i64],
 }
 
 /// The lock of the waiters of one Claude Code process.
@@ -199,7 +207,11 @@ pub fn wait(env: &Env, payload: &Value, limits: &WaitLimits, err: &mut dyn Write
         }
         std::thread::sleep(Duration::from_millis(200));
     };
-    let client = Client::with_timeout(&url, token, Duration::from_secs(limits.poll_secs + 15));
+    let client = Client::with_timeout(
+        &url,
+        token.clone(),
+        Duration::from_secs(limits.poll_secs + 15),
+    );
     let mut start = turn_ended(payload);
     let mut backoff = Duration::from_secs(1);
     while born.elapsed() < limits.lifetime && lock.mine() && !orphaned(env, first_parent) {
@@ -212,11 +224,22 @@ pub fn wait(env: &Env, payload: &Value, limits: &WaitLimits, err: &mut dyn Write
             Reply::Ok(reply) => {
                 start = false;
                 backoff = Duration::from_secs(1);
-                let text = serde_json::from_str::<WaitAnswer>(&reply)
-                    .ok()
-                    .and_then(|a| a.text);
-                if let Some(text) = text {
+                let answer = serde_json::from_str::<WaitAnswer>(&reply).ok();
+                if let Some(WaitAnswer {
+                    text: Some(text),
+                    message_ids,
+                }) = answer
+                {
                     let _ = writeln!(err, "{WOKEN}\n\n{text}");
+                    // Only now is it delivered: if the hook dies before this line,
+                    // the service hands the messages over again after a lease.
+                    let body = AckBody {
+                        handle: &handle,
+                        message_ids: &message_ids,
+                    };
+                    // A short timeout of its own: the wake must not wait for a slow service.
+                    let _ = Client::with_timeout(&url, token, Duration::from_secs(5))
+                        .post_json("/v1/wait/ack", &body);
                     return 2;
                 }
             }

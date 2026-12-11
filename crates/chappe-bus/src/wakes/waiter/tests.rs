@@ -1,5 +1,5 @@
 use super::*;
-use crate::messaging::{Outgoing, SendError};
+use crate::messaging::{HAND_LEASE, Outgoing, SendError};
 use crate::registry::NewSession;
 use crate::wakes::WakeOutcome;
 
@@ -184,7 +184,9 @@ fn a_session_is_woken_by_its_waiter_at_most_twice_an_hour() {
         assert_eq!(wait(&w, true, t), None);
         let sent = send(&w, ask(&w.other, &w.idle, &format!("ask {n}")), t + 1);
         assert_eq!(sent.wake, Some(WakeOutcome::Waiter));
-        assert!(wait(&w, false, t + 2).is_some(), "wake {n}");
+        let woken = wait(&w, false, t + 2).expect("wake");
+        w.s.ack_handed(&gm(), &w.idle, &woken.message_ids, t + 3)
+            .unwrap();
         t += 600;
     }
     assert_eq!(wait(&w, true, t), None);
@@ -338,4 +340,79 @@ fn the_notes_of_the_service_come_with_the_wake() {
         woken.text
     );
     assert!(woken.text.contains("one"));
+}
+
+fn delivery_state(s: &Store, handle: &str, id: i64) -> String {
+    s.conn()
+        .query_row(
+            "SELECT state FROM deliveries WHERE message_id = ?1 AND handle = ?2",
+            params![id, handle],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn what_the_waiter_hands_over_is_delivered_only_when_the_hook_acknowledges_it() {
+    let w = world();
+    let t = T0 + 30;
+    wait(&w, true, t);
+    let id = send(&w, ask(&w.other, &w.idle, "check the sound"), t + 5)
+        .id
+        .unwrap();
+    let woken = wait(&w, false, t + 6).unwrap();
+    assert_eq!(woken.message_ids, vec![id]);
+    assert_eq!(
+        delivery_state(&w.s, &w.idle, id),
+        "handed",
+        "not yet printed"
+    );
+    assert_eq!(w.s.ack_handed(&gm(), &w.idle, &[id], t + 7).unwrap(), 1);
+    assert_eq!(delivery_state(&w.s, &w.idle, id), "delivered");
+    assert_eq!(
+        w.s.ack_handed(&gm(), &w.idle, &[id], t + 8).unwrap(),
+        0,
+        "twice is harmless"
+    );
+}
+
+#[test]
+fn a_handover_nobody_acknowledged_returns_to_the_queue_after_the_lease() {
+    let w = world();
+    let t = T0 + 30;
+    wait(&w, true, t);
+    let id = send(&w, ask(&w.other, &w.idle, "check the sound"), t + 5)
+        .id
+        .unwrap();
+    wait(&w, false, t + 6).unwrap();
+    // The hook was killed before it printed: a waiter of the next turn.
+    assert_eq!(wait(&w, false, t + 10), None, "still within the lease");
+    let later = t + 6 + HAND_LEASE + 1;
+    let again = wait(&w, true, later).expect("the lost ask is handed over again");
+    assert_eq!(again.message_ids, vec![id]);
+}
+
+#[test]
+fn only_the_owner_of_a_session_acknowledges_its_handover() {
+    let w = world();
+    let t = T0 + 30;
+    wait(&w, true, t);
+    let id = send(&w, ask(&w.other, &w.idle, "x"), t + 5).id.unwrap();
+    wait(&w, false, t + 6).unwrap();
+    assert!(w.s.ack_handed(&mac(), &w.idle, &[id], t + 7).is_err());
+    assert_eq!(delivery_state(&w.s, &w.idle, id), "handed");
+}
+
+#[test]
+fn an_acknowledgement_for_a_session_that_left_is_refused() {
+    let w = world();
+    let t = T0 + 30;
+    wait(&w, true, t);
+    let id = send(&w, ask(&w.other, &w.idle, "x"), t + 5).id.unwrap();
+    wait(&w, false, t + 6).unwrap();
+    w.s.leave(&gm(), &w.idle, t + 7).unwrap();
+    assert!(matches!(
+        w.s.ack_handed(&gm(), &w.idle, &[id], t + 8),
+        Err(SessionError::Gone)
+    ));
 }

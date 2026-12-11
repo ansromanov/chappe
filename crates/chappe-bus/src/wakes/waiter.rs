@@ -76,9 +76,33 @@ fn wake_worthy(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<bo
 }
 
 impl Store {
+    /// The hook has printed what the waiter handed over: now it is delivered.
+    /// Returns how many messages that settled; an unknown or repeated id counts none.
+    pub fn ack_handed(
+        &self,
+        agent: &Agent,
+        handle: &str,
+        message_ids: &[i64],
+        now: i64,
+    ) -> Result<usize, SessionError> {
+        let conn = self.conn();
+        if crate::registry::owned(&conn, agent, handle)?.ended(now) {
+            return Err(SessionError::Gone);
+        }
+        let mut settled = 0;
+        for id in message_ids {
+            settled += conn.execute(
+                "UPDATE deliveries SET state = 'delivered', delivered_at = ?3
+                 WHERE message_id = ?1 AND handle = ?2 AND state = 'handed'",
+                params![id, handle, now],
+            )?;
+        }
+        Ok(settled)
+    }
+
     /// One question of the waiter of `handle`: is there something to wake the
-    /// session with? See [`WaitCall`]. The messages handed over are delivered and
-    /// the wake is counted.
+    /// session with? See [`WaitCall`]. The messages are handed over (delivered once
+    /// the hook acknowledges them, see [`Store::ack_handed`]) and the wake is counted.
     pub fn wait_for_wake(
         &self,
         agent: &Agent,
@@ -144,7 +168,7 @@ impl Store {
         for item in &mut waiting {
             item.rendered = render(item);
             conn.execute(
-                "UPDATE deliveries SET state = 'delivered', delivered_at = ?3 WHERE message_id = ?1 AND handle = ?2",
+                "UPDATE deliveries SET state = 'handed', handed_at = ?3 WHERE message_id = ?1 AND handle = ?2",
                 params![item.id, handle, now],
             )?;
             let topic = format!("msg:{}/{}", item.project, item.topic);

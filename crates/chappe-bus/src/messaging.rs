@@ -51,6 +51,8 @@ const DUPLICATE_WINDOW: i64 = 30 * 60;
 pub const INBOX_INTERVAL: i64 = 5 * 60;
 /// A message nobody read for this long is no longer delivered.
 const QUEUE_TTL: i64 = DAY;
+/// How long a message handed to a waiter's hook waits for its acknowledgement.
+pub(crate) const HAND_LEASE: i64 = 2 * 60;
 const MIN_BY: i64 = 60;
 const MAX_BY: i64 = DAY;
 

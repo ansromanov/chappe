@@ -109,6 +109,12 @@ pub(crate) fn percentile(sorted: &[i64], percent: usize) -> Option<i64> {
 /// Drops what nobody read in time: an ask the sender stopped waiting for, and
 /// anything older than a day.
 pub(crate) fn expire_queue(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<()> {
+    // A handover the hook never acknowledged was lost with it: back to the queue.
+    conn.execute(
+        "UPDATE deliveries SET state = 'queued', handed_at = NULL
+         WHERE handle = ?1 AND state = 'handed' AND handed_at <= ?2",
+        params![handle, now - HAND_LEASE],
+    )?;
     conn.execute(
         "UPDATE deliveries SET state = 'expired'
          WHERE handle = ?1 AND state = 'queued' AND message_id IN (
