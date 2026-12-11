@@ -15,6 +15,7 @@ fn msg(id: i64, sender: &str, text: &str, at: i64) -> Message {
         target: None,
         ask: None,
         answers: None,
+        reply_to: None,
     }
 }
 
@@ -419,7 +420,9 @@ fn sender_text_and_kind_are_all_escaped() {
     assert!(out.contains("&lt;b&gt;x") && out.contains("&lt;i&gt;y"));
     // The one link of the text; the others are the id of the message.
     assert_eq!(
-        out.matches("<a ").count() - out.matches(r#"<a class="mid""#).count(),
+        out.matches("<a ").count()
+            - out.matches(r#"<a class="mid""#).count()
+            - out.matches(r#"<a class="thread-link""#).count(),
         1
     );
 }
@@ -923,4 +926,40 @@ fn the_sidebar_shows_how_many_notifications_are_new() {
         out.contains(r#"🔔 Notifications <span class="unread" title="2 new">2</span>"#),
         "{out}"
     );
+}
+
+#[test]
+fn a_message_links_to_its_thread_and_a_reply_says_where_it_belongs() {
+    let root = msg(7, "dev-1", "the driver is ready", 0);
+    let reply = Message {
+        reply_to: Some(7),
+        ..msg(8, "owner", "ship it", 5)
+    };
+    let out = messages_fragment(&[root, reply], 10);
+    assert!(
+        out.contains(r#"<a class="thread-link" href="/t/7">Thread</a>"#),
+        "{out}"
+    );
+    assert!(
+        out.contains(r#"<a class="quote" href="/t/7">↳ in thread #7</a>"#),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_page_of_a_thread_shows_its_state_and_a_composer_only_while_it_is_open() {
+    use crate::messaging::{Thread, ThreadState};
+    let thread = |state| Thread {
+        root: msg(7, "dev-1", "the driver is ready", 0),
+        replies: vec![],
+        state,
+    };
+    let open = thread_page(&nav(), &thread(ThreadState::Open), 10);
+    assert!(
+        open.contains(r#"action="/t/7/reply""#) && open.contains(r#"name="state" value="closed""#)
+    );
+    assert!(open.contains(r#"name="state" value="archived""#));
+    let closed = thread_page(&nav(), &thread(ThreadState::Closed), 10);
+    assert!(!closed.contains(r#"action="/t/7/reply""#));
+    assert!(closed.contains("closed") && closed.contains(r#"name="state" value="open""#));
 }

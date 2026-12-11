@@ -295,6 +295,17 @@ const MIGRATIONS: &[&str] = &[
     -- The conditions on the owner's notification list that the owner has seen.
     CREATE TABLE owner_seen (key TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT;
 ",
+    "
+    -- Threads: a reply points at the first message of its thread; a thread is open unless it has
+    -- a row here saying it is closed or archived.
+    ALTER TABLE messages ADD COLUMN reply_to INTEGER REFERENCES messages(id);
+    CREATE INDEX messages_by_reply ON messages (reply_to) WHERE reply_to IS NOT NULL;
+    CREATE TABLE threads (
+        root_id INTEGER PRIMARY KEY REFERENCES messages(id),
+        state TEXT NOT NULL CHECK (state IN ('closed', 'archived')),
+        at INTEGER NOT NULL
+    ) STRICT;
+",
 ];
 
 /// `last_used_at` is refreshed at most this often, so polling does not write.

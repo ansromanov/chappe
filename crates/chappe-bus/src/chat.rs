@@ -82,6 +82,8 @@ pub struct Message {
     pub ask: Option<AskInfo>,
     /// For an answer: the id of the ask it answers.
     pub answers: Option<i64>,
+    /// For a reply of the owner: the first message of its thread.
+    pub reply_to: Option<i64>,
 }
 
 /// What is known of an ask, for the page.
@@ -344,6 +346,7 @@ impl Store {
             target: None,
             ask: None,
             answers: None,
+            reply_to: None,
         })
     }
 
@@ -366,7 +369,12 @@ impl Store {
         topic: &str,
         limit: usize,
     ) -> Result<Vec<Message>> {
-        self.messages_where("project = ?1 AND topic = ?2", &[&project, &topic], limit)
+        self.messages_where(
+            "project = ?1 AND topic = ?2
+             AND COALESCE(reply_to, id) NOT IN (SELECT root_id FROM threads WHERE state = 'archived')",
+            &[&project, &topic],
+            limit,
+        )
     }
 
     /// The last `limit` messages that match `cond` (SQL on `messages`, with `?1...` for `args`),
@@ -383,7 +391,7 @@ impl Store {
                     (SELECT d.state FROM deliveries d WHERE d.message_id = x.id LIMIT 1),
                     (SELECT d.delivered_at FROM deliveries d WHERE d.message_id = x.id LIMIT 1),
                     (SELECT a.created_at FROM messages a WHERE a.answers = x.id LIMIT 1),
-                    reply_by, answers
+                    reply_by, answers, reply_to
              FROM (
                  SELECT * FROM messages WHERE {cond} ORDER BY id DESC LIMIT {limit}
              ) x ORDER BY id"
@@ -415,6 +423,7 @@ impl Store {
                     })
                     .transpose()?,
                 answers: row.get(13)?,
+                reply_to: row.get(14)?,
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)

@@ -92,3 +92,10 @@ list: a question an agent asked the owner (`chappe owner`) that is still open, a
 loop guard, an ask that was closed without an answer, and a host daemon that stopped answering while
 its machine has sessions. Opening the page marks what is on it as seen; a condition that comes back
 is new again.
+
+A message of a session has a thread at `/t/<id>`: the message, the replies of the owner to it, and
+a composer. A reply is free text to the author of the first message; like a direct message it
+reaches that session only and wakes it when idle. A reply carries `reply_to`, the id of the first
+message, so a reply to a reply stays in the same thread. A thread is open, closed (takes no more
+replies) or archived (left out of the topic's feed, still reachable by its address); the state is
+kept in `threads` for the first message.

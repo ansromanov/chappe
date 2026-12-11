@@ -263,10 +263,21 @@ fn message_html(m: &Message, now: i64, follows: bool, parent: Option<&Message>) 
             text = escape(&quote(&q.text)),
         ),
         (None, Some(id)) => format!(r#"<span class="quote">↳ re #{id}</span>"#),
-        (None, None) => String::new(),
+        (None, None) => m.reply_to.map_or(String::new(), |root| {
+            format!(r#"<a class="quote" href="/t/{root}">↳ in thread #{root}</a>"#)
+        }),
+    };
+    // A message of a session opens a thread; the owner's own words and the forge's do not.
+    let thread_link = if m.sender == OWNER || m.sender == FORGE {
+        String::new()
+    } else {
+        format!(
+            r#"<a class="thread-link" href="/t/{}">Thread</a>"#,
+            m.reply_to.unwrap_or(m.id)
+        )
     };
     format!(
-        r#"<div class="msg{compact}{reply}" id="m{id}"><div class="avatar {av}">{ini}</div><div class="gutter">{link}</div><div class="body"><div class="head"><span class="who">{who}</span>{badge}{to} <time datetime="{iso}">{hm}</time> {link}</div>{quoted}<div class="text">{text}</div>{ask}</div></div>"#,
+        r#"<div class="msg{compact}{reply}" id="m{id}"><div class="avatar {av}">{ini}</div><div class="gutter">{link}</div><div class="body"><div class="head"><span class="who">{who}</span>{badge}{to} <time datetime="{iso}">{hm}</time> {link}</div>{quoted}<div class="text">{text}</div>{ask}{thread_link}</div></div>"#,
         compact = if follows { " compact" } else { "" },
         reply = if parent.is_some() { " reply" } else { "" },
         id = m.id,
@@ -667,106 +678,8 @@ pub fn topic_page(
     )
 }
 
-/// What became of the wish to wake a session, in words for the owner.
-fn wake_note(outcome: &str) -> Option<&'static str> {
-    Some(match outcome {
-        "not_needed" => "Sent. The session is working and reads it at its next step.",
-        "requested" => "Sent. The session is idle: its machine was asked to wake it.",
-        "waiter" => "Sent. The session is waiting and gets it now.",
-        "pending" => "Sent. A wake is already on its way and will carry this message too.",
-        "limit" => {
-            "Sent, but the session was woken twice this hour already: it reads it when it next works."
-        }
-        "no_host" => {
-            "Sent, but no host daemon answers on its machine: it reads it when it next works."
-        }
-        _ => return None,
-    })
-}
-
-/// The conversation of the owner with one session, and a composer for free text to it.
-pub fn dm_page(
-    nav: &Nav,
-    session: &Session,
-    messages: &[Message],
-    woke: Option<&str>,
-    now: i64,
-) -> String {
-    let h = path_escape(&session.handle);
-    let note = woke.and_then(wake_note).map_or(String::new(), |t| {
-        format!(r#"<p class="paused" role="status">{t}</p>"#)
-    });
-    let main = format!(
-        r##"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><span class="crumb">{project}</span><h1>{handle}</h1><span class="about">{state} · {agent} · {roles}</span></div></header>
-<div class="cols">
-<section class="chat">{note}
-<div id="messages" class="feed">{feed}</div>
-{composer}
-</section>
-</div>"##,
-        project = escape(&session.project),
-        handle = escape(&session.handle),
-        state = session.state(now).as_str(),
-        agent = escape(&session.agent()),
-        roles = escape(&session.roles.join(", ")),
-        feed = messages_fragment(messages, now),
-        composer = if session.steward || session.ended(now) {
-            r#"<p class="paused" role="status">This session cannot read messages: it has ended or it is a bot.</p>"#.to_string()
-        } else {
-            format!(
-                r#"<form class="composer" method="post" action="/s/{h}/post"><textarea name="text" rows="1" maxlength="{MAX_TEXT_CHARS}" placeholder="Write to {handle}" required></textarea><button type="submit">Send</button></form>"#,
-                handle = escape(&session.handle)
-            )
-        },
-    );
-    shell(
-        &format!("{} — chappe-bus", session.handle),
-        nav,
-        None,
-        "",
-        &main,
-    )
-}
-
-/// The list of what needs the owner. `items` are as the store lists them, before they are marked seen.
-pub fn notifications_page(
-    nav: &Nav,
-    items: &[crate::notifications::Notification],
-    now: i64,
-) -> String {
-    let list = if items.is_empty() {
-        r#"<p class="empty">Nothing needs you now.</p>"#.to_string()
-    } else {
-        let mut out = String::from(r#"<ul class="notes">"#);
-        for n in items {
-            let _ = write!(
-                out,
-                r#"<li class="{class}"><a href="{link}">{text}</a> <time>{ago}</time></li>"#,
-                class = if n.seen { "seen" } else { "new" },
-                link = escape(&n.link),
-                text = escape(&n.text),
-                ago = format_ago(now - n.at),
-            );
-        }
-        out.push_str("</ul>");
-        out
-    };
-    let main = format!(
-        r#"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><h1>Notifications</h1><span class="about">only what needs you</span></div></header>
-<div class="scroll">{list}</div>"#
-    );
-    shell("Notifications — chappe-bus", nav, None, "", &main)
-}
-
-pub fn error_page(nav: &Nav, title: &str, reason: &str, back: &str) -> String {
-    let main = format!(
-        r#"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><h1>{}</h1></div></header><div class="scroll"><p>{}</p><p><a href="{}">Back</a></p></div>"#,
-        escape(title),
-        escape(reason),
-        escape(back),
-    );
-    shell(title, nav, None, "", &main)
-}
+mod pages;
+pub use pages::*;
 
 #[cfg(test)]
 #[path = "html_test.rs"]

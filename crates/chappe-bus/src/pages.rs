@@ -36,6 +36,9 @@ pub fn routes() -> Router<Shared> {
         .route("/p/{project}/{topic}", get(topic_page))
         .route("/p/{project}/{topic}/messages", get(messages))
         .route("/p/{project}/{topic}/post", post(post_message))
+        .route("/t/{id}", get(thread_page))
+        .route("/t/{id}/reply", post(post_reply))
+        .route("/t/{id}/state", post(set_state))
         .route("/s/{handle}", get(session_page))
         .route("/s/{handle}/post", post(post_dm))
 }
@@ -257,6 +260,81 @@ async fn post_dm(
             refusal(&state, StatusCode::UNPROCESSABLE_ENTITY, &reason, &back)
         }
         Err(SendError::Unavailable(_)) => not_found("no such session"),
+        Err(e) => server_error(e),
+    }
+}
+
+/// A message with the replies of the owner to it.
+async fn thread_page(State(state): State<Shared>, Path(id): Path<i64>) -> Response {
+    let thread = match state.store.thread(id) {
+        Ok(Some(t)) => t,
+        Ok(None) => return not_found("no such message"),
+        Err(e) => return server_error(e),
+    };
+    let nav = match state.store.nav() {
+        Ok(nav) => nav,
+        Err(e) => return server_error(e),
+    };
+    Html(html::thread_page(&nav, &thread, now())).into_response()
+}
+
+/// Free text of the owner to the author of the first message of a thread.
+async fn post_reply(
+    State(state): State<Shared>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Form(form): Form<PostForm>,
+) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "foreign origin").into_response();
+    }
+    let back = format!("/t/{id}");
+    match state.store.owner_reply(id, &form.text, now()) {
+        Ok(dm) => {
+            state.notify(format!("msg:{}/{}", dm.message.project, dm.message.topic));
+            Redirect::to(&back).into_response()
+        }
+        Err(SendError::Invalid(reason)) => {
+            refusal(&state, StatusCode::UNPROCESSABLE_ENTITY, &reason, &back)
+        }
+        Err(SendError::Unavailable(reason)) => {
+            // An unknown message is a 404; a closed thread or a gone author a conflict.
+            match state.store.thread(id) {
+                Ok(None) => not_found("no such message"),
+                _ => refusal(&state, StatusCode::CONFLICT, &reason, &back),
+            }
+        }
+        Err(e) => server_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct StateForm {
+    state: String,
+}
+
+/// Opens, closes or archives a thread.
+async fn set_state(
+    State(state): State<Shared>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Form(form): Form<StateForm>,
+) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "foreign origin").into_response();
+    }
+    let back = format!("/t/{id}");
+    let Some(new) = crate::messaging::ThreadState::parse(&form.state) else {
+        return refusal(
+            &state,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "the state is open, closed or archived",
+            &back,
+        );
+    };
+    match state.store.set_thread_state(id, new, now()) {
+        Ok(()) => Redirect::to(&back).into_response(),
+        Err(SendError::Unavailable(_)) => not_found("no such message"),
         Err(e) => server_error(e),
     }
 }

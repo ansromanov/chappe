@@ -25,6 +25,9 @@ use crate::wakes::{WakeOutcome, decide_wake, expire_wakes};
 mod dm;
 pub use dm::*;
 
+mod threads;
+pub use threads::*;
+
 mod inbox;
 pub use inbox::*;
 
