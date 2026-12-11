@@ -1029,3 +1029,77 @@ fn what_the_hooks_report_shows_in_who_without_output_or_secrets() {
     );
     assert!(!who.out.contains("hunter2") && !who.out.contains("OUTPUT-NOT-SENT"));
 }
+
+fn worktree_of(name: &str, remote: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("chappe-e2e-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    for args in [vec!["init", "-q"], vec!["remote", "add", "origin", remote]] {
+        assert!(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    dir.display().to_string()
+}
+
+#[test]
+fn two_sessions_editing_one_path_of_one_repository_are_told_once() {
+    let bus = Bus::start();
+    let one = worktree_of("collide-one", "git@github.com:acme/core.git");
+    let two = worktree_of("collide-two", "https://github.com/acme/core");
+    let start = |name: &str, session: &str| {
+        let mut env = in_session(bus.env(Some(DEVBOX)), name, session);
+        env.vars.insert("CHAPPE_PROJECT".into(), "demo".into());
+        env.vars.insert("CHAPPE_ROLES".into(), "dev".into());
+        env
+    };
+    let (a, b) = (start("collide-a", "sess-ca"), start("collide-b", "sess-cb"));
+    // JSON built by a serializer: a Windows directory has backslashes.
+    let batch = |session: &str, dir: &str| {
+        serde_json::json!({
+            "session_id": session,
+            "cwd": dir,
+            "hook_event_name": "PostToolBatch",
+            "tool_calls": [{"tool_name": "Edit", "tool_input": {"file_path": format!("{dir}/src/a.rs")}}]
+        })
+        .to_string()
+    };
+    for (env, session, dir) in [(&a, "sess-ca", &one), (&b, "sess-cb", &two)] {
+        let payload =
+            serde_json::json!({"session_id": session, "cwd": dir, "hook_event_name": "SessionStart"})
+                .to_string();
+        assert_eq!(hook(env, "SessionStart", &payload).code, 0);
+    }
+    assert_eq!(hook(&a, "PostToolBatch", &batch("sess-ca", &one)).out, "");
+    // The second editor of the path hears about the first at once.
+    let told = hook(&b, "PostToolBatch", &batch("sess-cb", &two));
+    assert!(
+        told.out
+            .contains("Collision: the path `src/a.rs` of github.com/acme/core"),
+        "{}",
+        told.out
+    );
+    // The first one hears at its next checkpoint, and nobody hears it twice.
+    let prompt = hook(
+        &a,
+        "UserPromptSubmit",
+        &payload("sess-ca", "UserPromptSubmit"),
+    );
+    assert!(
+        prompt.out.contains("Collision: the path `src/a.rs`"),
+        "{}",
+        prompt.out
+    );
+    let again = hook(
+        &a,
+        "UserPromptSubmit",
+        &payload("sess-ca", "UserPromptSubmit"),
+    );
+    assert!(!again.out.contains("Collision"), "{}", again.out);
+}

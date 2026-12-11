@@ -765,6 +765,8 @@ fn the_board_says_what_a_session_does_and_escapes_it() {
         tool: Some("Bash".into()),
         command: Some("echo <b>x</b>".into()),
         files: vec!["a.rs".into(), "b.rs".into()],
+        repo: None,
+        root: None,
         at: 990,
     });
     let out = board_fragment_with(

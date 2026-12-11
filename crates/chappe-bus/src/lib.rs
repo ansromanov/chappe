@@ -6,6 +6,7 @@ pub mod activity;
 pub mod api;
 pub mod auth;
 pub mod chat;
+pub mod collision;
 pub mod config;
 pub mod forge;
 pub mod hooks;

@@ -29,7 +29,7 @@ fn the_last_call_of_a_batch_is_the_current_tool_and_all_edits_count() {
     ]});
     let a = activity_of("PostToolBatch", &payload).unwrap();
     assert_eq!(a.tool.as_deref(), Some("Read"));
-    assert_eq!(a.files, ["src/a.rs", "/elsewhere/b.txt"]);
+    assert_eq!(a.files, ["/w/repo/src/a.rs", "/elsewhere/b.txt"]);
 }
 
 #[test]
@@ -95,4 +95,52 @@ fn a_flag_u_of_another_command_is_kept() {
         redact_command("git push -u origin main"),
         "git push -u origin main"
     );
+}
+
+#[test]
+fn the_paths_are_made_relative_to_the_top_of_the_worktree_and_the_repository_is_named() {
+    let mut a = ActivityBody {
+        files: vec!["/w/repo/src/a.rs".into(), "/elsewhere/b.txt".into()],
+        ..ActivityBody::default()
+    };
+    locate(&mut a, "/w/repo", Some("git@GitHub.com:Acme/core.git"));
+    assert_eq!(a.files, ["src/a.rs", "/elsewhere/b.txt"]);
+    assert_eq!(a.root.as_deref(), Some("/w/repo"));
+    assert_eq!(a.repo.as_deref(), Some("github.com/acme/core"));
+    // Nothing edited, nothing to place.
+    let mut none = ActivityBody::default();
+    locate(&mut none, "/w/repo", Some("x"));
+    assert!(none.root.is_none() && none.repo.is_none());
+}
+
+#[test]
+fn the_remote_is_named_the_same_whatever_its_form() {
+    for url in [
+        "git@github.com:acme/core.git",
+        "https://github.com/acme/core",
+        "https://user:ghp_secret@github.com/acme/core.git",
+        "ssh://git@github.com:22/acme/core.git",
+        "https://GitHub.com/acme/core/",
+    ] {
+        assert_eq!(
+            normalize_remote(url).as_deref(),
+            Some("github.com/acme/core"),
+            "{url}"
+        );
+    }
+    assert_eq!(normalize_remote(""), None);
+    assert_eq!(normalize_remote("/local/path"), None);
+}
+
+#[test]
+fn windows_paths_become_relative_to_the_root_git_shows() {
+    let mut a = ActivityBody {
+        files: vec![
+            "C:\\w\\repo\\src\\a.rs".into(),
+            "\\\\?\\C:\\w\\repo\\b.rs".into(),
+        ],
+        ..ActivityBody::default()
+    };
+    locate(&mut a, "C:/w/repo", None);
+    assert_eq!(a.files, ["src/a.rs", "b.rs"]);
 }

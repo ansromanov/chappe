@@ -33,6 +33,11 @@ pub struct ActivityUpdate {
     /// A new turn begins: the paths of the last one are forgotten.
     #[serde(default)]
     pub turn_start: bool,
+    /// The repository of the paths, as `host/owner/name` (no credentials): two sessions that
+    /// edit the same path of one repository are told about each other (see `collision`).
+    pub repo: Option<String>,
+    /// The top directory of the worktree the paths are relative to.
+    pub root: Option<String>,
 }
 
 /// The latest record of a session.
@@ -41,6 +46,8 @@ pub struct Activity {
     pub tool: Option<String>,
     pub command: Option<String>,
     pub files: Vec<String>,
+    pub repo: Option<String>,
+    pub root: Option<String>,
     pub at: i64,
 }
 
@@ -75,6 +82,8 @@ pub struct Cleaned {
     pub tool: Option<String>,
     pub command: Option<String>,
     pub files: Vec<String>,
+    pub repo: Option<String>,
+    pub root: Option<String>,
 }
 
 fn single_line(text: &str) -> String {
@@ -128,10 +137,20 @@ pub fn clean(update: ActivityUpdate) -> Result<Cleaned> {
     if files.len() > MAX_FILES {
         files.drain(..files.len() - MAX_FILES);
     }
+    let repo = update
+        .repo
+        .map(|r| single_line(&r))
+        .filter(|r| !r.is_empty() && !looks_like_secret(r) && r.chars().count() <= MAX_PATH);
+    let root = update
+        .root
+        .map(|r| single_line(&r))
+        .filter(|r| !r.is_empty() && !looks_like_secret(r) && r.chars().count() <= 200);
     Ok(Cleaned {
         tool,
         command,
         files,
+        repo,
+        root,
     })
 }
 
@@ -171,15 +190,31 @@ impl Store {
         } else {
             before.as_ref().map(|a| a.files.clone()).unwrap_or_default()
         };
+        let new_files = cleaned.files.clone();
         let files = merge(&old, cleaned.files);
         let changed = before.as_ref().is_none_or(|a| {
             a.tool != cleaned.tool || a.command != cleaned.command || a.files != files
         });
+        let repo = cleaned
+            .repo
+            .or_else(|| before.as_ref().and_then(|a| a.repo.clone()));
+        let root = cleaned
+            .root
+            .or_else(|| before.as_ref().and_then(|a| a.root.clone()));
         conn.execute(
             "UPDATE sessions SET activity_tool = ?2, activity_command = ?3, activity_files = ?4,
-                                 activity_at = ?5 WHERE handle = ?1",
-            params![handle, cleaned.tool, cleaned.command, files.join("\n"), now],
+                                 activity_at = ?5, activity_repo = ?6, activity_root = ?7 WHERE handle = ?1",
+            params![
+                handle,
+                cleaned.tool,
+                cleaned.command,
+                files.join("\n"),
+                now,
+                repo,
+                root
+            ],
         )?;
+        crate::collision::tell(&conn, &session.handle, &new_files, now)?;
         Ok(changed)
     }
 
@@ -188,7 +223,7 @@ impl Store {
         let conn = self.conn();
         let row = conn
             .query_row(
-                "SELECT activity_tool, activity_command, activity_files, activity_at
+                "SELECT activity_tool, activity_command, activity_files, activity_at, activity_repo, activity_root
                  FROM sessions WHERE handle = ?1",
                 params![handle],
                 |r| {
@@ -197,11 +232,15 @@ impl Store {
                         r.get::<_, Option<String>>(1)?,
                         r.get::<_, Option<String>>(2)?,
                         r.get::<_, Option<i64>>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, Option<String>>(5)?,
                     ))
                 },
             )
             .optional()?;
-        Ok(row.and_then(|(tool, command, files, at)| from_columns(tool, command, files, at)))
+        Ok(row.and_then(|(tool, command, files, at, repo, root)| {
+            from_columns(tool, command, files, at, repo, root)
+        }))
     }
 }
 
@@ -211,10 +250,14 @@ pub(crate) fn from_columns(
     command: Option<String>,
     files: Option<String>,
     at: Option<i64>,
+    repo: Option<String>,
+    root: Option<String>,
 ) -> Option<Activity> {
     Some(Activity {
         tool,
         command,
+        repo,
+        root,
         files: files
             .unwrap_or_default()
             .split('\n')

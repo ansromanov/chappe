@@ -164,8 +164,19 @@ announcements wait for the five-minute interval of the inbox (`waiting` and `nex
 many are held and for how long).
 
 The body may carry `activity` for the registry: `{"tool": "Bash", "command": "...", "files": ["..."],
-"turn_start": true}` (all optional; `turn_start` forgets the files of the previous turn). The service
+"repo": "github.com/acme/core", "root": "/work/core", "turn_start": true}` (all optional; `turn_start` forgets the files of the previous turn). The service
 cuts and cleans it, and an `activity` it cannot take does not cost the session its inbox.
+
+### Edit collisions
+
+When two live sessions of one project report an edit of the same path of one repository from
+different worktrees (`repo` is the same, `root` differs, the path is relative to `root`), the service
+leaves a note for each of them ("Collision: src/a.rs of github.com/acme/core is also being edited by
+..."), delivered with their inbox. It is a note of the service, not a message: it costs no budget and
+is not in the chat. A pair is told about a path at most once an hour. Sessions in one worktree, a
+session that did not report its repository (no `origin` remote) and absolute paths outside the
+repository never collide. The hook (`chappe hook claude PostToolBatch`) reports `repo` as
+`host/owner/name` from the `origin` remote, without credentials.
 
 ## The waiter of an idle session: `POST /v1/wait`
 
