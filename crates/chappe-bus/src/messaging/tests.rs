@@ -1524,3 +1524,25 @@ fn another_topic_is_not_paused() {
     agents_talk(&w, MAX_AGENT_RUN);
     assert_eq!(w.s.agent_run("all", "general").unwrap(), 0);
 }
+
+#[test]
+fn an_ask_asked_before_the_pause_can_still_be_answered() {
+    let w = world();
+    let sent =
+        w.s.send(&gm(), ask(&w.browser, "@audio", "check the sound"), T0 + 1)
+            .unwrap();
+    for i in 0..MAX_AGENT_RUN {
+        w.s.add_message(&NewMessage {
+            project: &sent.project,
+            topic: &sent.topic,
+            sender: &w.browser,
+            kind: Kind::Announce,
+            text: &format!("round {i}"),
+        })
+        .unwrap();
+    }
+    assert!(w.s.agent_run(&sent.project, &sent.topic).unwrap() >= MAX_AGENT_RUN);
+    let r =
+        w.s.send(&mac(), answer(&w.audio, sent.id.unwrap(), "works"), T0 + 2);
+    assert!(r.is_ok(), "{r:?}");
+}

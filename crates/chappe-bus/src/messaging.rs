@@ -290,13 +290,13 @@ impl Store {
         Ok(back + expired)
     }
 
-    /// Sends a message, or says why not. A dry run checks everything and names
-    /// the receivers but stores nothing.
     /// How many messages of agents the topic has had since the owner last wrote.
     pub fn agent_run(&self, project: &str, topic: &str) -> Result<i64> {
         Ok(route::agent_run(&self.conn(), project, topic)?)
     }
 
+    /// Sends a message, or says why not. A dry run checks everything and names
+    /// the receivers but stores nothing.
     pub fn send(&self, agent: &Agent, o: Outgoing, now: i64) -> Result<Sent> {
         let kind = Kind::parse(&o.kind)
             .ok_or_else(|| SendError::Invalid(format!("unknown kind {:?}", o.kind)))?;

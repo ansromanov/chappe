@@ -422,8 +422,9 @@ pub(super) fn check_budgets(
         }
     }
     let run = agent_run(conn, &r.project, &r.topic)?;
-    // A message to the owner is how a stuck topic asks for the pause to be lifted.
-    if run >= MAX_AGENT_RUN && kind != Kind::Owner {
+    // A message to the owner is how a stuck topic asks for the pause to be lifted, and an answer
+    // is bounded by its ask.
+    if run >= MAX_AGENT_RUN && !matches!(kind, Kind::Owner | Kind::Answer) {
         return Ok(Some((
             "paused",
             format!(
