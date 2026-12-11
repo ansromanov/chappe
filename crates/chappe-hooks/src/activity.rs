@@ -19,6 +19,12 @@ pub(crate) struct ActivityBody {
     pub(crate) files: Vec<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) turn_start: bool,
+    /// The repository of the paths, `host/owner/name` without credentials.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) repo: Option<String>,
+    /// The top directory of the worktree the paths are relative to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) root: Option<String>,
 }
 
 /// What the event says the session did. `UserPromptSubmit` starts a turn; `PostToolBatch` names
@@ -36,7 +42,6 @@ pub(crate) fn activity_of(event: &str, payload: &Value) -> Option<ActivityBody> 
                 None if payload["tool_name"].is_string() => vec![payload],
                 None => return None,
             };
-            let cwd = payload["cwd"].as_str();
             let mut out = ActivityBody::default();
             for call in calls {
                 let Some(name) = call["tool_name"].as_str() else {
@@ -52,7 +57,7 @@ pub(crate) fn activity_of(event: &str, payload: &Value) -> Option<ActivityBody> 
                         .as_str()
                         .or(input["notebook_path"].as_str());
                     if let Some(path) = path {
-                        out.files.push(relative(path, cwd));
+                        out.files.push(path.to_string());
                     }
                 }
             }
@@ -62,13 +67,56 @@ pub(crate) fn activity_of(event: &str, payload: &Value) -> Option<ActivityBody> 
     }
 }
 
-/// `path` below `cwd` is shown relative to it.
-fn relative(path: &str, cwd: Option<&str>) -> String {
-    cwd.map(|c| c.trim_end_matches('/'))
+/// `path` below `root` is shown relative to it.
+fn relative(path: &str, root: Option<&str>) -> String {
+    root.map(|c| c.trim_end_matches('/'))
         .and_then(|c| path.strip_prefix(c))
         .and_then(|rest| rest.strip_prefix('/'))
         .unwrap_or(path)
         .to_string()
+}
+
+/// Puts the paths of a record relative to the top of their worktree and says which repository
+/// that is. Does nothing without edited paths.
+pub(crate) fn locate(body: &mut ActivityBody, root: &str, remote: Option<&str>) {
+    if body.files.is_empty() {
+        return;
+    }
+    for file in &mut body.files {
+        *file = relative(&resolved(file), Some(root));
+    }
+    body.root = Some(root.to_string());
+    body.repo = remote.and_then(normalize_remote);
+}
+
+/// The path with the symbolic links of its directory resolved, as `git rev-parse
+/// --show-toplevel` shows the worktree (on macOS `/var` is `/private/var`). A path whose directory
+/// does not exist stays as it is.
+fn resolved(path: &str) -> String {
+    let p = std::path::Path::new(path);
+    match (
+        p.parent().and_then(|d| d.canonicalize().ok()),
+        p.file_name(),
+    ) {
+        (Some(dir), Some(name)) => dir.join(name).display().to_string(),
+        _ => path.to_string(),
+    }
+}
+
+/// `git@github.com:Owner/name.git`, `https://user:tok@github.com/owner/name` and
+/// `ssh://git@host:22/owner/name.git` all become `host/owner/name` (lowercase, no credentials,
+/// no `.git`).
+pub(crate) fn normalize_remote(url: &str) -> Option<String> {
+    let url = url.trim();
+    let rest = match url.split_once("://") {
+        Some((_, rest)) => rest.to_string(),
+        None => url.replacen(':', "/", 1),
+    };
+    let rest = rest.rsplit_once('@').map_or(rest.as_str(), |(_, r)| r);
+    let (host, path) = rest.split_once('/')?;
+    let host = host.split(':').next()?.to_ascii_lowercase();
+    let path = path.trim_matches('/').trim_end_matches(".git");
+    (!host.is_empty() && !path.is_empty()).then(|| format!("{host}/{path}").to_ascii_lowercase())
 }
 
 /// Words of a command, quotes kept together.

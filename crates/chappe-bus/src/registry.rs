@@ -276,7 +276,7 @@ fn short_id(extra: usize) -> String {
     )
 }
 
-const COLUMNS: &str = "handle, machine, tool, roles, project, issue, branch, worktree, session_id, transcript, registered_at, last_seen, left_at, name, process_gone_at, steward, activity_tool, activity_command, activity_files, activity_at";
+const COLUMNS: &str = "handle, machine, tool, roles, project, issue, branch, worktree, session_id, transcript, registered_at, last_seen, left_at, name, process_gone_at, steward, activity_tool, activity_command, activity_files, activity_at, activity_repo, activity_root";
 
 fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
     let roles: String = row.get(3)?;
@@ -302,6 +302,8 @@ fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
             row.get(17)?,
             row.get(18)?,
             row.get(19)?,
+            row.get(20)?,
+            row.get(21)?,
         ),
     })
 }

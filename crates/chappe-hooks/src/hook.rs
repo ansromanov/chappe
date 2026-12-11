@@ -227,6 +227,28 @@ fn git_branch(dir: &str) -> Option<String> {
     (!branch.is_empty() && branch != "HEAD" && branch.len() <= 100).then_some(branch)
 }
 
+/// The top directory of the worktree that holds `dir`.
+fn git_toplevel(dir: &str) -> Option<String> {
+    git_output(dir, &["rev-parse", "--show-toplevel"])
+}
+
+/// The address of the `origin` remote of the repository that holds `dir`.
+fn git_remote(dir: &str) -> Option<String> {
+    git_output(dir, &["config", "--get", "remote.origin.url"])
+}
+
+fn git_output(dir: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let text = String::from_utf8(out.stdout).ok()?.trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
 /// A directory name as the service wants a project named: lowercase letters,
 /// digits and `-`, at most 32 characters. `None` when nothing is left.
 fn project_name(dir: &str) -> Option<String> {
@@ -308,7 +330,11 @@ fn inbox(
     // finds its issue by them.
     let cwd = payload["cwd"].as_str();
     let branch = cwd.and_then(git_branch);
-    let activity = crate::activity::activity_of(event, payload);
+    let mut activity = crate::activity::activity_of(event, payload);
+    if let (Some(a), Some(cwd)) = (activity.as_mut().filter(|a| !a.files.is_empty()), cwd) {
+        let root = git_toplevel(cwd).unwrap_or_else(|| cwd.to_string());
+        crate::activity::locate(a, &root, git_remote(&root).as_deref());
+    }
     match client.post_json(
         "/v1/inbox",
         &InboxBody {

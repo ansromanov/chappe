@@ -26,6 +26,8 @@ fn update(tool: &str, command: Option<&str>, files: &[&str]) -> ActivityUpdate {
         command: command.map(String::from),
         files: files.iter().map(|f| f.to_string()).collect(),
         turn_start: false,
+        repo: None,
+        root: None,
     }
 }
 

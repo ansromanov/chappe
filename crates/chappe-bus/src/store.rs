@@ -264,6 +264,20 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE sessions ADD COLUMN activity_files TEXT;
     ALTER TABLE sessions ADD COLUMN activity_at INTEGER;
 ",
+    "
+    -- Two sessions editing one path of one repository (see collision.rs): the repository of a
+    -- session's paths, and when a pair was last told about a path.
+    ALTER TABLE sessions ADD COLUMN activity_repo TEXT;
+    ALTER TABLE sessions ADD COLUMN activity_root TEXT;
+    CREATE TABLE collisions (
+        repo TEXT NOT NULL,
+        path TEXT NOT NULL,
+        a TEXT NOT NULL,
+        b TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (repo, path, a, b)
+    ) STRICT;
+",
 ];
 
 /// `last_used_at` is refreshed at most this often, so polling does not write.
