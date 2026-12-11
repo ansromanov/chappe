@@ -204,16 +204,17 @@ async fn messages(
     Path((project, topic)): Path<(String, String)>,
 ) -> Response {
     match state.store.topic(&project, &topic) {
-        Ok(Some(_)) => match state.store.recent_messages(&project, &topic, PAGE_MESSAGES) {
-            Ok(messages) => {
-                // The open page shows the new messages as they come: they are read.
-                if let Err(e) = state.store.mark_read(&project, &topic) {
-                    eprintln!("chappe-bus: marking {project}/{topic} read: {e}");
-                }
-                Html(html::messages_fragment(&messages, now())).into_response()
+        Ok(Some(_)) => {
+            // Mark first, then read: the mark can only be older than what is shown, so a message
+            // that arrives in between stays unread instead of being lost.
+            if let Err(e) = state.store.mark_read(&project, &topic) {
+                eprintln!("chappe-bus: marking {project}/{topic} read: {e}");
             }
-            Err(e) => server_error(e),
-        },
+            match state.store.recent_messages(&project, &topic, PAGE_MESSAGES) {
+                Ok(messages) => Html(html::messages_fragment(&messages, now())).into_response(),
+                Err(e) => server_error(e),
+            }
+        }
         Ok(None) => not_found("no such topic"),
         Err(e) => server_error(e),
     }
