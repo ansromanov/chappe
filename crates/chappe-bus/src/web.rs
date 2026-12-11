@@ -95,6 +95,7 @@ pub fn router(state: Shared) -> Router {
         )
         .layer(DefaultBodyLimit::max(MAX_FORM_BYTES))
         .layer(middleware::from_fn(security_headers))
+        .layer(middleware::from_fn(crate::access_log::access_log))
         .with_state(state)
 }
 
