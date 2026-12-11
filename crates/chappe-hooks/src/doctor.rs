@@ -7,6 +7,7 @@
 //! doctor looks at each of these the way the thing that needs it would, and says
 //! `ok`, `warn` (works, but check) or `FAIL` (does not work). It never prints a token.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -235,6 +236,17 @@ fn resolve_program(program: &str, path: &str, windows: bool) -> Option<PathBuf> 
     find_in_path(program, path, windows)
 }
 
+/// Whether a hook command runs `chappe hook claude`, not another tool's `hook claude`
+/// (`rtk hook claude`, say): the program is `chappe`, bare or by its path.
+fn is_chappe_hook(command: &str) -> bool {
+    command.contains("hook claude")
+        && command.split_whitespace().any(|w| {
+            let w = w.trim_matches(|c| c == '"' || c == '\'');
+            let name = w.rsplit(['/', '\\']).next().unwrap_or(w);
+            name == "chappe" || name == "chappe.exe"
+        })
+}
+
 /// The commands of the hooks of Claude Code that run `chappe hook claude`, in the
 /// settings text of one file.
 fn hook_commands_in(settings: &str) -> Vec<String> {
@@ -250,7 +262,7 @@ fn hook_commands_in(settings: &str) -> Vec<String> {
         for group in groups.as_array().into_iter().flatten() {
             for hook in group["hooks"].as_array().into_iter().flatten() {
                 if let Some(command) = hook["command"].as_str()
-                    && command.contains("hook claude")
+                    && is_chappe_hook(command)
                     && !out.iter().any(|c| c == command)
                 {
                     out.push(command.to_string());
@@ -259,6 +271,66 @@ fn hook_commands_in(settings: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// A string value of the `env` block of one Claude Code settings text.
+fn settings_env_in(settings: &str, key: &str) -> Option<String> {
+    let json = serde_json::from_str::<Value>(settings).ok()?;
+    json["env"][key].as_str().map(str::to_string)
+}
+
+/// What a session of the tool has that a plain shell lacks, so the doctor does not
+/// call a working machine broken: the `CHAPPE_*` values Claude Code sets from the `env`
+/// of its settings, and, where there is no plain token file, the token file of a tool.
+/// Returns the environment to judge by and where each value came from.
+fn as_a_session_would_see(env: &Env) -> (Env, HashMap<&'static str, String>) {
+    const FROM_SETTINGS: [&str; 5] = [
+        "CHAPPE_URL",
+        "CHAPPE_TOKEN_FILE",
+        "CHAPPE_PROJECTS_ROOT",
+        "CHAPPE_PROJECT",
+        "CHAPPE_ROLES",
+    ];
+    let mut seen = env.clone();
+    let mut from = HashMap::new();
+    // The nearest project settings win over the user's.
+    let mut files = settings_files(env);
+    if !files.is_empty() && env.home().is_some() {
+        files.rotate_left(1);
+    }
+    for key in FROM_SETTINGS {
+        if env.get(key).is_some() {
+            continue;
+        }
+        for file in &files {
+            let value = std::fs::read_to_string(file)
+                .ok()
+                .and_then(|t| settings_env_in(&t, key))
+                .filter(|v| !v.is_empty());
+            if let Some(v) = value {
+                seen.vars.insert(key.to_string(), v);
+                from.insert(key, format!("from the env of {}", shown(file, env.home())));
+                break;
+            }
+        }
+    }
+    if env.running_in().is_none()
+        && seen.get("CHAPPE_TOKEN").is_none()
+        && seen.get("CHAPPE_TOKEN_FILE").is_none()
+        && let Some(plain) = seen.default_token_file()
+        && !Path::new(&plain).exists()
+        && let Some((tool, file)) = ["claude", "codex"]
+            .into_iter()
+            .map(|t| (t, format!("{plain}.{t}")))
+            .find(|(_, f)| Path::new(f).exists())
+    {
+        seen.vars.insert("CHAPPE_TOKEN_FILE".into(), file);
+        from.insert(
+            "CHAPPE_TOKEN_FILE",
+            format!("a plain shell has no tool: the token of {tool}"),
+        );
+    }
+    (seen, from)
 }
 
 /// The settings files of Claude Code that apply here: the user's, then the project's
@@ -630,16 +702,24 @@ pub fn run(env: &Env, out: &mut dyn Write) -> i32 {
         warns: 0,
     };
     let _ = writeln!(report.out, "chappe doctor");
+    let (seen, from) = as_a_session_would_see(env);
+    let env = &seen;
     commands(&mut report, env);
     waiter::check(&mut report, env);
     report.heading("Tokens");
     let token_ok = agent_token(&mut report, env);
+    if let Some(why) = from.get("CHAPPE_TOKEN_FILE") {
+        report.line(Level::Ok, "token file", why);
+    }
     other_tokens(&mut report, env);
     project(&mut report, env);
     report.heading("Service address");
     match env.url() {
         Ok(url) => {
-            report.line(Level::Ok, "service address", &url);
+            let source = from
+                .get("CHAPPE_URL")
+                .map_or(String::new(), |s| format!(" ({s})"));
+            report.line(Level::Ok, "service address", &format!("{url}{source}"));
             if token_ok && let Ok(token) = env.token() {
                 let client = Client::new(&url, token);
                 service(&mut report, env, &client);
