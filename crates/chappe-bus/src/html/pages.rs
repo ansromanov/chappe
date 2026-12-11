@@ -181,3 +181,116 @@ pub fn error_page(nav: &Nav, title: &str, reason: &str, back: &str) -> String {
     );
     shell(title, nav, None, "", &main)
 }
+
+fn secs(v: Option<i64>) -> String {
+    v.map_or("–".to_string(), format_ago)
+}
+
+fn table(head: &[&str], rows: Vec<Vec<String>>) -> String {
+    if rows.is_empty() {
+        return r#"<p class="empty">Nothing yet.</p>"#.to_string();
+    }
+    let mut out = String::from(r#"<table class="stats"><thead><tr>"#);
+    for h in head {
+        let _ = write!(out, "<th>{}</th>", escape(h));
+    }
+    out.push_str("</tr></thead><tbody>");
+    for row in rows {
+        out.push_str("<tr>");
+        for cell in row {
+            let _ = write!(out, "<td>{}</td>", escape(&cell));
+        }
+        out.push_str("</tr>");
+    }
+    out.push_str("</tbody></table>");
+    out
+}
+
+fn period_html(title: &str, p: &crate::stats::Period) -> String {
+    let answered = if p.asks == 0 {
+        "no asks".to_string()
+    } else {
+        format!(
+            "{} of {} answered ({}%), {} expired",
+            p.answered,
+            p.asks,
+            p.answered * 100 / p.asks,
+            p.expired
+        )
+    };
+    let latency = |l: &crate::stats::Latency| {
+        format!(
+            "{} · median {} · 95th {}",
+            l.count,
+            secs(l.median),
+            secs(l.p95)
+        )
+    };
+    format!(
+        "<h2>{title}</h2><h3>Messages</h3>{messages}<h3>Time</h3><p>Deliveries: {deliveries}</p><p>Answers: {answers}</p><p>Asks: {answered}</p><h3>Rules hit</h3>{rules}<h3>Busiest topics</h3>{topics}",
+        messages = table(
+            &["Project", "Kind", "Messages"],
+            p.messages
+                .iter()
+                .map(|m| vec![m.project.clone(), m.kind.clone(), m.count.to_string()])
+                .collect()
+        ),
+        deliveries = escape(&latency(&p.deliveries)),
+        answers = escape(&latency(&p.answers)),
+        answered = escape(&answered),
+        rules = table(
+            &["Reason", "Refused"],
+            p.rejections
+                .iter()
+                .map(|(r, n)| vec![r.clone(), n.to_string()])
+                .collect()
+        ),
+        topics = table(
+            &["Topic", "Messages"],
+            p.topics
+                .iter()
+                .map(|t| vec![format!("{}/{}", t.project, t.topic), t.count.to_string()])
+                .collect()
+        ),
+    )
+}
+
+/// The numbers of the service: today, the week, and what is kept for them. No handle is shown.
+pub fn stats_page(nav: &Nav, s: &crate::stats::Stats, now: i64) -> String {
+    let webhooks = table(
+        &["Repository", "Forge", "Last delivery", "Ok", "Failed"],
+        s.webhooks
+            .iter()
+            .map(|w| {
+                vec![
+                    w.repo.clone(),
+                    w.forge.clone(),
+                    format!("{} ago", format_ago(now - w.last_at)),
+                    w.ok.to_string(),
+                    w.failed.to_string(),
+                ]
+            })
+            .collect(),
+    );
+    let wakes = table(
+        &["Machine", "Outcome", "Wakes"],
+        s.wakes
+            .iter()
+            .map(|w| vec![w.machine.clone(), w.outcome.clone(), w.count.to_string()])
+            .collect(),
+    );
+    let pairs = table(
+        &["From", "To", "Messages"],
+        s.pairs
+            .iter()
+            .map(|p| vec![p.from.clone(), p.to.clone(), p.count.to_string()])
+            .collect(),
+    );
+    let main = format!(
+        r#"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><h1>Stats</h1><span class="about">read from the database; the last 24 hours and 7 days</span></div></header>
+<div class="scroll">{today}{week}<h2>Webhooks</h2><p class="about">Last 7 days, per repository.</p>{webhooks}<h2>Wakes</h2><p class="about">Last 7 days, per machine.</p>{wakes}<h2>Who talks to whom</h2><p class="about">Last 7 days, by tool.</p>{pairs}</div>"#,
+        today = period_html("Today", &s.today),
+        week = period_html("Last 7 days", &s.week),
+    );
+    shell("Stats — chappe-bus", nav, None, "", &main)
+}

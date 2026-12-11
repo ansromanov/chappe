@@ -45,7 +45,8 @@ async fn receive(
     let Some(secret) = state.webhook_secret.as_deref() else {
         return StatusCode::NOT_FOUND;
     };
-    let count = |event: &str, outcome: &str| {
+    // The repository is kept for the owner's page only, never as a metric label.
+    let count = |event: &str, repo: &str, outcome: &str| {
         state.store.metrics().inc(
             "chappe_webhooks_total",
             &[
@@ -54,17 +55,25 @@ async fn receive(
                 ("outcome", outcome),
             ],
         );
+        // Before the signature is checked anyone can send this: it is a counter, not a row.
+        if outcome != "bad_signature"
+            && let Err(e) = state
+                .store
+                .log_webhook(forge.name(), repo, event, outcome, now())
+        {
+            eprintln!("chappe-bus: webhook log: {e}");
+        }
     };
     if !forge.verify(secret, &headers, &body) {
-        count("unknown", "bad_signature");
+        count("unknown", "?", "bad_signature");
         return StatusCode::UNAUTHORIZED;
     }
     let Some(delivery) = forge.delivery(&headers) else {
-        count("unknown", "bad_request");
+        count("unknown", "?", "bad_request");
         return StatusCode::BAD_REQUEST;
     };
     let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&body) else {
-        count("unknown", "bad_request");
+        count("unknown", "?", "bad_request");
         return StatusCode::BAD_REQUEST;
     };
     let event = forge.parse(&delivery.event, &payload);
@@ -72,8 +81,10 @@ async fn receive(
     let kind = event.as_ref().map_or("other", |e| e.kind());
     match state.store.forge_event(&delivery.id, event.as_ref(), now()) {
         Ok(refresh) => {
+            let repo = event.as_ref().map_or("?", |e| e.repo());
             count(
                 kind,
+                repo,
                 if event.is_some() {
                     "accepted"
                 } else {
@@ -81,7 +92,6 @@ async fn receive(
                 },
             );
             // What came, never what it says.
-            let repo = event.as_ref().map_or("?", |e| e.repo());
             let posted = refresh.iter().filter(|p| p.starts_with("msg:")).count();
             eprintln!(
                 "chappe-bus: {} {} {repo}: {posted} lines",
@@ -94,7 +104,7 @@ async fn receive(
             StatusCode::OK
         }
         Err(e) => {
-            count(kind, "error");
+            count(kind, event.as_ref().map_or("?", |e| e.repo()), "error");
             eprintln!(
                 "chappe-bus: webhook {} {}: {e}",
                 forge.name(),

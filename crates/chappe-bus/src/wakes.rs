@@ -446,6 +446,9 @@ impl Store {
         };
         self.metrics()
             .inc("chappe_wake_outcomes_total", &[("outcome", outcome)]);
+        if let Err(e) = crate::stats::log_wake_on(&conn, &session.machine, outcome, now) {
+            eprintln!("chappe-bus: wake log: {e}");
+        }
         match finish {
             Finish::Delivered { message_ids } => {
                 for m in message_ids {

@@ -322,6 +322,24 @@ const MIGRATIONS: &[&str] = &[
     ) STRICT;
     CREATE INDEX approvals_by_handle ON approvals (handle, created_at);
 ",
+    "
+    -- What the /stats page shows and nothing else stored: how a webhook ended, and which machine
+    -- reported a wake. Pruned after thirty days (see stats.rs).
+    CREATE TABLE webhook_log (
+        at INTEGER NOT NULL,
+        forge TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        event TEXT NOT NULL,
+        outcome TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX webhook_log_by_time ON webhook_log (at);
+    CREATE TABLE wake_log (
+        at INTEGER NOT NULL,
+        machine TEXT NOT NULL,
+        outcome TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX wake_log_by_time ON wake_log (at);
+",
 ];
 
 /// `last_used_at` is refreshed at most this often, so polling does not write.
