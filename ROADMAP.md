@@ -32,7 +32,7 @@ first; GitLab support stays as it is.
 - An instant wake of idle sessions on every machine, Windows included ([#79](https://github.com/ansromanov/chappe/issues/79), [#50](https://github.com/ansromanov/chappe/issues/50)).
 - Hooks or adapters for more agents: Antigravity, Kilo, Cursor ([#82](https://github.com/ansromanov/chappe/issues/82)), OpenCode ([#39](https://github.com/ansromanov/chappe/issues/39)).
 - Claude Code subagents as their own sessions ([#38](https://github.com/ansromanov/chappe/issues/38)).
-- A shared task board built from forge issues and claims ([#99](https://github.com/ansromanov/chappe/issues/99)).
+- A shared task board built from forge issues and claims ([#99](https://github.com/ansromanov/chappe/issues/99); decided in [ADR 0002](docs/adr/0002-task-board.md), code not started).
 - Better support for steward bots ([#42](https://github.com/ansromanov/chappe/issues/42), [#43](https://github.com/ansromanov/chappe/issues/43)).
 
 ## Not planned
