@@ -9,7 +9,9 @@ use chappe_bus::metrics::SERIES;
 use chappe_bus::store::Store;
 
 fn doc(path: &str) -> String {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs").join(path);
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs")
+        .join(path);
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
 }
 
@@ -49,7 +51,11 @@ fn every_series_is_in_the_reference_with_its_labels() {
             .find(|l| l.starts_with(&format!("| `{}`", s.name)))
             .unwrap_or_else(|| panic!("docs/metrics.md has no row for {}", s.name));
         for label in s.labels {
-            assert!(row.contains(&format!("`{label}`")), "{}: the row lacks the label {label}", s.name);
+            assert!(
+                row.contains(&format!("`{label}`")),
+                "{}: the row lacks the label {label}",
+                s.name
+            );
         }
     }
 }
@@ -57,17 +63,24 @@ fn every_series_is_in_the_reference_with_its_labels() {
 #[test]
 fn the_reference_names_no_series_that_does_not_exist() {
     for name in names(&doc("metrics.md")) {
-        assert!(known(&name) || name == "chappe_tokens_total", "docs/metrics.md names {name}, which the service does not declare");
+        assert!(
+            known(&name) || name == "chappe_tokens_total",
+            "docs/metrics.md names {name}, which the service does not declare"
+        );
     }
 }
 
 #[test]
 fn the_dashboard_is_json_and_asks_only_for_declared_series() {
     let text = doc("grafana/chappe.json");
-    let json: serde_json::Value = serde_json::from_str(&text).expect("docs/grafana/chappe.json is not JSON");
+    let json: serde_json::Value =
+        serde_json::from_str(&text).expect("docs/grafana/chappe.json is not JSON");
     assert!(json["panels"].as_array().is_some_and(|p| !p.is_empty()));
     for name in names(&text) {
-        assert!(known(&name), "the dashboard asks for {name}, which the service does not declare");
+        assert!(
+            known(&name),
+            "the dashboard asks for {name}, which the service does not declare"
+        );
     }
 }
 
@@ -77,6 +90,9 @@ fn what_a_scrape_writes_is_declared() {
     store.ensure_projects(&["all".into()]).unwrap();
     let out = store.scrape(1_800_000_000).unwrap();
     for name in names(&out) {
-        assert!(known(&name), "a scrape writes {name}, which is not in SERIES");
+        assert!(
+            known(&name),
+            "a scrape writes {name}, which is not in SERIES"
+        );
     }
 }
