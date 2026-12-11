@@ -439,9 +439,12 @@ async fn messages(
 async fn people(State(state): State<Shared>, Path(project): Path<String>) -> Response {
     let now = now();
     match state.store.sessions(Filter::default(), now) {
-        Ok(sessions) => {
-            Html(html::people_fragment(&people_of(sessions, &project), now)).into_response()
-        }
+        Ok(sessions) => Html(html::people_fragment(
+            &people_of(sessions, &project),
+            now,
+            state.store.quiet_after_secs(),
+        ))
+        .into_response(),
         Err(e) => server_error(e),
     }
 }

@@ -25,6 +25,10 @@ pub struct Config {
     /// Where `/metrics` is served (`CHAPPE_METRICS_LISTEN`), a port of its own that the ingress
     /// does not point at. Unset: no metrics are served.
     pub metrics_listen: Option<SocketAddr>,
+    /// Days without a message after which the page folds a project away as quiet, and a
+    /// session without a signal behind "Show inactive" (`CHAPPE_QUIET_DAYS`), in seconds.
+    /// Unset, zero or not a whole number: seven days.
+    pub quiet_after_secs: i64,
 }
 
 impl Config {
@@ -56,8 +60,17 @@ impl Config {
                         .map_err(|e| format!("CHAPPE_METRICS_LISTEN {v:?}: {e}"))?,
                 ),
             },
+            quiet_after_secs: quiet_after_secs(get("CHAPPE_QUIET_DAYS").as_deref()),
         })
     }
+}
+
+/// `CHAPPE_QUIET_DAYS` in seconds; anything but a positive whole number of days is the default.
+fn quiet_after_secs(days: Option<&str>) -> i64 {
+    days.and_then(|d| d.trim().parse::<i64>().ok())
+        .filter(|d| *d > 0)
+        .and_then(|d| d.checked_mul(86_400))
+        .unwrap_or(crate::nav_view::DEFAULT_QUIET_AFTER_SECS)
 }
 
 fn webhook_secret(get: &impl Fn(&str) -> Option<String>) -> Result<Option<String>, String> {
@@ -188,6 +201,22 @@ mod tests {
         for bad in ["Line Worker", "a.b", "host"] {
             let c = Config::from_lookup(|k| (k == "CHAPPE_STEWARD_TOOLS").then(|| bad.to_string()));
             assert!(c.is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn quiet_days_default_to_seven_and_ignore_what_is_not_a_positive_number() {
+        let week = 7 * 86_400;
+        assert_eq!(config(&[]).unwrap().quiet_after_secs, week);
+        assert_eq!(
+            config(&[("CHAPPE_QUIET_DAYS", " 3 ")])
+                .unwrap()
+                .quiet_after_secs,
+            3 * 86_400
+        );
+        for bad in ["0", "-2", "soon", "1.5", "", "99999999999999999"] {
+            let c = Config::from_lookup(|k| (k == "CHAPPE_QUIET_DAYS").then(|| bad.to_string()));
+            assert_eq!(c.unwrap().quiet_after_secs, week, "{bad}");
         }
     }
 

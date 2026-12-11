@@ -500,6 +500,34 @@ fn registry_adds_no_messages() {
     assert_eq!(s.nav().unwrap()[0].topics[0].messages, 0);
 }
 
+#[test]
+fn the_sidebar_counts_the_live_sessions_of_each_project_and_carries_the_quiet_window() {
+    let mut s = store();
+    s.set_quiet_after(3 * 86_400);
+    s.ensure_projects(&["all".into(), "lab".into()]).unwrap();
+    let now = crate::store::now();
+    let h = s
+        .register(&devbox(), new("kernel", "demo"), now)
+        .unwrap()
+        .handle;
+    s.register(&devbox(), new("audio", "demo"), now).unwrap();
+    let live = |s: &Store, name: &str| {
+        s.nav()
+            .unwrap()
+            .iter()
+            .find(|p| p.name == name)
+            .unwrap()
+            .live_sessions
+    };
+    assert_eq!(live(&s, "demo"), 2);
+    assert_eq!(live(&s, "lab"), 0);
+    s.leave(&devbox(), &h, now).unwrap();
+    assert_eq!(live(&s, "demo"), 1, "an ended session is not live");
+    let nav = s.nav().unwrap();
+    assert_eq!(nav.quiet_after_secs, 3 * 86_400);
+    assert!(nav.now >= now);
+}
+
 fn bot() -> Agent {
     agent("ci", "lineworker")
 }

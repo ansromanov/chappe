@@ -9,6 +9,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::message::{GENERAL, Kind, clean_about, clean_text, clean_topic_name};
+use crate::registry::{Filter, State};
 use crate::store::{Result, Store, StoreError, now};
 
 /// Topics a session may create in a day (the owner is not limited).
@@ -31,6 +32,9 @@ pub struct TopicInfo {
 pub struct Nav {
     pub projects: Vec<ProjectNav>,
     pub unseen: i64,
+    /// When the facts were read, and how long without a message makes a project quiet.
+    pub now: i64,
+    pub quiet_after_secs: i64,
 }
 
 impl std::ops::Deref for Nav {
@@ -52,7 +56,7 @@ impl From<Vec<ProjectNav>> for Nav {
     fn from(projects: Vec<ProjectNav>) -> Nav {
         Nav {
             projects,
-            unseen: 0,
+            ..Nav::default()
         }
     }
 }
@@ -62,6 +66,8 @@ pub struct ProjectNav {
     pub name: String,
     /// `general` first, then by name.
     pub topics: Vec<TopicInfo>,
+    /// Sessions in the project that have not ended, stewards left out.
+    pub live_sessions: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -167,7 +173,14 @@ impl Store {
 
     /// Projects and their topics for the sidebar: `all` first, then by name.
     pub fn nav(&self) -> Result<Nav> {
-        let unseen = self.unseen_notifications(now())?;
+        let now = now();
+        let unseen = self.unseen_notifications(now)?;
+        let live = self.registry().live_sessions(Filter::default(), now)?;
+        let live_in = |project: &str| {
+            live.iter()
+                .filter(|s| s.project == project && s.state(now) != State::Gone)
+                .count() as i64
+        };
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT t.project, t.name, t.about, COUNT(m.id), MAX(m.created_at),
@@ -196,6 +209,7 @@ impl Store {
             match nav.last_mut() {
                 Some(last) if last.name == project => last.topics.push(topic),
                 _ => nav.push(ProjectNav {
+                    live_sessions: live_in(&project),
                     name: project,
                     topics: vec![topic],
                 }),
@@ -204,6 +218,8 @@ impl Store {
         Ok(Nav {
             projects: nav,
             unseen,
+            now,
+            quiet_after_secs: self.quiet_after_secs(),
         })
     }
 

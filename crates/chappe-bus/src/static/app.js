@@ -32,6 +32,64 @@
     } catch (_) { return null; /* the next event or reconnect retries */ }
   };
 
+  // ---- folded groups and the sidebar filter ----
+  // A <details data-fold="key"> keeps the state the viewer chose, in localStorage when the
+  // browser allows it. The filter narrows projects and topics by name and opens what matches.
+  const filter = document.getElementById('nav-filter');
+  const saved = {
+    get: (k) => { try { return window.localStorage.getItem('fold:' + k); } catch (_) { return null; } },
+    set: (k, v) => { try { window.localStorage.setItem('fold:' + k, v); } catch (_) { /* storage off or full */ } },
+  };
+  // Opening or closing from the script is not the viewer's choice: mark it so it is not saved.
+  const setOpen = (d, open) => {
+    if (d.open !== open) { d.dataset.auto = '1'; d.open = open; }
+  };
+  const restoreFolds = (root) => {
+    if (!root) return;
+    root.querySelectorAll('details[data-fold]').forEach((d) => {
+      if (!d.dataset.dflt) d.dataset.dflt = d.open ? '1' : '0';
+      const want = saved.get(d.dataset.fold);
+      setOpen(d, (want === null ? d.dataset.dflt : want) === '1');
+    });
+  };
+  document.addEventListener('toggle', (e) => {
+    const d = e.target;
+    if (!d.dataset || !d.dataset.fold) return;
+    if (d.dataset.auto) { delete d.dataset.auto; return; }
+    saved.set(d.dataset.fold, d.open ? '1' : '0');
+  }, true);
+  const applyFilter = () => {
+    if (!navBox) return;
+    const q = filter ? filter.value.trim().toLowerCase() : '';
+    if (!q) {
+      navBox.querySelectorAll('[hidden]').forEach((el) => { el.hidden = false; });
+      restoreFolds(navBox);
+      return;
+    }
+    navBox.querySelectorAll('details.proj').forEach((p) => {
+      if (!p.dataset.dflt) p.dataset.dflt = p.open ? '1' : '0';
+      const byName = (p.dataset.name || '').toLowerCase().includes(q);
+      let any = false;
+      p.querySelectorAll('li[data-name]').forEach((li) => {
+        const match = byName || li.dataset.name.toLowerCase().includes(q);
+        li.hidden = !match;
+        any = any || match;
+      });
+      p.hidden = !byName && !any;
+      if (!p.hidden) setOpen(p, true);
+    });
+    const group = navBox.querySelector('details.quiet-group');
+    if (group) {
+      if (!group.dataset.dflt) group.dataset.dflt = group.open ? '1' : '0';
+      group.hidden = !group.querySelector('details.proj:not([hidden])');
+      setOpen(group, true);
+    }
+  };
+  if (filter) {
+    filter.hidden = false;
+    filter.addEventListener('input', applyFilter);
+  }
+
   const refreshFeed = async () => {
     if (!feed) return;
     const html = await get('/p/' + encodeURIComponent(project) + '/' + encodeURIComponent(topic) + '/messages');
@@ -44,7 +102,7 @@
   const refreshPeople = async () => {
     if (!people || !project) return;
     const html = await get('/p/' + encodeURIComponent(project) + '/people');
-    if (html !== null) people.innerHTML = html;
+    if (html !== null) { people.innerHTML = html; restoreFolds(people); }
   };
   const refreshBoard = async () => {
     if (!board) return;
@@ -55,7 +113,7 @@
     if (!navBox) return;
     const q = project ? '?project=' + encodeURIComponent(project) + '&topic=' + encodeURIComponent(topic) : '';
     const html = await get('/nav' + q);
-    if (html !== null) navBox.innerHTML = html;
+    if (html !== null) { navBox.innerHTML = html; applyFilter(); }
   };
   const refreshAll = () => { refreshFeed(); refreshPeople(); refreshBoard(); refreshNav(); };
 
@@ -131,6 +189,8 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 
   localise(document);
+  applyFilter();
+  restoreFolds(people);
   // A link to a message opens the topic at that message; otherwise the feed starts at its end.
   const target = /^#m\d+$/.test(location.hash) && document.getElementById(location.hash.slice(1));
   if (target) target.scrollIntoView({ block: 'center' });

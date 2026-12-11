@@ -311,7 +311,9 @@ fn agents_make_topics_for_parts_of_the_system_and_the_owner_sees_them() {
             .out
             .contains("audio-driver")
     );
-    assert!(get(&bus, "/nav").contains("/p/demo/audio-driver"));
+    // An empty topic is listed in the sidebar of its own page, not elsewhere.
+    assert!(get(&bus, "/nav?project=demo&topic=audio-driver").contains("/p/demo/audio-driver"));
+    assert!(!get(&bus, "/nav").contains("/p/demo/audio-driver"));
     assert!(get(&bus, "/p/demo/audio-driver").contains("<h1># audio-driver</h1>"));
 
     // The same name twice, a bad name, general, and another machine's session.
