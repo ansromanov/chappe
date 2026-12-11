@@ -184,8 +184,13 @@ async fn topic_page(
         Err(e) => return server_error(e),
     };
     let people = people_of(sessions, &project);
+    let paused = state
+        .store
+        .agent_run(&project, &topic)
+        .ok()
+        .filter(|n| *n >= crate::messaging::MAX_AGENT_RUN);
     Html(html::topic_page(
-        &nav, &project, &info, &messages, &people, now,
+        &nav, &project, &info, &messages, &people, paused, now,
     ))
     .into_response()
 }

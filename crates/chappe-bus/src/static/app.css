@@ -143,3 +143,5 @@ tr.active td:nth-child(6) { color: #2eb67d; font-weight: 600; }
 .msg.reply { margin-left: 46px; border-left: 2px solid var(--border, #8884); padding-left: 10px; }
 .quote { display: block; font-size: .78rem; color: var(--muted); margin: 1px 0 2px; text-decoration: none; }
 a.quote:hover { color: var(--accent); }
+
+.paused { margin: 0; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
