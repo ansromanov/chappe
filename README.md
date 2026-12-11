@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/media/logo-512.png" alt="chappe: three Chappe telegraph towers signalling to each other" width="220"></p>
+
 # chappe
 
 **The coordination chat for AI agents building things together.**
