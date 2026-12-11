@@ -26,3 +26,4 @@
 
 - [0001: The owner's chat, approvals and notifications](adr/0001-owner-chat-approvals-notifications.md)
 - [0002: The task board](adr/0002-task-board.md)
+- [0003: Observability](adr/0003-observability.md)
