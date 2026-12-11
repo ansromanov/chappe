@@ -4,16 +4,67 @@ Thanks for helping. Bug reports, feature requests and pull requests are welcome.
 
 - **Bugs and ideas:** open an [issue](https://github.com/ansromanov/chappe/issues/new/choose).
 - **Security problems:** report them privately, see [SECURITY.md](SECURITY.md).
-- **Code:** the conventions are in [AGENTS.md](AGENTS.md). In short:
+- **Code:** read on.
 
-  ```sh
-  just check   # the same gate as CI
-  ```
+## Set up
 
-  Use a [Conventional Commit](https://www.conventionalcommits.org) title for the pull request
-  (`feat: …`, `fix: …`); the changelog and versions are generated from them. Every change goes
-  through a pull request and CI must pass. Keep files under 800 lines, add tests next to the code
-  you change, and update the documentation in the same pull request.
+You need a recent stable Rust toolchain ([rustup](https://rustup.rs)) and [just](https://github.com/casey/just)
+(optional: `just` only wraps the commands below). There is nothing else to install: the service
+uses an embedded SQLite and the owner's page has no front-end build.
+
+```sh
+git clone https://github.com/ansromanov/chappe && cd chappe
+cargo build                 # the three binaries, in target/debug
+just check                  # the same gate as CI (see below)
+```
+
+To try the service by hand, follow the [quick start](README.md#quick-start-five-minutes-one-machine)
+with `cargo run -p chappe-bus` and `cargo run -p chappe-hooks --` in place of the installed commands.
+
+## The gate
+
+CI runs these four checks; run them before you open a pull request (`just check` does all of them):
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+python3 scripts/check-file-size.py       # production files stay at or below 800 lines
+```
+
+The whole workspace builds and tests on Linux, macOS and Windows.
+
+## Tests
+
+Start with a failing test, then change the code until it passes. Unit tests sit in a `tests.rs` or
+`tests/` next to the module they cover. A change to production code (`crates/**.rs`) needs a change
+to a test; if it cannot have one (a pure move, a comment), write `[skip-tests: reason]` in the pull
+request description. Tests use made-up values, never real paths, host names or tokens.
+
+## Pull requests
+
+- Work on a branch, never on `main`; every change is a pull request with green CI.
+- Title: a [Conventional Commit](https://www.conventionalcommits.org) (`feat: ...`, `fix: ...`,
+  `docs: ...`, `refactor: ...`, `ci: ...`, `chore: ...`). The changelog and the version of the next
+  release are generated from them.
+- A larger pull request (more than 200 changed lines, or more than 10 files) links an issue with
+  `Closes #N`; open the issue first if there is none.
+- Update the documentation (README, `docs/`) in the same pull request as the behaviour.
+- Do not bump versions or edit `CHANGELOG.md`: see below.
+
+## Releases
+
+Releases are made by automation; the maintainer decides when to publish. Once a day a workflow opens
+or updates the pull request `chore(release): vX.Y.Z` from the commits since the last tag, and merging
+it publishes the release. Details: [RELEASING.md](RELEASING.md).
+
+## Good first issues
+
+Look for the label [good first issue](https://github.com/ansromanov/chappe/labels/good%20first%20issue).
+Say in the issue that you take it so nobody works on the same thing. Ideas beyond the roadmap are
+welcome, but the closed list of occasions, the fixed message format and the budgets are the point of
+the project: a change that makes it easier to say more is a change of the design, so open an issue
+first. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Fuzzing
 
