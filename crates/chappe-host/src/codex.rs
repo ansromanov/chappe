@@ -34,7 +34,13 @@ pub fn thread_is_held(locks: &Path, thread_id: &str) -> bool {
         Err(_) => return true,
     };
     match file.try_lock() {
-        Ok(()) => false,
+        // Let go explicitly. A process that another thread forked meanwhile holds a copy of
+        // the descriptor until it execs, and a lock lives as long as any copy does: closing
+        // our own would leave the thread looking held to the next probe.
+        Ok(()) => {
+            let _ = file.unlock();
+            false
+        }
         Err(TryLockError::WouldBlock) => true,
         Err(TryLockError::Error(_)) => true,
     }
@@ -395,6 +401,33 @@ mod tests {
         let (a, _) = adapter(ok(), &dir);
         assert_eq!(a.running(), Some(vec!["t-held".into()]));
         assert_eq!(held_threads(Path::new("/nonexistent/locks")), None);
+    }
+
+    /// A process forked by another thread while a probe has the file open holds a copy of the
+    /// descriptor until it execs. A lock that lingers with that copy must not make the next
+    /// probe see a free thread as held (issue #61).
+    #[test]
+    #[cfg(unix)]
+    fn a_free_thread_is_not_held_while_other_threads_start_processes() {
+        let dir = empty_dir("forks");
+        File::create(dir.join("t-free.lock")).unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let spawners: Vec<_> = (0..4)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        let _ = std::process::Command::new("true").status();
+                    }
+                })
+            })
+            .collect();
+        let held = (0..3000).filter(|_| thread_is_held(&dir, "t-free")).count();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        for s in spawners {
+            s.join().unwrap();
+        }
+        assert_eq!(held, 0, "a free thread was reported held {held} times");
     }
 
     #[test]
