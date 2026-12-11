@@ -11,6 +11,7 @@ use crate::chat::{AskState, Message, Nav, TopicInfo};
 use crate::message::{
     FORGE, GENERAL, MAX_TEXT_CHARS, MAX_TOPIC_CHARS, OWNER, day_of, format_date, format_hm, iso_utc,
 };
+use crate::nav_view::{ProjectView, SessionView, nav_view, session_visibility};
 use std::collections::HashMap;
 
 use crate::forge::{Claim, Lease, LeaseKind, claim_of};
@@ -131,7 +132,8 @@ fn avatar_class(sender: &str) -> String {
     format!("av{}", sum % 12)
 }
 
-/// The topics of the projects, for the sidebar. `current` is the open topic.
+/// The topics of the projects, for the sidebar. `current` is the open topic. Active projects
+/// come first, expanded; quiet ones are folded into one group (see [`crate::nav_view`]).
 pub fn nav_fragment(nav: &Nav, current: Option<(&str, &str)>) -> String {
     let mut out = format!(
         r#"<a class="board-link" href="/notifications">🔔 Notifications{}</a>"#,
@@ -145,43 +147,88 @@ pub fn nav_fragment(nav: &Nav, current: Option<(&str, &str)>) -> String {
         }
     );
     out.push_str(r#"<a class="board-link" href="/stats">📊 Stats</a>"#);
-    for project in nav.iter() {
-        let unread: i64 = project.topics.iter().map(|t| t.unread).sum();
+    let view = nav_view(nav, current);
+    for project in &view.active {
+        project_html(&mut out, project, current, true);
+    }
+    if !view.quiet.is_empty() {
         let _ = write!(
             out,
-            r#"<details class="proj" open><summary>{}{}</summary><ul>"#,
-            escape(&project.name),
-            if unread > 0 {
-                format!(r#" <span class="unread" title="{unread} unread">{unread}</span>"#)
-            } else {
-                String::new()
-            }
+            r#"<details class="quiet-group" data-fold="quiet">{}"#,
+            quiet_group_summary(view.quiet.len(), view.quiet_unread())
         );
-        for topic in &project.topics {
-            let is_current = current == Some((project.name.as_str(), topic.name.as_str()));
-            let count = match (topic.unread, topic.messages) {
-                (n, _) if n > 0 => format!(r#"<span class="unread" title="{n} unread">{n}</span>"#),
-                (_, m) if m > 0 => format!(r#"<span class="count">{m}</span>"#),
-                _ => String::new(),
-            };
-            let _ = write!(
-                out,
-                r##"<li><a href="/p/{p}/{t}" class="topic{cur}{new}" title="{about}"><span class="hash">#</span> {name}{count}</a></li>"##,
-                p = path_escape(&project.name),
-                t = path_escape(&topic.name),
-                cur = if is_current { " current" } else { "" },
-                new = if topic.unread > 0 { " has-unread" } else { "" },
-                about = escape(topic.about.as_deref().unwrap_or("")),
-                name = escape(&topic.name),
-            );
+        for project in &view.quiet {
+            project_html(&mut out, project, current, false);
         }
-        let _ = write!(
-            out,
-            r#"</ul><details class="new-topic"><summary>+ New topic</summary><form method="post" action="/p/{p}/topics"><input name="name" placeholder="topic name" maxlength="{MAX_TOPIC_CHARS}" required autocomplete="off"><button type="submit">Create</button></form></details></details>"#,
-            p = path_escape(&project.name),
-        );
+        out.push_str("</details>");
     }
     out
+}
+
+/// ` 3` in a red badge, or nothing.
+fn unread_badge(unread: i64) -> String {
+    if unread > 0 {
+        format!(r#" <span class="unread" title="{unread} unread">{unread}</span>"#)
+    } else {
+        String::new()
+    }
+}
+
+/// The summary of the folded group, with what is unread in it so it is not missed.
+fn quiet_group_summary(projects: usize, unread: i64) -> String {
+    format!(
+        "<summary>Quiet projects ({projects}){}</summary>",
+        unread_badge(unread)
+    )
+}
+
+/// One project of the sidebar, expanded and with `+ New topic` when it is active.
+fn project_html(
+    out: &mut String,
+    view: &ProjectView<'_>,
+    current: Option<(&str, &str)>,
+    active: bool,
+) {
+    let project = view.project;
+    let p = path_escape(&project.name);
+    let name = escape(&project.name);
+    let _ = write!(
+        out,
+        r#"<details class="proj"{open} data-fold="p:{name}" data-name="{name}"><summary>{name}{badge}</summary><ul>"#,
+        open = if active { " open" } else { "" },
+        badge = unread_badge(view.unread),
+    );
+    if view.topics.is_empty() {
+        let _ = write!(
+            out,
+            r#"<li class="none"><a href="/p/{p}/{GENERAL}">No messages yet</a></li>"#
+        );
+    }
+    for topic in &view.topics {
+        let is_current = current == Some((project.name.as_str(), topic.name.as_str()));
+        let count = match (topic.unread, topic.messages) {
+            (n, _) if n > 0 => format!(r#"<span class="unread" title="{n} unread">{n}</span>"#),
+            (_, m) if m > 0 => format!(r#"<span class="count">{m}</span>"#),
+            _ => String::new(),
+        };
+        let _ = write!(
+            out,
+            r##"<li data-name="{name}"><a href="/p/{p}/{t}" class="topic{cur}{new}" title="{about}"><span class="hash">#</span> {name}{count}</a></li>"##,
+            t = path_escape(&topic.name),
+            cur = if is_current { " current" } else { "" },
+            new = if topic.unread > 0 { " has-unread" } else { "" },
+            about = escape(topic.about.as_deref().unwrap_or("")),
+            name = escape(&topic.name),
+        );
+    }
+    out.push_str("</ul>");
+    if active {
+        let _ = write!(
+            out,
+            r#"<details class="new-topic"><summary>+ New topic</summary><form method="post" action="/p/{p}/topics"><input name="name" placeholder="topic name" maxlength="{MAX_TOPIC_CHARS}" required autocomplete="off"><button type="submit">Create</button></form></details>"#,
+        );
+    }
+    out.push_str("</details>");
 }
 
 /// "→ @audio": who the message is for.
@@ -362,12 +409,35 @@ pub fn messages_fragment(messages: &[Message], now: i64) -> String {
     out
 }
 
-/// Sessions in a project (or in all of them), for the side panel of a topic.
-pub fn people_fragment(sessions: &[Session], now: i64) -> String {
+/// Sessions in a project (or in all of them), for the side panel of a topic. Sessions without
+/// a signal for `quiet_after_secs` are folded behind "Show inactive".
+pub fn people_fragment(sessions: &[Session], now: i64, quiet_after_secs: i64) -> String {
     if sessions.is_empty() {
         return r#"<h2>In the project now</h2><p class="empty">Nobody.</p>"#.to_string();
     }
-    let mut out = String::from(r#"<h2>In the project now</h2><ul>"#);
+    let (shown, folded): (Vec<&Session>, Vec<&Session>) = sessions.iter().partition(|s| {
+        session_visibility(s.last_seen, now, quiet_after_secs) == SessionView::Shown
+    });
+    let mut out = String::from("<h2>In the project now</h2>");
+    if shown.is_empty() {
+        out.push_str(r#"<p class="empty">Nobody.</p>"#);
+    } else {
+        people_list(&mut out, &shown, now);
+    }
+    if !folded.is_empty() {
+        let _ = write!(
+            out,
+            r#"<details class="inactive" data-fold="inactive"><summary>Show inactive ({})</summary>"#,
+            folded.len()
+        );
+        people_list(&mut out, &folded, now);
+        out.push_str("</details>");
+    }
+    out
+}
+
+fn people_list(out: &mut String, sessions: &[&Session], now: i64) {
+    out.push_str("<ul>");
     for s in sessions {
         let state = s.state(now);
         let who = format!(
@@ -388,7 +458,6 @@ pub fn people_fragment(sessions: &[Session], now: i64) -> String {
         );
     }
     out.push_str("</ul>");
-    out
 }
 
 /// The board: one table per project of the sessions that have not ended. It is
@@ -603,6 +672,7 @@ fn shell(
 <a class="brand" href="/">chappe-bus</a>
 <a class="board-link{board_current}" href="/">◎ Who works on what</a>
 <div class="side-title">Projects</div>
+<input type="search" id="nav-filter" placeholder="Filter" aria-label="Filter projects and topics" autocomplete="off" hidden>
 <div id="nav">{nav}</div>
 </aside>
 <div class="main"{main_attrs}>
@@ -660,7 +730,7 @@ pub fn topic_page(
         topic_e = escape(&topic.name),
         about = escape(topic.about.as_deref().unwrap_or("")),
         feed = messages_fragment(messages, now),
-        people = people_fragment(people, now),
+        people = people_fragment(people, now, nav.quiet_after_secs),
         paused = paused.map_or(String::new(), |n| format!(
             r#"<p class="paused" role="status">Paused: {n} messages of agents in a row without you. Agents cannot write here until you do; write anything to lift it.</p>"#
         )),

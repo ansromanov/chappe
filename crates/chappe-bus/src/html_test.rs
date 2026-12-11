@@ -2,6 +2,8 @@ use super::*;
 use crate::chat::ProjectNav;
 use crate::message::Kind;
 
+const WEEK: i64 = 7 * 86_400;
+
 fn msg(id: i64, sender: &str, text: &str, at: i64) -> Message {
     Message {
         id,
@@ -34,6 +36,7 @@ fn nav() -> Nav {
         ProjectNav {
             name: "all".into(),
             topics: vec![topic("general", 0)],
+            live_sessions: 0,
         },
         ProjectNav {
             name: "demo".into(),
@@ -44,6 +47,7 @@ fn nav() -> Nav {
                     ..topic("audio", 0)
                 },
             ],
+            live_sessions: 0,
         },
     ])
 }
@@ -168,8 +172,10 @@ fn the_sidebar_escapes_names_and_encodes_links() {
             about: Some(r#""><script>"#.into()),
             ..topic("zvük", 0)
         }],
+        live_sessions: 0,
     }]);
-    let out = nav_fragment(&hostile, None);
+    // An empty topic is listed only when it is open.
+    let out = nav_fragment(&hostile, Some(("a", "zvük")));
     assert!(!out.contains("<script>"));
     assert!(out.contains(r#"href="/p/a/zv%C3%BCk""#));
 }
@@ -435,20 +441,21 @@ fn the_people_panel_shows_state_and_hides_what_it_does_not_need() {
             session("kernel-2222", "demo", 100),
         ],
         1000,
+        WEEK,
     );
     assert!(out.contains(r#"<li class="active">"#) && out.contains(r#"<li class="idle">"#));
     assert!(out.contains("audio-1111") && out.contains("claude@host-a · audio, desktop"));
     for private in ["secret-ish-id", "t.jsonl", "/home/x"] {
         assert!(!out.contains(private), "{private} is not shown");
     }
-    assert!(people_fragment(&[], 0).contains("Nobody"));
+    assert!(people_fragment(&[], 0, WEEK).contains("Nobody"));
 }
 
 #[test]
 fn the_session_name_is_shown_next_to_the_handle_everywhere() {
     let mut named = session("audio-1111", "demo", 990);
     named.name = Some("Graphics & sound".into());
-    let people = people_fragment(&[named.clone()], 1000);
+    let people = people_fragment(&[named.clone()], 1000, WEEK);
     assert!(
         people.contains(r#"Graphics &amp; sound <span class="handle">audio-1111</span>"#),
         "{people}"
@@ -840,6 +847,7 @@ fn the_sidebar_marks_topics_with_unread_messages_and_their_project() {
             },
             topic("general", 2),
         ],
+        live_sessions: 0,
     }]);
     let out = nav_fragment(&n, None);
     assert!(out.contains(r#"class="topic has-unread""#));
@@ -860,7 +868,7 @@ fn a_session_that_is_working_shows_what_it_does_in_the_people_column() {
         root: None,
         at: 5,
     });
-    let out = people_fragment(&[s], 10);
+    let out = people_fragment(&[s], 10, WEEK);
     assert!(
         out.contains(r#"<div class="meta doing">Edit, 1 file</div>"#),
         "{out}"
@@ -869,7 +877,7 @@ fn a_session_that_is_working_shows_what_it_does_in_the_people_column() {
 
 #[test]
 fn the_people_column_links_to_the_conversation_with_a_session() {
-    let out = people_fragment(&[session("audio-1", "demo", 0)], 10);
+    let out = people_fragment(&[session("audio-1", "demo", 0)], 10, WEEK);
     assert!(out.contains(r#"<a href="/s/audio-1""#), "{out}");
 }
 
@@ -998,4 +1006,177 @@ fn the_card_of_an_approval_has_two_buttons_while_it_waits_and_the_outcome_after(
         !done.contains("/decide") && done.contains("approved."),
         "{done}"
     );
+}
+
+const NOW: i64 = 100 * 86_400;
+
+fn quiet_project(name: &str) -> ProjectNav {
+    ProjectNav {
+        name: name.into(),
+        topics: vec![topic("general", 0), topic("events", 0)],
+        live_sessions: 0,
+    }
+}
+
+fn nav_at_now(projects: Vec<ProjectNav>) -> Nav {
+    Nav {
+        projects,
+        unseen: 0,
+        now: NOW,
+        quiet_after_secs: WEEK,
+    }
+}
+
+#[test]
+fn forty_projects_with_three_active_show_three_expanded_and_fold_the_rest() {
+    let mut projects: Vec<ProjectNav> = (0..40)
+        .map(|i| quiet_project(&format!("p{i:02}")))
+        .collect();
+    projects[30].live_sessions = 1;
+    projects[17].topics[0] = TopicInfo {
+        unread: 2,
+        last_at: Some(NOW - 30 * 86_400),
+        ..topic("general", 2)
+    };
+    projects[5].topics.push(TopicInfo {
+        last_at: Some(NOW - 60),
+        ..topic("audio", 1)
+    });
+    // An old message does not make a project active.
+    projects[0].topics[0] = TopicInfo {
+        last_at: Some(NOW - 30 * 86_400),
+        ..topic("general", 4)
+    };
+    let out = nav_fragment(&nav_at_now(projects), None);
+    assert_eq!(out.matches(r#"class="proj" open"#).count(), 3, "{out}");
+    assert_eq!(out.matches(r#"<details class="proj""#).count(), 40);
+    assert_eq!(out.matches(r#"class="quiet-group""#).count(), 1);
+    assert!(
+        out.contains("<summary>Quiet projects (37)</summary>"),
+        "{out}"
+    );
+    // Active projects come first, in the order of the store; the quiet ones follow by name.
+    let group = out.find("quiet-group").unwrap();
+    let at = |name: &str| out.find(&format!(r#"data-name="{name}""#)).unwrap();
+    assert!(at("p05") < at("p17") && at("p17") < at("p30") && at("p30") < group);
+    assert!(group < at("p00") && at("p00") < at("p01") && at("p38") < at("p39"));
+    // `+ New topic` only in the active ones.
+    assert_eq!(out.matches("+ New topic").count(), 3);
+    assert!(out.contains(r#"action="/p/p05/topics""#));
+    assert!(!out.contains(r#"action="/p/p00/topics""#));
+    // Empty topics are not listed, so neither is an empty `events`.
+    assert_eq!(out.matches(r#"/events""#).count(), 0, "{out}");
+    assert!(
+        out.contains(r#"href="/p/p05/audio""#)
+            && out.contains(r#"href="/p/p00/general" class="topic""#)
+    );
+    assert!(!out.contains(r#"href="/p/p05/general" class="topic""#));
+    // A project with nothing listed can still be opened.
+    assert!(out.contains(r#"<li class="none"><a href="/p/p01/general">No messages yet</a></li>"#));
+}
+
+#[test]
+fn events_are_listed_once_there_are_some_and_the_open_topic_even_when_empty() {
+    let mut p = quiet_project("demo");
+    p.topics[1] = TopicInfo {
+        last_at: Some(NOW - 60),
+        ..topic("events", 2)
+    };
+    p.topics.push(topic("audio", 0));
+    let out = nav_fragment(&nav_at_now(vec![p]), Some(("demo", "audio")));
+    assert!(out.contains(r#"href="/p/demo/events""#));
+    assert!(out.contains(r#"href="/p/demo/audio" class="topic current""#));
+    assert!(!out.contains(r#"href="/p/demo/general" class="topic""#));
+    assert!(
+        !out.contains("quiet-group"),
+        "no group without quiet projects"
+    );
+}
+
+#[test]
+fn the_quiet_group_shows_what_is_unread_in_it() {
+    assert_eq!(
+        quiet_group_summary(37, 0),
+        "<summary>Quiet projects (37)</summary>"
+    );
+    assert_eq!(
+        quiet_group_summary(2, 5),
+        r#"<summary>Quiet projects (2) <span class="unread" title="5 unread">5</span></summary>"#
+    );
+}
+
+#[test]
+fn a_hostile_project_name_is_escaped_in_the_folded_sidebar() {
+    let mut p = quiet_project(r#"a"><script>"#);
+    p.topics[0] = TopicInfo {
+        last_at: Some(NOW - 60),
+        about: Some("<img src=x>".into()),
+        ..topic(r#"t"><b>"#, 1)
+    };
+    let quiet = quiet_project(r#"q'><i>"#);
+    for out in [
+        nav_fragment(&nav_at_now(vec![p.clone(), quiet.clone()]), None),
+        nav_fragment(&nav_at_now(vec![p, quiet]), Some(("x", "y"))),
+    ] {
+        for raw in ["<script>", "<b>", "<i>", "<img"] {
+            assert!(!out.contains(raw), "{raw} in {out}");
+        }
+        assert!(
+            out.contains(r#"data-name="a&quot;&gt;&lt;script&gt;""#),
+            "{out}"
+        );
+        assert!(
+            out.contains(r#"data-fold="p:q&#39;&gt;&lt;i&gt;""#),
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn the_sidebar_has_a_filter_that_only_scripts_reveal() {
+    let out = board_page(
+        &nav(),
+        &[],
+        &[],
+        &[],
+        &HashMap::new(),
+        &AnswerStats::default(),
+        5,
+    );
+    assert!(
+        out.contains(r#"<input type="search" id="nav-filter" placeholder="Filter""#),
+        "{out}"
+    );
+    // Outside the part the page replaces when the sidebar refreshes, so typing is not lost.
+    assert!(out.find(r#"id="nav-filter""#).unwrap() < out.find(r#"<div id="nav">"#).unwrap());
+    let js = include_str!("static/app.js");
+    for needle in ["nav-filter", "localStorage", "data-fold", "catch"] {
+        assert!(js.contains(needle), "{needle}");
+    }
+}
+
+#[test]
+fn the_people_panel_folds_sessions_without_a_signal_for_the_window() {
+    let out = people_fragment(
+        &[
+            session("audio-1", "demo", NOW - 60),
+            session("old-2", "demo", NOW - 8 * 86_400),
+            session("old-3", "demo", NOW - WEEK),
+        ],
+        NOW,
+        WEEK,
+    );
+    let (shown, folded) = out.split_once(r#"<details class="inactive""#).unwrap();
+    assert!(shown.contains("audio-1") && !shown.contains("old-"));
+    assert!(
+        folded.contains("<summary>Show inactive (2)</summary>"),
+        "{out}"
+    );
+    assert!(folded.contains("old-2") && folded.contains("old-3"));
+    // Nothing to fold: no fold.
+    let out = people_fragment(&[session("audio-1", "demo", NOW)], NOW, WEEK);
+    assert!(!out.contains("Show inactive") && !out.contains("Nobody"));
+    // Everybody folded: nobody is shown, the fold is still there.
+    let out = people_fragment(&[session("old-2", "demo", 0)], NOW, WEEK);
+    assert!(out.contains("Nobody.") && out.contains("Show inactive (1)"));
 }

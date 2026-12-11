@@ -99,6 +99,8 @@ pub struct Store {
     steward_tools: Vec<String>,
     /// What is counted in the process (see `metrics.rs`).
     metrics: std::sync::Arc<crate::metrics::Metrics>,
+    /// How long without a message makes a project quiet on the page (`CHAPPE_QUIET_DAYS`).
+    quiet_after_secs: i64,
 }
 
 pub fn now() -> i64 {
@@ -121,6 +123,7 @@ impl Store {
             db,
             steward_tools: Vec::new(),
             metrics: std::sync::Arc::new(crate::metrics::Metrics::new()),
+            quiet_after_secs: crate::nav_view::DEFAULT_QUIET_AFTER_SECS,
         }
     }
 
@@ -144,6 +147,15 @@ impl Store {
         })?;
         self.steward_tools = tools.to_vec();
         Ok(())
+    }
+
+    /// Sets how long without a message makes a project quiet, and a session inactive, on the page.
+    pub fn set_quiet_after(&mut self, secs: i64) {
+        self.quiet_after_secs = secs;
+    }
+
+    pub fn quiet_after_secs(&self) -> i64 {
+        self.quiet_after_secs
     }
 
     /// Whether tokens of `tool` may register a steward session.

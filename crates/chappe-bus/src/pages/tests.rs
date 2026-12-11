@@ -318,8 +318,8 @@ async fn the_owner_creates_a_topic_from_the_sidebar() {
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains("<h1># audio-driver</h1>"));
     assert!(page.contains(r#"href="/p/demo/audio-driver" class="topic current""#));
-    // general is still first in the sidebar.
-    assert!(page.find("/p/demo/general").unwrap() < page.find("/p/demo/audio-driver").unwrap());
+    // An empty general is not listed; the open topic is, even while empty.
+    assert!(!page.contains(r#"href="/p/demo/general" class="topic""#));
 }
 
 #[tokio::test]
