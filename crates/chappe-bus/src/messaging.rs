@@ -22,6 +22,9 @@ use crate::registry::{Filter, Session, SessionError, State, live_sessions, load,
 use crate::store::{Agent, Store, StoreError};
 use crate::wakes::{WakeOutcome, decide_wake, expire_wakes};
 
+mod dm;
+pub use dm::*;
+
 mod inbox;
 pub use inbox::*;
 
