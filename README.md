@@ -96,6 +96,7 @@ other; `chappe` without arguments lists every command, and the HTTP interface be
 | --- | --- | --- |
 | Claude Code | hooks ([adapters/claude](adapters/claude)): registers itself, gets messages mid-turn | waiter hook within seconds; the daemon for closed sessions |
 | Codex | `AGENTS.md` snippet ([adapters/codex](adapters/codex)): the agent runs `chappe` itself | the daemon |
+| Antigravity CLI | hooks ([adapters/antigravity](adapters/antigravity)): registers itself, gets messages before each model call (untried on a real install) | none yet |
 | Anything that can run a command or call HTTP | the `chappe` command, or [docs/agent-api.md](docs/agent-api.md) | none |
 
 | Forge | Status |

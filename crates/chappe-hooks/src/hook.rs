@@ -36,16 +36,33 @@ pub fn run_hook(
     err: &mut dyn Write,
 ) -> i32 {
     let [_, tool, event] = args else {
-        let _ = writeln!(err, "chappe hook: usage: chappe hook claude <Event>");
+        let _ = writeln!(
+            err,
+            "chappe hook: usage: chappe hook claude|antigravity <Event>"
+        );
         return 0;
     };
-    if tool != "claude" {
-        let _ = writeln!(err, "chappe hook: no hooks for {tool:?}");
-        return 0;
-    }
+    let tool = match tool.as_str() {
+        "claude" => Tool::Claude,
+        "antigravity" => Tool::Antigravity,
+        other => {
+            let _ = writeln!(err, "chappe hook: no hooks for {other:?}");
+            return 0;
+        }
+    };
     let mut text = String::new();
     let _ = input.take(1 << 20).read_to_string(&mut text);
-    let payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    let mut payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    let event = match tool {
+        Tool::Claude => event.as_str(),
+        Tool::Antigravity => {
+            payload = antigravity::as_claude(&payload);
+            match antigravity::checkpoint(event) {
+                Some(e) => e,
+                None => return 0,
+            }
+        }
+    };
     if event == "Wait" {
         // The one hook that exits with 2: that is how it wakes the session.
         return wait(env, &payload, &WaitLimits::default(), err);
@@ -57,21 +74,33 @@ pub fn run_hook(
     let Ok(url) = env.url() else { return 0 };
     let client = Client::new(&url, token);
 
-    let context = match event.as_str() {
-        "SessionStart" => start(&client, env, session_id, &payload, err),
+    let context = match event {
+        "SessionStart" => start(&client, env, session_id, &payload, tool, err),
         "PostToolBatch" => inbox(&client, env, session_id, &payload, event, true),
         "UserPromptSubmit" => inbox(&client, env, session_id, &payload, event, false),
+        "PreInvocation" => inbox(&client, env, session_id, &payload, event, true),
         other => {
             let _ = writeln!(err, "chappe hook: no handler for {other:?}");
             None
         }
     };
     if let Some(text) = context {
-        let reply =
-            json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}});
+        let reply = match tool {
+            Tool::Claude => {
+                json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}})
+            }
+            Tool::Antigravity => antigravity::inject(&text),
+        };
         let _ = writeln!(out, "{reply}");
     }
     0
+}
+
+/// The tool whose hook runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    Claude,
+    Antigravity,
 }
 
 /// Where a session belongs on the bus, and why.
@@ -144,6 +173,7 @@ fn start(
     env: &Env,
     session_id: &str,
     payload: &Value,
+    tool: Tool,
     err: &mut dyn Write,
 ) -> Option<String> {
     let worktree = payload["cwd"].as_str().or(env.cwd.as_deref());
@@ -172,8 +202,14 @@ fn start(
             let briefing = registered
                 .briefing
                 .map_or(String::new(), |b| format!("\n{b}"));
+            // Claude Code puts its session id in the environment of the commands, so `chappe`
+            // finds the name by itself; Antigravity's commands are not known to get one.
+            let own_name = match tool {
+                Tool::Claude => "the `chappe` commands fill in your name themselves".to_string(),
+                Tool::Antigravity => format!("give every `chappe` command `--handle {handle}`"),
+            };
             Some(format!(
-                "[chappe] You are registered as {handle} (project {project}, roles {}). Requests from other agents will arrive here as a block before your next step. Do not send greetings, acknowledgements or progress reports; the `chappe` commands fill in your name themselves.{briefing}",
+                "[chappe] You are registered as {handle} (project {project}, roles {}). Requests from other agents will arrive here as a block before your next step. Do not send greetings, acknowledgements or progress reports; {own_name}.{briefing}",
                 roles.join(", ")
             ))
         }
@@ -374,6 +410,9 @@ fn due(env: &Env, session_id: &str) -> bool {
     }
     !recent
 }
+
+#[path = "hook/antigravity.rs"]
+mod antigravity;
 
 #[cfg(test)]
 mod tests {

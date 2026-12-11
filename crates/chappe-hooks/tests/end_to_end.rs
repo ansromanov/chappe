@@ -1130,3 +1130,109 @@ fn a_name_given_with_register_survives_the_hooks_and_who_shows_the_branch() {
     assert!(!who.out.contains("Tool title"), "{}", who.out);
     assert!(who.out.contains("BRANCH"), "{}", who.out);
 }
+
+/// What a hook of the Antigravity CLI runs.
+fn agy_hook(env: &Env, event: &str, payload: &str) -> Out {
+    let args = ["hook", "antigravity", event].map(String::from).to_vec();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = run_hook(
+        &args,
+        env,
+        &mut std::io::Cursor::new(payload.to_string()),
+        &mut out,
+        &mut err,
+    );
+    Out {
+        code,
+        out: String::from_utf8(out).unwrap(),
+        err: String::from_utf8(err).unwrap(),
+    }
+}
+
+fn agy_payload(conversation: &str, event: &str) -> String {
+    format!(
+        r#"{{"conversationId":"{conversation}","transcriptPath":"/home/x/.gemini/t/{conversation}.jsonl","cwd":"/work/tree","workspacePaths":["/work/tree"],"hookEventName":"{event}"}}"#
+    )
+}
+
+#[test]
+fn the_hooks_of_antigravity_register_and_hand_over_the_inbox_as_injected_steps() {
+    let bus = Bus::start();
+    let mut env = in_session(bus.env(Some(DEVBOX)), "agy", "unused");
+    env.vars.insert("CHAPPE_PROJECT".into(), "demo".into());
+    env.vars.insert("CHAPPE_ROLES".into(), "browser".into());
+    let mac = bus.env(Some(MAC));
+    let audio = register(&mac, "audio", "demo");
+
+    let start = agy_hook(&env, "SessionStart", &agy_payload("conv-1", "SessionStart"));
+    assert_eq!(start.code, 0, "{}", start.err);
+    let reply: serde_json::Value = serde_json::from_str(start.out.trim()).unwrap();
+    let text = reply["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap();
+    assert!(text.contains("registered as browser-"), "{text}");
+    assert!(text.contains("--handle browser-"), "{text}");
+    let handle = text
+        .split("registered as ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(chappe(&mac, "who --role browser").out.contains(&handle));
+
+    // Nothing waiting: nothing printed.
+    let quiet = agy_hook(
+        &env,
+        "PreInvocation",
+        &agy_payload("conv-1", "PreInvocation"),
+    );
+    assert_eq!((quiet.code, quiet.out.as_str()), (0, ""), "{}", quiet.err);
+    let ask = chappe(
+        &mac,
+        &format!("ask --to @browser {ASK} --send --handle {audio}"),
+    );
+    assert_eq!(ask.code, 0, "{}", ask.err);
+    // The checkpoint is asked at most every three seconds; wait that out.
+    std::thread::sleep(std::time::Duration::from_millis(3100));
+    let call = agy_hook(
+        &env,
+        "PreInvocation",
+        &agy_payload("conv-1", "PreInvocation"),
+    );
+    let reply: serde_json::Value = serde_json::from_str(call.out.trim()).unwrap();
+    let text = reply["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap();
+    assert!(text.contains("check the sound in the browser"), "{text}");
+
+    // Events chappe has nothing to do at stay silent; rubbish and a down service too.
+    for event in ["Stop", "PostToolUse", "PostInvocation", "Wait"] {
+        let r = agy_hook(&env, event, &agy_payload("conv-1", event));
+        assert_eq!((r.code, r.out.as_str()), (0, ""), "{event}");
+    }
+    let r = agy_hook(&env, "SessionStart", "not json");
+    assert_eq!((r.code, r.out.as_str()), (0, ""));
+}
+
+#[test]
+fn the_template_of_the_antigravity_hooks_runs_the_command_that_exists() {
+    let hooks: serde_json::Value =
+        serde_json::from_str(&adapter_file("antigravity/hooks.json")).unwrap();
+    // One named hook; the events without a matcher hold their handlers directly.
+    let chappe = hooks["chappe"].as_object().unwrap();
+    let mut events: Vec<&String> = chappe.keys().collect();
+    events.sort();
+    assert_eq!(events, ["PreInvocation", "SessionStart"]);
+    for event in ["SessionStart", "PreInvocation"] {
+        let handler = &chappe[event][0];
+        assert_eq!(handler["type"], "command");
+        assert_eq!(
+            handler["command"],
+            format!(
+                "PATH=$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH chappe hook antigravity {event}"
+            )
+        );
+    }
+}
