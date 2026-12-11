@@ -1103,3 +1103,30 @@ fn two_sessions_editing_one_path_of_one_repository_are_told_once() {
     );
     assert!(!again.out.contains("Collision"), "{}", again.out);
 }
+
+#[test]
+fn a_name_given_with_register_survives_the_hooks_and_who_shows_the_branch() {
+    let bus = Bus::start();
+    let mut env = in_session(bus.env(Some(DEVBOX)), "named", "sess-named");
+    env.vars.insert("CHAPPE_PROJECT".into(), "demo".into());
+    env.vars.insert("CHAPPE_ROLES".into(), "dev".into());
+    let reg = chappe(
+        &env,
+        "register --role dev --project demo --name Bus-test --branch feat/named",
+    );
+    assert_eq!(reg.code, 0, "{}", reg.out);
+    // The tool calls its session something else; the hook sends that title with every call.
+    env.vars.insert("CHAPPE_NAME".into(), "Tool title".into());
+    let payload =
+        serde_json::json!({"session_id": "sess-named", "hook_event_name": "SessionStart"})
+            .to_string();
+    assert_eq!(hook(&env, "SessionStart", &payload).code, 0);
+    let prompt =
+        serde_json::json!({"session_id": "sess-named", "hook_event_name": "UserPromptSubmit"})
+            .to_string();
+    assert_eq!(hook(&env, "UserPromptSubmit", &prompt).code, 0);
+    let who = chappe(&env, "who --project demo");
+    assert!(who.out.contains("Bus-test"), "{}", who.out);
+    assert!(!who.out.contains("Tool title"), "{}", who.out);
+    assert!(who.out.contains("BRANCH"), "{}", who.out);
+}

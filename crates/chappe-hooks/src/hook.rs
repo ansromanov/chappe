@@ -162,6 +162,7 @@ fn start(
         session_id: Some(session_id),
         transcript: payload["transcript_path"].as_str(),
         name: name.as_deref(),
+        name_by_hand: false,
     };
     match client.post_json("/v1/sessions", &body) {
         Reply::Ok(reply) => {

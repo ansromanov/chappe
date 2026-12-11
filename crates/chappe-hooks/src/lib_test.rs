@@ -169,13 +169,15 @@ fn who_output_is_aligned() {
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(
         lines[0],
-        "HANDLE      NAME   ROLES          AGENT          PROJECT  ISSUE      STATE   SIGNAL"
+        "HANDLE      NAME   ROLES          AGENT          PROJECT  BRANCH  ISSUE      STATE   SIGNAL"
     );
     assert_eq!(
         lines[1],
-        "audio-1a2b  Audio  audio,desktop  claude@host-a  demo     -          active  now"
+        "audio-1a2b  Audio  audio,desktop  claude@host-a  demo     -       -          active  now"
     );
     assert!(lines[2].ends_with("idle    2h ago"));
+    // The branch of a session that has one.
+    assert!(lines[2].contains("fix/x   #471 svcd"), "{out}");
     assert_eq!(who_table(&[]), "nobody is registered\n");
 }
 
@@ -381,4 +383,22 @@ fn an_old_activity_is_not_shown_as_what_the_session_does() {
         secs_ago: 3600,
     });
     assert!(who_table(&rows).lines().nth(1).unwrap().ends_with("-"));
+}
+
+#[test]
+fn an_older_service_that_does_not_know_name_by_hand_is_told_again_without_it() {
+    let refused = |status, reason: &str| Reply::Refused {
+        status,
+        reason: reason.into(),
+    };
+    assert!(refuses_name_by_hand(&refused(
+        422,
+        "unknown field `name_by_hand`, expected one of `roles`"
+    )));
+    assert!(!refuses_name_by_hand(&refused(
+        422,
+        "role: Bad is not valid"
+    )));
+    assert!(!refuses_name_by_hand(&refused(403, "name_by_hand")));
+    assert!(!refuses_name_by_hand(&Reply::Ok("{}".into())));
 }
