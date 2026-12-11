@@ -407,6 +407,7 @@ mod tests {
     /// descriptor until it execs. A lock that lingers with that copy must not make the next
     /// probe see a free thread as held (issue #61).
     #[test]
+    #[cfg(unix)]
     fn a_free_thread_is_not_held_while_other_threads_start_processes() {
         let dir = empty_dir("forks");
         File::create(dir.join("t-free.lock")).unwrap();
