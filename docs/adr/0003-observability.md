@@ -35,6 +35,7 @@ already have (Prometheus and Grafana) and a quick look without them.
   histograms: request duration, delivery latency (send to delivered), time to answer an ask. They
   start from zero at a restart, as Prometheus expects of a counter; `rate()` and `increase()` cope.
   `build_info` gives the version.
+- These series are counters only while nobody deletes the rows they count. Today nothing deletes messages, rejections or approvals; a future retention job for them has to move the series to counters in the process first.
 - The scrape reads are cached for ten seconds, so a short scrape interval costs the database one read.
 
 ### Where it is served
