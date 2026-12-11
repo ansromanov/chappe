@@ -691,7 +691,7 @@ pub fn dm_page(
 <div class="cols">
 <section class="chat">{note}
 <div id="messages" class="feed">{feed}</div>
-<form class="composer" method="post" action="/s/{h}/post"><textarea name="text" rows="1" maxlength="{MAX_TEXT_CHARS}" placeholder="Write to {handle}" required></textarea><button type="submit">Send</button></form>
+{composer}
 </section>
 </div>"##,
         project = escape(&session.project),
@@ -700,6 +700,14 @@ pub fn dm_page(
         agent = escape(&session.agent()),
         roles = escape(&session.roles.join(", ")),
         feed = messages_fragment(messages, now),
+        composer = if session.steward || session.ended(now) {
+            r#"<p class="paused" role="status">This session cannot read messages: it has ended or it is a bot.</p>"#.to_string()
+        } else {
+            format!(
+                r#"<form class="composer" method="post" action="/s/{h}/post"><textarea name="text" rows="1" maxlength="{MAX_TEXT_CHARS}" placeholder="Write to {handle}" required></textarea><button type="submit">Send</button></form>"#,
+                handle = escape(&session.handle)
+            )
+        },
     );
     shell(
         &format!("{} — chappe-bus", session.handle),

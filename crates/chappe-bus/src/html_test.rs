@@ -881,3 +881,14 @@ fn the_page_of_a_session_has_the_conversation_a_composer_and_what_became_of_the_
     assert!(!none.contains(r#"role="status""#));
     assert!(none.contains("Nothing here yet"));
 }
+
+#[test]
+fn the_page_of_an_ended_session_or_a_bot_has_no_composer() {
+    let mut s = session("audio-1", "demo", 0);
+    // A day and more of silence ends a session.
+    let out = dm_page(&nav(), &s, &[], None, 3 * 86_400);
+    assert!(!out.contains("<form class=\"composer\""), "{out}");
+    assert!(out.contains("cannot read messages"));
+    s.steward = true;
+    assert!(!dm_page(&nav(), &s, &[], None, 10).contains("<form class=\"composer\""));
+}
