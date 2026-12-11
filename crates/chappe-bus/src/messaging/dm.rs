@@ -18,6 +18,26 @@ impl Store {
     /// Stores a message of the owner for one session and queues it for that session only. An
     /// idle session is woken like the receiver of an ask.
     pub fn owner_dm(&self, handle: &str, text: &str, now: i64) -> Result<Dm> {
+        let project = {
+            let conn = self.conn();
+            load(&conn, handle)?.map(|s| s.project)
+        };
+        let project =
+            project.ok_or_else(|| SendError::Unavailable(format!("no session {handle}")))?;
+        self.owner_message(handle, &project, GENERAL, text, None, now)
+    }
+
+    /// The message of the owner itself: stored in `topic` of `project`, addressed to `handle`
+    /// (a reply when `reply_to` is set), queued for that session only.
+    pub(super) fn owner_message(
+        &self,
+        handle: &str,
+        project: &str,
+        topic: &str,
+        text: &str,
+        reply_to: Option<i64>,
+        now: i64,
+    ) -> Result<Dm> {
         let text =
             crate::message::clean_text(text).map_err(|e| SendError::Invalid(e.to_string()))?;
         let conn = self.conn();
@@ -27,9 +47,9 @@ impl Store {
                 SendError::Unavailable(format!("{handle} is not a session that works now"))
             })?;
         conn.execute(
-            "INSERT INTO messages (project, topic, sender, kind, text, created_at, target, to_handle)
-             VALUES (?1, ?2, ?3, 'announce', ?4, ?5, ?6, ?6)",
-            params![session.project, GENERAL, OWNER, text, now, handle],
+            "INSERT INTO messages (project, topic, sender, kind, text, created_at, target, to_handle, reply_to)
+             VALUES (?1, ?2, ?3, 'announce', ?4, ?5, ?6, ?6, ?7)",
+            params![project, topic, OWNER, text, now, handle, reply_to],
         )?;
         let id = conn.last_insert_rowid();
         conn.execute(
@@ -40,8 +60,8 @@ impl Store {
         Ok(Dm {
             message: Message {
                 id,
-                project: session.project,
-                topic: GENERAL.to_string(),
+                project: project.to_string(),
+                topic: topic.to_string(),
                 sender: OWNER.to_string(),
                 sender_name: None,
                 kind: Kind::Announce,
@@ -50,6 +70,7 @@ impl Store {
                 target: Some(handle.to_string()),
                 ask: None,
                 answers: None,
+                reply_to,
             },
             wake,
         })

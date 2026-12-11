@@ -455,3 +455,66 @@ async fn the_page_hears_about_registry_changes() {
     .await;
     assert_eq!(events.try_recv().unwrap(), "board");
 }
+
+#[tokio::test]
+async fn the_owner_replies_in_a_thread_closes_and_archives_it() {
+    let (app, state) = app();
+    let dev = register(&app, TOKEN, r#"{"roles":["dev"],"project":"demo"}"#).await;
+    let root = state
+        .store
+        .add_message(&NewMessage {
+            project: "demo",
+            topic: "general",
+            sender: &dev,
+            kind: Kind::Announce,
+            text: "the driver is ready",
+        })
+        .unwrap()
+        .id;
+    let (status, _, page) = call(&app, get_req(&format!("/t/{root}"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        page.contains("the driver is ready")
+            && page.contains(&format!(r#"action="/t/{root}/reply""#)),
+        "{page}"
+    );
+    let reply = format!("/t/{root}/reply");
+    assert_eq!(
+        call(&app, form_req(&reply, "text=hi", Some("https://evil.test")))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, headers, _) = call(&app, form_req(&reply, "text=ship+it", None)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[LOCATION], format!("/t/{root}").as_str());
+    let (_, _, page) = call(&app, get_req(&format!("/t/{root}"))).await;
+    assert!(page.contains("ship it"), "{page}");
+    // The feed carries the reply with a link to its thread.
+    let (_, _, feed) = call(&app, get_req("/p/demo/general")).await;
+    assert!(
+        feed.contains("ship it") && feed.contains(&format!(r#"href="/t/{root}""#)),
+        "{feed}"
+    );
+    // Closed: no reply; archived: out of the feed; open again: back.
+    let state_url = format!("/t/{root}/state");
+    call(&app, form_req(&state_url, "state=closed", None)).await;
+    let (status, _, _) = call(&app, form_req(&reply, "text=late", None)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    call(&app, form_req(&state_url, "state=archived", None)).await;
+    let (_, _, feed) = call(&app, get_req("/p/demo/general")).await;
+    assert!(!feed.contains("the driver is ready"), "{feed}");
+    call(&app, form_req(&state_url, "state=open", None)).await;
+    let (_, _, feed) = call(&app, get_req("/p/demo/general")).await;
+    assert!(feed.contains("the driver is ready"));
+    assert_eq!(
+        call(&app, form_req(&state_url, "state=nonsense", None))
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        call(&app, get_req("/t/99999")).await.0,
+        StatusCode::NOT_FOUND
+    );
+}

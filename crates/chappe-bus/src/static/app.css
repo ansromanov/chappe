@@ -164,3 +164,6 @@ a.quote:hover { color: var(--accent); }
 .notes li { padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .notes li.new { border-left: 3px solid #e01e5a; font-weight: 600; }
 .notes time { color: var(--muted); font-size: .8rem; font-weight: 400; margin-left: .6em; }
+.thread-link { font-size: .8rem; margin-left: .5em; color: var(--muted); }
+.actions { display: flex; gap: 6px; margin-left: auto; }
+.actions button { min-height: 36px; }
