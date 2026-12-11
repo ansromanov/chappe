@@ -10,6 +10,7 @@ use rusqlite::Connection;
 use super::Tx;
 use crate::store::{Result, StoreError};
 
+pub(crate) mod registry;
 mod schema;
 #[cfg(test)]
 pub(crate) use schema::MIGRATIONS;
@@ -22,7 +23,6 @@ pub struct Sqlite {
 
 /// The transaction handle: the open transaction as a connection.
 pub struct SqliteTx<'a> {
-    #[allow(dead_code)]
     conn: &'a Connection,
 }
 
