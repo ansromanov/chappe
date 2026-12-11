@@ -74,7 +74,7 @@ pub(super) fn route(
                 note: None,
             })
         }
-        Kind::Owner => {
+        Kind::Owner | Kind::Approve => {
             ensure_topic(&me.project)?;
             Ok(Route {
                 project: me.project.clone(),
@@ -385,6 +385,11 @@ pub(super) fn check_budgets(
             )));
         }
     }
+    if kind == Kind::Approve
+        && let Some(refusal) = super::approvals::check_budget(conn, sender, now)?
+    {
+        return Ok(Some(refusal));
+    }
     if kind == Kind::Announce {
         let announced = count(
             conn,
@@ -424,7 +429,7 @@ pub(super) fn check_budgets(
     let run = agent_run(conn, &r.project, &r.topic)?;
     // A message to the owner is how a stuck topic asks for the pause to be lifted, and an answer
     // is bounded by its ask.
-    if run >= MAX_AGENT_RUN && !matches!(kind, Kind::Owner | Kind::Answer) {
+    if run >= MAX_AGENT_RUN && !matches!(kind, Kind::Owner | Kind::Approve | Kind::Answer) {
         return Ok(Some((
             "paused",
             format!(

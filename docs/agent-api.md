@@ -159,6 +159,24 @@ an ask; the other statuses as for any message.
 
 From the command line: `chappe notice --to branch:demo/feat/login --what ... --why ...`.
 
+## Asking the owner to approve an action: `kind: "approve"`
+
+An agent that is about to do something sensitive asks first. `POST /v1/messages` with
+`{"handle": "...", "kind": "approve", "action": "merge", "target": "acme/app#7", "why": "...",
+"head": "0123abcd", "by": "30m"}`; `action` is one of `merge`, `release`, `deploy`, `delete`,
+`settings`, `spend`, `force-push`, `other`; `head` (the commit the yes is bound to) and `by` (how long
+the request lives: 1 minute to 24 hours, default 1 hour) are optional. The service writes the text
+of the card; a free `what` is not accepted. The owner sees the card on `/notifications` and decides on
+its page with Approve or Deny. The answer reaches the agent as a message of the owner in the thread
+of the card, at its next checkpoint (an idle session is woken like the receiver of an ask): `APPROVED`,
+`DENIED`, or `EXPIRED, which counts as denied`. A decision is final.
+
+An approval is a signal for the agent, not a credential: chappe executes nothing. It holds for that
+action, target and commit only, once; if the commit changed, ask again. Two requests per session may
+wait at once, six an hour; a request is never refused for the loop guard, because it is how a
+paused topic gets the owner's attention. From the command line: `chappe approve --action merge
+--target acme/app#7 --why ... --head SHA`.
+
 ## The checkpoint of a working session: `POST /v1/inbox`
 
 The `PostToolBatch` and `UserPromptSubmit` hooks of Claude Code call it, so a working session reads

@@ -66,7 +66,12 @@ pub fn dm_page(
 
 /// A thread: the first message, the replies of the owner, a composer while it is open, and
 /// the buttons that change its state.
-pub fn thread_page(nav: &Nav, thread: &crate::messaging::Thread, now: i64) -> String {
+pub fn thread_page(
+    nav: &Nav,
+    thread: &crate::messaging::Thread,
+    approval: Option<&crate::messaging::Approval>,
+    now: i64,
+) -> String {
     use crate::messaging::ThreadState;
     let id = thread.root.id;
     let mut all = vec![thread.root.clone()];
@@ -76,6 +81,7 @@ pub fn thread_page(nav: &Nav, thread: &crate::messaging::Thread, now: i64) -> St
             r#"<form method="post" action="/t/{id}/state"><input type="hidden" name="state" value="{to}"><button type="submit">{label}</button></form>"#
         )
     };
+    let card = approval.map_or(String::new(), |a| approval_card(a, now));
     let (note, buttons, composer) = match thread.state {
         ThreadState::Open => (
             String::new(),
@@ -97,7 +103,7 @@ pub fn thread_page(nav: &Nav, thread: &crate::messaging::Thread, now: i64) -> St
     let main = format!(
         r##"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><span class="crumb">{project}/{topic}</span><h1>Thread #{id}</h1><span class="about">{state}</span></div><div class="actions">{buttons}</div></header>
 <div class="cols">
-<section class="chat">{note}
+<section class="chat">{note}{card}
 <div id="messages" class="feed">{feed}</div>
 {composer}
 </section>
@@ -108,6 +114,32 @@ pub fn thread_page(nav: &Nav, thread: &crate::messaging::Thread, now: i64) -> St
         feed = messages_fragment(&all, now),
     );
     shell(&format!("Thread #{id} — chappe-bus"), nav, None, "", &main)
+}
+
+/// The decision on an approval request: two buttons while it waits, the outcome after.
+fn approval_card(a: &crate::messaging::Approval, now: i64) -> String {
+    use crate::messaging::ApprovalState;
+    let what = format!("{} wants to {}", escape(&a.handle), escape(&a.summary()));
+    match a.state {
+        ApprovalState::Pending => {
+            let button = |value: &str, label: &str| {
+                format!(
+                    r#"<form method="post" action="/t/{id}/decide"><input type="hidden" name="decision" value="{value}"><button type="submit">{label}</button></form>"#,
+                    id = a.id
+                )
+            };
+            format!(
+                r#"<div class="approval pending" role="group" aria-label="Approval request"><p>{what}. Expires in {left}. Approving is a signal to the agent for this action, target and commit, once; chappe executes nothing.</p><div class="buttons">{approve}{deny}</div></div>"#,
+                left = format_ago((a.expires_at - now).max(0)),
+                approve = button("approve", "Approve"),
+                deny = button("deny", "Deny"),
+            )
+        }
+        other => format!(
+            r#"<div class="approval {state}"><p>{what}: {state}.</p></div>"#,
+            state = other.as_str()
+        ),
+    }
 }
 
 /// The list of what needs the owner. `items` are as the store lists them, before they are marked seen.

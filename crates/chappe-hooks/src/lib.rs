@@ -426,6 +426,8 @@ fn message(client: &Client, m: Message, env: &Env) -> Result<Reply, String> {
         pull: m.pull.as_deref(),
         head: m.head.as_deref(),
         reason: m.reason.as_deref(),
+        action: m.action.as_deref(),
+        target: m.target.as_deref(),
         wait: m.wait,
         dry_run: m.kind == "ask" && !m.send,
     };
@@ -443,7 +445,7 @@ fn who(receivers: &[ReceiverRow]) -> String {
 /// What to print for a message that was sent, or only looked at.
 fn sent_report(row: &SentRow, kind: &str) -> String {
     if !row.dry_run {
-        let to = if kind == "owner" || row.route.as_deref() == Some("owner") {
+        let to = if matches!(kind, "owner" | "approve") || row.route.as_deref() == Some("owner") {
             "the owner".to_string()
         } else {
             who(&row.receivers)

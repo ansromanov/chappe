@@ -6,7 +6,8 @@
 //!    topic since;
 //! 2. a topic is paused by the loop guard;
 //! 3. an ask was closed unanswered in the last day;
-//! 4. the host daemon of a machine with live sessions stopped asking for work.
+//! 4. the host daemon of a machine with live sessions stopped asking for work;
+//! 5. an agent asks the owner to approve an action and nobody has decided yet.
 //!
 //! An item is "seen" once the owner opened the page while it was listed; the same condition coming
 //! back has a new key, so it is new again.
@@ -50,6 +51,7 @@ fn collect(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Notification>> {
         "SELECT m.id, m.project, m.topic, COALESCE(m.sender_name, m.sender), m.text, m.created_at
          FROM messages m
          WHERE m.kind = 'owner' AND m.created_at > ?1
+           AND m.id NOT IN (SELECT id FROM approvals)
            AND NOT EXISTS (SELECT 1 FROM messages o
                            WHERE o.project = m.project AND o.topic = m.topic
                              AND o.sender = 'owner' AND o.id > m.id)",
@@ -154,6 +156,29 @@ fn collect(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Notification>> {
             last,
         ));
     }
+    // 5. Approval requests that wait for a decision.
+    let mut stmt = conn.prepare(
+        "SELECT a.id, a.handle, a.action, a.target, a.created_at FROM approvals a
+         WHERE a.state = 'pending' AND a.expires_at > ?1",
+    )?;
+    let rows = stmt.query_map([now], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, i64>(4)?,
+        ))
+    })?;
+    for row in rows {
+        let (id, handle, action, target, at) = row?;
+        out.push(item(
+            format!("approve:{id}"),
+            format!("{handle} asks you to approve: {action} {target}"),
+            format!("/t/{id}"),
+            at,
+        ));
+    }
     out.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.key.cmp(&b.key)));
     Ok(out)
 }
@@ -162,6 +187,7 @@ impl Store {
     /// The critical conditions now, newest first, each marked seen or new.
     pub fn notifications(&self, now: i64) -> Result<Vec<Notification>> {
         let conn = self.conn();
+        crate::messaging::expire_approvals(&conn, now)?;
         let mut items = collect(&conn, now)?;
         let seen = seen_keys(&conn)?;
         for i in &mut items {

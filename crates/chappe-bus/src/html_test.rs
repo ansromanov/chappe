@@ -954,12 +954,48 @@ fn the_page_of_a_thread_shows_its_state_and_a_composer_only_while_it_is_open() {
         replies: vec![],
         state,
     };
-    let open = thread_page(&nav(), &thread(ThreadState::Open), 10);
+    let open = thread_page(&nav(), &thread(ThreadState::Open), None, 10);
     assert!(
         open.contains(r#"action="/t/7/reply""#) && open.contains(r#"name="state" value="closed""#)
     );
     assert!(open.contains(r#"name="state" value="archived""#));
-    let closed = thread_page(&nav(), &thread(ThreadState::Closed), 10);
+    let closed = thread_page(&nav(), &thread(ThreadState::Closed), None, 10);
     assert!(!closed.contains(r#"action="/t/7/reply""#));
     assert!(closed.contains("closed") && closed.contains(r#"name="state" value="open""#));
+}
+
+#[test]
+fn the_card_of_an_approval_has_two_buttons_while_it_waits_and_the_outcome_after() {
+    use crate::messaging::{Approval, ApprovalState, Thread, ThreadState};
+    let thread = Thread {
+        root: msg(7, "dev-1", "Approval needed for: merge", 0),
+        replies: vec![],
+        state: ThreadState::Open,
+    };
+    let mut a = Approval {
+        id: 7,
+        handle: "dev-1".into(),
+        project: "demo".into(),
+        action: "merge".into(),
+        target: "o/r#7 <b>".into(),
+        head: Some("abc".into()),
+        state: ApprovalState::Pending,
+        created_at: 0,
+        expires_at: 3600,
+    };
+    let out = thread_page(&nav(), &thread, Some(&a), 60);
+    assert!(out.contains(r#"action="/t/7/decide""#), "{out}");
+    assert!(
+        out.contains(r#"name="decision" value="approve""#)
+            && out.contains(r#"name="decision" value="deny""#)
+    );
+    assert!(
+        out.contains("merge o/r#7 &lt;b&gt; at abc") && out.contains("chappe executes nothing")
+    );
+    a.state = ApprovalState::Approved;
+    let done = thread_page(&nav(), &thread, Some(&a), 60);
+    assert!(
+        !done.contains("/decide") && done.contains("approved."),
+        "{done}"
+    );
 }

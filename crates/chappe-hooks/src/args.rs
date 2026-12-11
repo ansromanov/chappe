@@ -43,6 +43,13 @@ and no way to greet, thank, acknowledge or report progress. Add --handle HANDLE
       and reason.
   owner --what TEXT --why TEXT --expect TEXT
       You are blocked on a decision or permission only the owner can give.
+  approve --action ACTION --target TEXT --why TEXT [--head SHA] [--by 30m] [--topic NAME]
+      You are about to do something sensitive and want the owner's yes first. ACTION is one
+      of merge, release, deploy, delete, settings, spend, force-push, other; TARGET is a
+      pull request OWNER/REPO#N, a branch or a name; --head binds the yes to a commit.
+      The owner decides on the page; the answer comes in your inbox. It holds for that
+      action, target and commit only, once. No answer in time (default 1h) is a denial.
+      Two requests may wait at once.
   inbox
       What is waiting for you, in one block. At most once in five minutes.
 
@@ -83,6 +90,9 @@ pub struct Message {
     pub pull: Option<String>,
     pub head: Option<String>,
     pub reason: Option<String>,
+    /// `approve` only: what to approve and of what (`--head` is the commit it is bound to).
+    pub action: Option<String>,
+    pub target: Option<String>,
     /// `ask` only: really send, after looking.
     pub send: bool,
     /// `ask` only: the answer may wake the sender, if it is idle by then.
@@ -90,7 +100,7 @@ pub struct Message {
 }
 
 /// The kinds of message there are: a closed list.
-pub const KINDS: [&str; 5] = ["announce", "ask", "answer", "notice", "owner"];
+pub const KINDS: [&str; 6] = ["announce", "ask", "answer", "notice", "owner", "approve"];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
@@ -224,6 +234,8 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             pull: take(&mut pairs, "pull")?,
             head: take(&mut pairs, "head")?,
             reason: take(&mut pairs, "reason")?,
+            action: take(&mut pairs, "action")?,
+            target: take(&mut pairs, "target")?,
             send: take(&mut pairs, "send")?.is_some(),
             wait: take(&mut pairs, "wait")?.is_some(),
         }),
@@ -411,8 +423,25 @@ mod tests {
     }
 
     #[test]
+    fn an_approval_request_names_the_action_the_target_and_the_commit() {
+        let Ok(Command::Message(m)) = parse_str(
+            "approve --action merge --target acme/app#7 --why green --head 0123abcd --by 30m",
+        ) else {
+            panic!("not a message")
+        };
+        assert_eq!(m.kind, "approve");
+        assert_eq!(
+            (m.action.as_deref(), m.target.as_deref(), m.head.as_deref()),
+            (Some("merge"), Some("acme/app#7"), Some("0123abcd"))
+        );
+    }
+
+    #[test]
     fn the_kinds_are_the_closed_list_of_the_design() {
-        assert_eq!(KINDS, ["announce", "ask", "answer", "notice", "owner"]);
+        assert_eq!(
+            KINDS,
+            ["announce", "ask", "answer", "notice", "owner", "approve"]
+        );
     }
 
     #[test]
