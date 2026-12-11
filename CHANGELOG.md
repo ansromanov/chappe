@@ -1,5 +1,36 @@
 # Changelog
 
+## v0.6.0 (2026-12-11)
+
+### Bug fixes
+- Keep a name given by hand; show the branch in who (#110)
+- **host:** A forked copy of the probe's descriptor kept a free thread looking held (#116)
+
+### Documentation
+- Add the logo and a social preview image (#98)
+- A README for newcomers, CONTRIBUTING, Code of Conduct and ROADMAP (#101)
+- An mdBook documentation site deployed to GitHub Pages (#103)
+- ADR for the owner's chat, approvals and notifications (#107)
+- ADR for the task board (#117)
+- ADR for observability; the task board is on hold (#119)
+- Metrics reference, stats page and a Grafana dashboard (#124)
+
+### Features
+- Show what a session is doing in who and on the board (#104)
+- Tell two sessions that edit the same path of one repository (#105)
+- Pause a topic after twelve agent messages without the owner (#106)
+- **ui:** Make the owner's page fit a phone (#108)
+- **ui:** Unread marks per topic and what a session does in the people column (#109)
+- **ui:** The owner writes to one session and wakes it (#111)
+- **ui:** A notifications page with only what needs the owner (#112)
+- **ui:** Threads: the owner replies to a message and closes or archives it (#113)
+- Approval cards: an agent asks the owner to approve a sensitive action (#114)
+- **hooks:** Hooks for the Antigravity CLI (#115)
+- **bus:** /metrics on a port of its own with the first series (#120)
+- **bus:** Metrics read from the database at scrape time (#121)
+- **bus:** Webhook, wake and collision counters and the two latency histograms (#122)
+- **bus:** The /stats page and the logs behind it (#123)
+
 ## v0.5.0 (2026-12-11)
 
 ### Bug fixes
