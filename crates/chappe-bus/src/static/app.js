@@ -41,8 +41,9 @@
     set: (k, v) => { try { window.localStorage.setItem('fold:' + k, v); } catch (_) { /* storage off or full */ } },
   };
   // Opening or closing from the script is not the viewer's choice: mark it so it is not saved.
+  // The flag holds the state the script set; a toggle that arrives in that state is the script's.
   const setOpen = (d, open) => {
-    if (d.open !== open) { d.dataset.auto = '1'; d.open = open; }
+    if (d.open !== open) { d.dataset.auto = open ? '1' : '0'; d.open = open; }
   };
   const restoreFolds = (root) => {
     if (!root) return;
@@ -55,7 +56,11 @@
   document.addEventListener('toggle', (e) => {
     const d = e.target;
     if (!d.dataset || !d.dataset.fold) return;
-    if (d.dataset.auto) { delete d.dataset.auto; return; }
+    if (d.dataset.auto !== undefined) {
+      const mine = d.dataset.auto === (d.open ? '1' : '0');
+      delete d.dataset.auto;
+      if (mine) return;
+    }
     saved.set(d.dataset.fold, d.open ? '1' : '0');
   }, true);
   const applyFilter = () => {
