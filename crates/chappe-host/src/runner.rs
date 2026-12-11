@@ -136,6 +136,8 @@ mod tests {
         assert_eq!(r.stdout, "$(echo injected) ; &&\n");
     }
 
+    // `sh` reports its directory as a POSIX path (`/d/a/...`) on Windows.
+    #[cfg(unix)]
     #[test]
     fn working_directory_and_environment_are_set() {
         let dir = std::env::temp_dir();
