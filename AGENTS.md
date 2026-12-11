@@ -66,7 +66,7 @@ something cannot be tested.
 - Files stay at or below 800 production lines (`scripts/check-file-size.py`). Split the module; never raise
   the limit or add to `scripts/file-size-baseline.txt` (it can only shrink).
 - Update the documentation in the same pull request as the behaviour: README.md and `docs/`.
-- Releases are automatic except the decision to publish: after every merge to `main`, `release-pr.yml`
+- Releases are automatic except the decision to publish: once a day and on demand (never on every push), `release-pr.yml`
   keeps the pull request `chore(release): vX.Y.Z` up to date (the version and the notes come from the
   Conventional Commits). The owner merges it to publish. Never bump the version or write release notes by hand.
   See [RELEASING.md](RELEASING.md).
