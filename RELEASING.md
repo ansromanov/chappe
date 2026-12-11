@@ -2,7 +2,9 @@
 
 Releases are automatic except the decision to publish.
 
-1. After every merge to `main`, `.github/workflows/release-pr.yml` runs `scripts/release-pr.sh`.
+1. Once a day (03:00 UTC) and on demand, `.github/workflows/release-pr.yml` runs `scripts/release-pr.sh`;
+   it does not run on every push. An agent dispatches it by hand (`gh workflow run release-pr.yml`,
+   with `-f dry_run=true` to only print the plan) only when a release is due, and says why.
    It takes the next version from the Conventional Commits since the last tag (`feat` bumps the
    minor version, `fix` and `perf` the patch version; while the version is `0.x` a breaking change
    bumps the minor version too), writes it with `scripts/set-version.sh`, adds the new section to
