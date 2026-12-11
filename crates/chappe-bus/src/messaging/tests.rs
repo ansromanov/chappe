@@ -1392,3 +1392,55 @@ fn the_reply_instruction_of_an_ask_is_a_sentence_apart_from_the_deadline() {
         "{no_deadline}"
     );
 }
+
+fn delivery_states(s: &Store) -> Vec<String> {
+    let conn = s.conn();
+    let mut stmt = conn
+        .prepare("SELECT state FROM deliveries ORDER BY message_id, handle")
+        .unwrap();
+    stmt.query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|x| x.unwrap())
+        .collect()
+}
+
+#[test]
+fn the_sweep_expires_what_nobody_will_ever_read() {
+    let w = world();
+    // The receiver never comes back: nothing reads its inbox.
+    w.s.send(
+        &gm(),
+        Outgoing {
+            by: some("1m"),
+            ..ask(&w.browser, "@audio", "urgent")
+        },
+        T0 + 1,
+    )
+    .unwrap();
+    assert_eq!(w.s.sweep_queue(T0 + 10).unwrap(), 0, "nothing is due yet");
+    assert_eq!(w.s.sweep_queue(T0 + 1 + 61).unwrap(), 1, "the ask ran out");
+    assert_eq!(delivery_states(&w.s), vec!["expired"]);
+    // A message that waited a day.
+    w.s.send(&gm(), announce(&w.browser, "old"), T0 + 100)
+        .unwrap();
+    assert_eq!(w.s.sweep_queue(T0 + 200).unwrap(), 0);
+    let n = delivery_states(&w.s).len() - 1;
+    assert_eq!(w.s.sweep_queue(T0 + 100 + 86_401).unwrap(), n);
+    assert!(delivery_states(&w.s).iter().all(|st| st == "expired"));
+}
+
+#[test]
+fn the_sweep_returns_a_lost_handover_to_the_queue() {
+    let w = world();
+    w.s.send(&gm(), ask(&w.browser, "@audio", "x"), T0 + 1)
+        .unwrap();
+    w.s.conn()
+        .execute(
+            "UPDATE deliveries SET state = 'handed', handed_at = ?1",
+            [T0 + 5],
+        )
+        .unwrap();
+    assert_eq!(w.s.sweep_queue(T0 + 5 + 60).unwrap(), 0, "within the lease");
+    assert_eq!(w.s.sweep_queue(T0 + 5 + HAND_LEASE).unwrap(), 1);
+    assert_eq!(delivery_states(&w.s), vec!["queued"]);
+}
