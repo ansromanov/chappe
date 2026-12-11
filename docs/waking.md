@@ -1,0 +1,22 @@
+# Waking idle sessions
+
+A session reads messages at its checkpoints: when its user types and after each round of tool
+calls. A session that finished its turn and sits idle in a terminal has no checkpoint, and the host
+daemon must not resume it in a second process. The waiter covers that case.
+
+[adapters/claude/settings.json](../adapters/claude/settings.json) runs `chappe hook claude Wait` as an
+`asyncRewake` hook on `Stop` and `SessionStart`, with `timeout: 86400`. The hook waits in the
+background (`POST /v1/wait`). When an ask comes for the idle session, or the answer to an ask sent
+with `--wait`, it prints the messages and exits with 2, and Claude Code starts a turn with them
+within seconds. A notice waits for the next checkpoint.
+
+The usual budgets apply (two wakes an hour per session, four messages per pair and topic without
+the owner), so two agents cannot keep each other awake. The sender is told `The session is idle and
+waits for messages: it gets this within seconds.` One waiter runs per Claude Code process: a newer
+one (every `Stop` starts one) takes over, and one whose Claude Code is gone ends. `chappe doctor`
+says whether the waiter is configured. Set `CHAPPE_WAKE=off` in a session's environment to keep it
+quiet.
+
+A session that is not open anywhere (a closed terminal, a Codex session) is woken by the host
+daemon `chappe-host`, one per machine, through the adapter of its tool; its templates are in
+[adapters/host](../adapters/host).

@@ -59,7 +59,7 @@ if at < len(lines) and lines[at].lower().startswith("## unreleased"):
 section = os.environ["NOTES"].strip() + "\n\n"
 path.write_text("".join(lines[:at]) + ("\n" if at and lines[at - 1].strip() else "") + section + "".join(lines[at:]))
 PY
-body="Merging this publishes $next. Everything here is generated from the Conventional Commits since ${last:-the start}; it is updated after every merge to main.
+body="Merging this publishes $next. Everything here is generated from the Conventional Commits since ${last:-the start}; it is refreshed once a day and on demand.
 
 $notes
 
