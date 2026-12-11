@@ -1,6 +1,7 @@
 //! chappe-bus: a message log with rules, the registry of agent sessions, and the
 //! owner's page. Design: `docs/architecture/agent-coordination.md`.
 
+mod access_log;
 pub mod api;
 pub mod auth;
 pub mod chat;
