@@ -107,8 +107,13 @@ fn read(conn: &Connection, now: i64) -> rusqlite::Result<String> {
         emit(&mut out, name, &grouped(conn, sql, 1)?);
     }
     // Sessions: the state is the one the page shows, so it is computed, not stored.
-    let sessions = crate::registry::live_sessions(conn, Filter::default(), now)
-        .map_err(|_| rusqlite::Error::InvalidQuery)?;
+    let sessions = match crate::registry::live_sessions(conn, Filter::default(), now) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("chappe-bus: metrics: sessions: {e}");
+            Vec::new()
+        }
+    };
     let mut counts: std::collections::BTreeMap<(String, String), i64> = Default::default();
     for s in &sessions {
         *counts
