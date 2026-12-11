@@ -121,4 +121,3 @@ async fn wait_for_signal() {
         std::future::pending::<()>().await;
     }
 }
-}
