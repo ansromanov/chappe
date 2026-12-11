@@ -404,6 +404,8 @@ pub struct Store {
     conn: Mutex<Connection>,
     /// Tools whose tokens may register a `steward` session (`CHAPPE_STEWARD_TOOLS`).
     steward_tools: Vec<String>,
+    /// What is counted in the process (see `metrics.rs`).
+    metrics: std::sync::Arc<crate::metrics::Metrics>,
 }
 
 pub fn now() -> i64 {
@@ -431,7 +433,12 @@ impl Store {
         Ok(Store {
             conn: Mutex::new(conn),
             steward_tools: Vec::new(),
+            metrics: std::sync::Arc::new(crate::metrics::Metrics::new()),
         })
+    }
+
+    pub fn metrics(&self) -> &std::sync::Arc<crate::metrics::Metrics> {
+        &self.metrics
     }
 
     /// Sets the tools that may register a steward. Steward sessions of a tool that

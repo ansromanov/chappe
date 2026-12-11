@@ -22,6 +22,9 @@ pub struct Config {
     /// Tools whose tokens may register a `steward` session, a bot that follows
     /// pull requests (`CHAPPE_STEWARD_TOOLS=lineworker`). Empty: nobody can.
     pub steward_tools: Vec<String>,
+    /// Where `/metrics` is served (`CHAPPE_METRICS_LISTEN`), a port of its own that the ingress
+    /// does not point at. Unset: no metrics are served.
+    pub metrics_listen: Option<SocketAddr>,
 }
 
 impl Config {
@@ -45,6 +48,14 @@ impl Config {
             webhook_secret: webhook_secret(&get)?,
             forge_url: get("CHAPPE_FORGE_URL").filter(|u| !u.trim().is_empty()),
             steward_tools: parse_tools(&get("CHAPPE_STEWARD_TOOLS").unwrap_or_default())?,
+            metrics_listen: match get("CHAPPE_METRICS_LISTEN").filter(|v| !v.trim().is_empty()) {
+                None => None,
+                Some(v) => Some(
+                    v.trim()
+                        .parse()
+                        .map_err(|e| format!("CHAPPE_METRICS_LISTEN {v:?}: {e}"))?,
+                ),
+            },
         })
     }
 }
@@ -125,6 +136,23 @@ mod tests {
         assert!(c.tokens_dir.is_none());
         assert!(c.webhook_secret.is_none(), "the webhook is off by default");
         assert!(c.steward_tools.is_empty(), "nobody is a steward by default");
+    }
+
+    #[test]
+    fn metrics_have_a_port_of_their_own_and_are_off_without_it() {
+        assert!(config(&[]).unwrap().metrics_listen.is_none());
+        assert!(
+            config(&[("CHAPPE_METRICS_LISTEN", " ")])
+                .unwrap()
+                .metrics_listen
+                .is_none()
+        );
+        let c = config(&[("CHAPPE_METRICS_LISTEN", "0.0.0.0:9090")]).unwrap();
+        assert_eq!(c.metrics_listen.unwrap().to_string(), "0.0.0.0:9090");
+        let bad = config(&[("CHAPPE_METRICS_LISTEN", "nine thousand")])
+            .err()
+            .unwrap();
+        assert!(bad.contains("CHAPPE_METRICS_LISTEN"), "{bad}");
     }
 
     #[test]

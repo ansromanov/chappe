@@ -76,6 +76,16 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             "off"
         },
     );
+    if let Some(addr) = config.metrics_listen {
+        let scraper = TcpListener::bind(addr).await?;
+        eprintln!("chappe-bus: metrics on {addr} (/metrics only; keep this port off the ingress)");
+        let router = chappe_bus::metrics::router(state.clone());
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(scraper, router).await {
+                eprintln!("chappe-bus: metrics listener: {e}");
+            }
+        });
+    }
     tokio::spawn(digests(state.clone()));
     serve_web(listener, state, async move {
         wait_for_signal().await;
