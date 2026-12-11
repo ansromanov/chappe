@@ -305,6 +305,8 @@ impl Store {
             let outcome = outcome_label(&finish);
             self.metrics()
                 .inc("chappe_wake_outcomes_total", &[("outcome", outcome)]);
+            // Fine on SQLite, where a failed statement leaves the transaction usable. On
+            // PostgreSQL it would abort it: the backend must make this one fatal or isolate it.
             if let Err(e) = tx.log_wake(&session.machine, outcome, now) {
                 eprintln!("chappe-bus: wake log: {e}");
             }
