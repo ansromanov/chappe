@@ -413,7 +413,7 @@ async fn list_topics(
     Query(q): Query<TopicsQuery>,
 ) -> Result<Json<Vec<TopicView>>, ApiError> {
     let mut out = Vec::new();
-    for project in state.store.nav()? {
+    for project in state.store.nav()?.projects {
         if q.project.as_deref().is_some_and(|p| p != project.name) {
             continue;
         }

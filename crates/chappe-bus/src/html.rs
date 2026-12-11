@@ -7,7 +7,7 @@
 
 use std::fmt::Write;
 
-use crate::chat::{AskState, Message, ProjectNav, TopicInfo};
+use crate::chat::{AskState, Message, Nav, TopicInfo};
 use crate::message::{
     FORGE, GENERAL, MAX_TEXT_CHARS, MAX_TOPIC_CHARS, OWNER, day_of, format_date, format_hm, iso_utc,
 };
@@ -132,9 +132,19 @@ fn avatar_class(sender: &str) -> String {
 }
 
 /// The topics of the projects, for the sidebar. `current` is the open topic.
-pub fn nav_fragment(nav: &[ProjectNav], current: Option<(&str, &str)>) -> String {
-    let mut out = String::new();
-    for project in nav {
+pub fn nav_fragment(nav: &Nav, current: Option<(&str, &str)>) -> String {
+    let mut out = format!(
+        r#"<a class="board-link" href="/notifications">🔔 Notifications{}</a>"#,
+        if nav.unseen > 0 {
+            format!(
+                r#" <span class="unread" title="{n} new">{n}</span>"#,
+                n = nav.unseen
+            )
+        } else {
+            String::new()
+        }
+    );
+    for project in nav.iter() {
         let unread: i64 = project.topics.iter().map(|t| t.unread).sum();
         let _ = write!(
             out,
@@ -560,7 +570,7 @@ fn leases_fragment(leases: &[Lease]) -> String {
 /// The frame of every page: the sidebar and the main area.
 fn shell(
     title: &str,
-    nav: &[ProjectNav],
+    nav: &Nav,
     current: Option<(&str, &str)>,
     main_attrs: &str,
     main: &str,
@@ -598,7 +608,7 @@ fn shell(
 }
 
 pub fn board_page(
-    nav: &[ProjectNav],
+    nav: &Nav,
     sessions: &[Session],
     leases: &[Lease],
     claims: &[Claim],
@@ -615,7 +625,7 @@ pub fn board_page(
 }
 
 pub fn topic_page(
-    nav: &[ProjectNav],
+    nav: &Nav,
     project: &str,
     topic: &TopicInfo,
     messages: &[Message],
@@ -676,7 +686,7 @@ fn wake_note(outcome: &str) -> Option<&'static str> {
 
 /// The conversation of the owner with one session, and a composer for free text to it.
 pub fn dm_page(
-    nav: &[ProjectNav],
+    nav: &Nav,
     session: &Session,
     messages: &[Message],
     woke: Option<&str>,
@@ -718,7 +728,37 @@ pub fn dm_page(
     )
 }
 
-pub fn error_page(nav: &[ProjectNav], title: &str, reason: &str, back: &str) -> String {
+/// The list of what needs the owner. `items` are as the store lists them, before they are marked seen.
+pub fn notifications_page(
+    nav: &Nav,
+    items: &[crate::notifications::Notification],
+    now: i64,
+) -> String {
+    let list = if items.is_empty() {
+        r#"<p class="empty">Nothing needs you now.</p>"#.to_string()
+    } else {
+        let mut out = String::from(r#"<ul class="notes">"#);
+        for n in items {
+            let _ = write!(
+                out,
+                r#"<li class="{class}"><a href="{link}">{text}</a> <time>{ago}</time></li>"#,
+                class = if n.seen { "seen" } else { "new" },
+                link = escape(&n.link),
+                text = escape(&n.text),
+                ago = format_ago(now - n.at),
+            );
+        }
+        out.push_str("</ul>");
+        out
+    };
+    let main = format!(
+        r#"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><h1>Notifications</h1><span class="about">only what needs you</span></div></header>
+<div class="scroll">{list}</div>"#
+    );
+    shell("Notifications — chappe-bus", nav, None, "", &main)
+}
+
+pub fn error_page(nav: &Nav, title: &str, reason: &str, back: &str) -> String {
     let main = format!(
         r#"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><h1>{}</h1></div></header><div class="scroll"><p>{}</p><p><a href="{}">Back</a></p></div>"#,
         escape(title),

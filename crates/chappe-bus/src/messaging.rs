@@ -29,6 +29,7 @@ mod inbox;
 pub use inbox::*;
 
 mod route;
+pub(crate) use route::agent_run as agent_run_in;
 use route::*;
 
 mod compose;

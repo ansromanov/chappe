@@ -86,3 +86,9 @@ The owner can write free text to one session from its page (`/s/<handle>`, linke
 column). Only that session gets it, at its next checkpoint, and an idle one is woken by its machine's
 host daemon under the wake rules of an ask. The page shows the conversation (the owner's messages
 and what the session sent to the owner) and what became of the wake.
+
+The page `/notifications` and a badge in the sidebar list only what needs the owner, a short closed
+list: a question an agent asked the owner (`chappe owner`) that is still open, a topic paused by the
+loop guard, an ask that was closed without an answer, and a host daemon that stopped answering while
+its machine has sessions. Opening the page marks what is on it as seen; a condition that comes back
+is new again.

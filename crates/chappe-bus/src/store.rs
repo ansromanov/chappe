@@ -291,6 +291,10 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (project, topic)
     ) STRICT;
 ",
+    "
+    -- The conditions on the owner's notification list that the owner has seen.
+    CREATE TABLE owner_seen (key TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT;
+",
 ];
 
 /// `last_used_at` is refreshed at most this often, so polling does not write.

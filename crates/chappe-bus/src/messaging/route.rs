@@ -437,7 +437,7 @@ pub(super) fn check_budgets(
 }
 
 /// Messages of agents (not stewards) in a topic since the last message of the owner.
-pub(super) fn agent_run(conn: &Connection, project: &str, topic: &str) -> rusqlite::Result<i64> {
+pub(crate) fn agent_run(conn: &Connection, project: &str, topic: &str) -> rusqlite::Result<i64> {
     count(
         conn,
         "SELECT COUNT(*) FROM messages
