@@ -101,6 +101,7 @@ async fn digests(state: chappe_bus::web::Shared) {
     }
 }
 
+#[cfg(unix)]
 async fn wait_for_signal() {
     use tokio::signal::unix::{SignalKind, signal};
     let (Ok(mut term), Ok(mut int)) = (
@@ -111,4 +112,12 @@ async fn wait_for_signal() {
         return std::future::pending().await;
     };
     tokio::select! { _ = term.recv() => {}, _ = int.recv() => {} }
+}
+
+#[cfg(not(unix))]
+async fn wait_for_signal() {
+    // Ctrl-C (and Ctrl-Break) is all a console process gets on Windows.
+    if tokio::signal::ctrl_c().await.is_err() {
+        std::future::pending::<()>().await;
+    }
 }
