@@ -1,7 +1,7 @@
 //! The contract suite: one set of tests, run against every backend, the fake included.
 //! A test body is written once with `contract_tests!`, which instantiates it per backend.
-//! Each area that moves behind a trait adds its tests here. The coverage check (a test that
-//! fails for a trait method that no test exercises) must be added with the first trait.
+//! Each area that moves behind a trait adds its tests in a submodule here, with a coverage
+//! check: a test that fails for a trait method that no test exercises.
 
 use super::Sqlite;
 use super::fake::Fake;
@@ -57,3 +57,5 @@ fn the_store_runs_atomic_over_sqlite() {
     let store = Store::open_in_memory().unwrap();
     assert_eq!(store.atomic(|_| Ok(1)).unwrap(), 1);
 }
+
+mod registry;

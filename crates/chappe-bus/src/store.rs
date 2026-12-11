@@ -9,11 +9,11 @@ use std::path::Path;
 use std::sync::MutexGuard;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::Connection;
 
 #[cfg(test)]
 use crate::storage::MIGRATIONS;
-use crate::storage::Sqlite;
+use crate::storage::{RegistryStore, Sqlite, StoredToken};
 
 use crate::message::Invalid;
 
@@ -136,24 +136,12 @@ impl Store {
     /// Sets the tools that may register a steward. Steward sessions of a tool that
     /// is no longer listed end now.
     pub fn set_steward_tools(&mut self, tools: &[String], now: i64) -> Result<()> {
-        {
-            let mut conn = self.conn();
-            let tx = conn.transaction()?;
-            let mut stmt = tx.prepare(
-                "SELECT DISTINCT tool FROM sessions WHERE steward = 1 AND left_at IS NULL",
-            )?;
-            let present: Vec<String> = stmt
-                .query_map([], |r| r.get(0))?
-                .collect::<std::result::Result<_, _>>()?;
-            drop(stmt);
-            for tool in present.iter().filter(|t| !tools.contains(t)) {
-                tx.execute(
-                    "UPDATE sessions SET left_at = ?2 WHERE steward = 1 AND left_at IS NULL AND tool = ?1",
-                    params![tool, now],
-                )?;
+        self.atomic(|tx| {
+            for tool in dropped_steward_tools(tx.live_steward_tools()?, tools) {
+                tx.end_stewards_of_tool(&tool, now)?;
             }
-            tx.commit()?;
-        }
+            Ok(())
+        })?;
         self.steward_tools = tools.to_vec();
         Ok(())
     }
@@ -161,6 +149,11 @@ impl Store {
     /// Whether tokens of `tool` may register a steward session.
     pub fn is_steward_tool(&self, tool: &str) -> bool {
         self.steward_tools.iter().any(|t| t == tool)
+    }
+
+    /// Sessions and tokens, each call its own transaction.
+    pub(crate) fn registry(&self) -> &dyn RegistryStore {
+        &self.db
     }
 
     /// The raw connection. Transitional: each area moves behind a storage trait and
@@ -186,85 +179,83 @@ impl Store {
     /// Makes the table equal to `entries`: adds new names, replaces the hash of
     /// a name whose token changed, removes names that are gone.
     pub fn sync_tokens(&self, entries: &[TokenEntry]) -> Result<TokenSync> {
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        let mut sync = TokenSync::default();
         let ts = now();
-        {
-            let mut existing = tx.prepare("SELECT token_hash FROM tokens WHERE name = ?1")?;
-            let mut upsert = tx.prepare(
-                "INSERT INTO tokens (name, machine, tool, token_hash, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (name) DO UPDATE SET
-                     machine = excluded.machine, tool = excluded.tool,
-                     token_hash = excluded.token_hash, created_at = excluded.created_at",
-            )?;
-            for e in entries {
-                let old: Option<Vec<u8>> =
-                    existing.query_row([&e.name], |r| r.get(0)).optional()?;
-                match old {
-                    Some(h) if h == e.hash => continue,
-                    Some(_) => sync.rotated += 1,
-                    None => sync.added += 1,
-                }
-                // A rotated token may collide with another name's old hash
-                // until that name is processed, so free the hash first.
-                tx.execute(
-                    "DELETE FROM tokens WHERE token_hash = ?1 AND name <> ?2",
-                    params![e.hash.as_slice(), e.name],
-                )?;
-                upsert.execute(params![e.name, e.machine, e.tool, e.hash.as_slice(), ts])?;
+        self.atomic(|tx| {
+            let plan = plan_tokens(&tx.stored_tokens()?, entries);
+            for entry in &plan.replace {
+                tx.replace_token(entry, ts)?;
             }
-        }
-        let keep: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
-        let current: Vec<String> = {
-            let mut stmt = tx.prepare("SELECT name FROM tokens")?;
-            stmt.query_map([], |r| r.get(0))?
-                .collect::<std::result::Result<_, _>>()?
-        };
-        for name in current.iter().filter(|n| !keep.contains(&n.as_str())) {
-            // A steward session lives as long as its token: it ends with it.
-            tx.execute(
-                "UPDATE sessions SET left_at = ?2 WHERE steward = 1 AND left_at IS NULL
-                   AND (machine, tool) = (SELECT machine, tool FROM tokens WHERE name = ?1)",
-                params![name, ts],
-            )?;
-            tx.execute("DELETE FROM tokens WHERE name = ?1", [name])?;
-            sync.removed += 1;
-        }
-        tx.commit()?;
-        Ok(sync)
+            for name in &plan.remove {
+                // A steward session lives as long as its token: it ends with it.
+                tx.remove_token(name, ts)?;
+            }
+            Ok(plan.sync)
+        })
     }
 
     /// Who owns this token hash, if anyone. Notes the use.
     pub fn authenticate(&self, hash: &[u8; 32]) -> Result<Option<Agent>> {
-        let conn = self.conn();
-        let found = conn
-            .query_row(
-                "SELECT name, machine, tool FROM tokens WHERE token_hash = ?1",
-                [hash.as_slice()],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        Agent {
-                            machine: r.get(1)?,
-                            tool: r.get(2)?,
-                        },
-                    ))
-                },
-            )
-            .optional()?;
-        let Some((name, agent)) = found else {
-            return Ok(None);
-        };
-        let ts = now();
-        conn.execute(
-            "UPDATE tokens SET last_used_at = ?2
-             WHERE name = ?1 AND (last_used_at IS NULL OR last_used_at <= ?3)",
-            params![name, ts, ts - LAST_USED_GRANULARITY_SECS],
-        )?;
-        Ok(Some(agent))
+        self.atomic(|tx| {
+            let Some((name, agent)) = tx.token_owner(hash)? else {
+                return Ok(None);
+            };
+            let ts = now();
+            tx.touch_token(&name, ts, ts - LAST_USED_GRANULARITY_SECS)?;
+            Ok(Some(agent))
+        })
     }
+}
+
+/// What [`Store::sync_tokens`] changes, in order.
+#[derive(Debug)]
+struct TokenPlan<'a> {
+    /// Stored in this order; storing one drops any other name holding its hash.
+    replace: Vec<&'a TokenEntry>,
+    /// Names that are gone.
+    remove: Vec<String>,
+    sync: TokenSync,
+}
+
+/// Compares `entries` with what is stored. Storing an entry frees its hash from any other
+/// name first, so the plan follows the stored list as it changes on the way.
+fn plan_tokens<'a>(stored: &[StoredToken], entries: &'a [TokenEntry]) -> TokenPlan<'a> {
+    let mut hashes: Vec<(String, Vec<u8>)> = stored
+        .iter()
+        .map(|t| (t.name.clone(), t.hash.clone()))
+        .collect();
+    let mut plan = TokenPlan {
+        replace: Vec::new(),
+        remove: Vec::new(),
+        sync: TokenSync::default(),
+    };
+    for e in entries {
+        match hashes.iter().find(|(name, _)| *name == e.name) {
+            Some((_, h)) if *h == e.hash => continue,
+            Some(_) => plan.sync.rotated += 1,
+            None => plan.sync.added += 1,
+        }
+        hashes.retain(|(name, h)| *name == e.name || *h != e.hash);
+        match hashes.iter_mut().find(|(name, _)| *name == e.name) {
+            Some((_, h)) => *h = e.hash.to_vec(),
+            None => hashes.push((e.name.clone(), e.hash.to_vec())),
+        }
+        plan.replace.push(e);
+    }
+    for (name, _) in hashes {
+        if !entries.iter().any(|e| e.name == name) {
+            plan.remove.push(name);
+            plan.sync.removed += 1;
+        }
+    }
+    plan
+}
+
+/// The tools of live steward sessions (`present`) that are not `listed` any more.
+fn dropped_steward_tools(present: Vec<String>, listed: &[String]) -> Vec<String> {
+    present
+        .into_iter()
+        .filter(|t| !listed.contains(t))
+        .collect()
 }
 
 #[cfg(test)]

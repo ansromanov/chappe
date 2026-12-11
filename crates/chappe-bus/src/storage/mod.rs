@@ -7,16 +7,21 @@
 //! included) must pass.
 
 pub mod fake;
+pub mod registry;
 mod sqlite;
 
 #[cfg(test)]
 mod contract;
 
+pub use registry::{RegistryStore, StoredToken};
 #[cfg(test)]
 pub(crate) use sqlite::MIGRATIONS;
+/// The SQL of the registry area, for the modules that still query a connection.
+/// Transitional: removed when the last such caller moves behind its trait.
+pub(crate) use sqlite::registry as sqlite_registry;
 pub use sqlite::{Sqlite, SqliteTx};
 
 /// Everything a transaction can do: a supertrait of the area traits. It grows with
 /// each area that moves behind a trait. [`crate::store::Store::atomic`] hands it to the
 /// closure it runs.
-pub trait Tx {}
+pub trait Tx: RegistryStore {}

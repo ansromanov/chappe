@@ -10,11 +10,11 @@ use std::collections::hash_map::RandomState;
 use std::fmt;
 use std::hash::{BuildHasher, Hasher};
 
-use rusqlite::{OptionalExtension, Row, params};
 use serde::Deserialize;
 
 use crate::message::looks_like_secret;
-use crate::store::{Agent, Store, StoreError};
+use crate::storage::{Tx, sqlite_registry};
+use crate::store::{Agent, Result as StoreResult, Store, StoreError};
 
 /// A signal this recent makes a session `active`.
 pub const ACTIVE_WINDOW_SECS: i64 = 10 * 60;
@@ -188,6 +188,12 @@ impl From<rusqlite::Error> for SessionError {
     }
 }
 
+impl From<StoreError> for SessionError {
+    fn from(e: StoreError) -> Self {
+        SessionError::Store(e)
+    }
+}
+
 pub type Result<T> = std::result::Result<T, SessionError>;
 
 fn invalid<T>(why: impl Into<String>) -> Result<T> {
@@ -281,38 +287,6 @@ fn short_id(extra: usize) -> String {
     )
 }
 
-const COLUMNS: &str = "handle, machine, tool, roles, project, issue, branch, worktree, session_id, transcript, registered_at, last_seen, left_at, name, process_gone_at, steward, activity_tool, activity_command, activity_files, activity_at, activity_repo, activity_root";
-
-fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
-    let roles: String = row.get(3)?;
-    Ok(Session {
-        handle: row.get(0)?,
-        machine: row.get(1)?,
-        tool: row.get(2)?,
-        roles: roles.split(',').map(str::to_string).collect(),
-        project: row.get(4)?,
-        issue: row.get(5)?,
-        branch: row.get(6)?,
-        worktree: row.get(7)?,
-        session_id: row.get(8)?,
-        transcript: row.get(9)?,
-        registered_at: row.get(10)?,
-        last_seen: row.get(11)?,
-        left_at: row.get(12)?,
-        name: row.get(13)?,
-        process_gone_at: row.get(14)?,
-        steward: row.get(15)?,
-        activity: crate::activity::from_columns(
-            row.get(16)?,
-            row.get(17)?,
-            row.get(18)?,
-            row.get(19)?,
-            row.get(20)?,
-            row.get(21)?,
-        ),
-    })
-}
-
 /// Which sessions `who` lists.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Filter<'a> {
@@ -325,222 +299,46 @@ pub struct Filter<'a> {
     pub include_stewards: bool,
 }
 
-impl Store {
-    /// Registers a session for `agent`. A session that registers again with a
-    /// `session_id` it already registered under (a tool firing its start hook
-    /// twice) gets its record back, updated, not a second one.
-    pub fn register(&self, agent: &Agent, new: NewSession, now: i64) -> Result<Session> {
-        let new = new.clean()?;
-        let steward = new.roles.iter().any(|r| r == STEWARD);
-        if steward && !self.is_steward_tool(&agent.tool) {
-            return Err(SessionError::NotAllowed(format!(
-                "the role steward is only for the tools listed in CHAPPE_STEWARD_TOOLS; {} is not",
-                agent.tool
-            )));
+/// The first handle `role-<id>` that is not `taken`, with `id(extra)` giving `4 + extra`
+/// hex digits; `extra` grows to four while handles collide.
+fn choose_handle<E>(
+    role: &str,
+    mut id: impl FnMut(usize) -> String,
+    mut taken: impl FnMut(&str) -> std::result::Result<bool, E>,
+) -> std::result::Result<String, E> {
+    let mut extra = 0;
+    loop {
+        let candidate = format!("{role}-{}", id(extra));
+        if !taken(&candidate)? {
+            return Ok(candidate);
         }
-        let conn = self.conn();
-        conn.execute(
-            "DELETE FROM sessions WHERE last_seen < ?1
-               AND (left_at IS NOT NULL OR (last_seen < ?2 AND steward = 0))",
-            params![now - KEEP_GONE_SECS, now - GONE_AFTER_SECS],
-        )?;
-        let roles = new.roles.join(",");
-        crate::chat::ensure_project(&conn, &new.project)?;
-
-        if let Some(session_id) = &new.session_id {
-            let existing: Option<String> = conn
-                .query_row(
-                    "SELECT handle FROM sessions
-                     WHERE machine = ?1 AND tool = ?2 AND session_id = ?3
-                       AND left_at IS NULL AND (last_seen > ?4 OR steward = 1)",
-                    params![agent.machine, agent.tool, session_id, now - GONE_AFTER_SECS],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(handle) = existing {
-                conn.execute(
-                    "UPDATE sessions SET roles = ?2, project = ?3, issue = ?4, branch = ?5,
-                         worktree = ?6, transcript = ?7, last_seen = ?8,
-                         name = CASE WHEN ?11 OR NOT name_by_hand THEN COALESCE(?9, name) ELSE name END,
-                         name_by_hand = ?11 AND ?9 IS NOT NULL OR name_by_hand,
-                         process_gone_at = NULL, steward = ?10
-                     WHERE handle = ?1",
-                    params![
-                        handle,
-                        roles,
-                        new.project,
-                        new.issue,
-                        new.branch,
-                        new.worktree,
-                        new.transcript,
-                        now,
-                        new.name,
-                        steward,
-                        new.name_by_hand
-                    ],
-                )?;
-                if steward {
-                    end_other_stewards(&conn, agent, &handle, now)?;
-                }
-                return load(&conn, &handle)?.ok_or(SessionError::NotFound);
-            }
-        }
-
-        let mut extra = 0;
-        let handle = loop {
-            let candidate = format!("{}-{}", new.roles[0], short_id(extra));
-            let taken = conn
-                .query_row(
-                    "SELECT 1 FROM sessions WHERE handle = ?1",
-                    [&candidate],
-                    |_| Ok(()),
-                )
-                .optional()?
-                .is_some();
-            if !taken {
-                break candidate;
-            }
-            extra = (extra + 1).min(4);
-        };
-        conn.execute(
-            "INSERT INTO sessions (handle, machine, tool, roles, project, issue, branch, worktree,
-                                   session_id, transcript, registered_at, last_seen, name, steward, name_by_hand)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14)",
-            params![
-                handle,
-                agent.machine,
-                agent.tool,
-                roles,
-                new.project,
-                new.issue,
-                new.branch,
-                new.worktree,
-                new.session_id,
-                new.transcript,
-                now,
-                new.name,
-                steward,
-                new.name_by_hand && new.name.is_some()
-            ],
-        )?;
-        if steward {
-            end_other_stewards(&conn, agent, &handle, now)?;
-        }
-        load(&conn, &handle)?.ok_or(SessionError::NotFound)
-    }
-
-    /// One session by its handle, ended or not.
-    pub fn session(&self, handle: &str) -> Result<Option<Session>> {
-        Ok(load(&self.conn(), handle)?)
-    }
-
-    /// Sets the name of the session (the tool's title for it changed). An empty
-    /// name keeps the old one.
-    pub fn set_name(&self, agent: &Agent, handle: &str, name: &str, now: i64) -> Result<()> {
-        let conn = self.conn();
-        let session = owned(&conn, agent, handle)?;
-        if session.ended(now) {
-            return Err(SessionError::Gone);
-        }
-        if let Some(name) = clean_field("name", Some(name.to_string()), MAX_NAME)? {
-            conn.execute(
-                "UPDATE sessions SET name = ?2 WHERE handle = ?1 AND NOT name_by_hand",
-                params![handle, name],
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Where the session is now: its directory and branch, as its hook sees
-    /// them. Says whether anything changed. Absent values keep the old ones.
-    pub fn set_place(
-        &self,
-        agent: &Agent,
-        handle: &str,
-        worktree: Option<&str>,
-        branch: Option<&str>,
-    ) -> Result<bool> {
-        let conn = self.conn();
-        owned(&conn, agent, handle)?;
-        let worktree = clean_field("worktree", worktree.map(str::to_string), 200)?;
-        let branch = clean_field("branch", branch.map(str::to_string), 100)?;
-        let changed = conn.execute(
-            "UPDATE sessions SET worktree = COALESCE(?2, worktree), branch = COALESCE(?3, branch)
-             WHERE handle = ?1 AND (COALESCE(?2, worktree) IS NOT worktree OR COALESCE(?3, branch) IS NOT branch)",
-            params![handle, worktree, branch],
-        )?;
-        Ok(changed > 0)
-    }
-
-    /// Records a signal from the session; returns its state before the signal.
-    pub fn beat(&self, agent: &Agent, handle: &str, now: i64) -> Result<State> {
-        let conn = self.conn();
-        let session = owned(&conn, agent, handle)?;
-        // A session that is `gone` only because its process vanished comes back with its signal.
-        if session.ended(now) {
-            return Err(SessionError::Gone);
-        }
-        let before = session.state(now);
-        conn.execute(
-            "UPDATE sessions SET last_seen = ?2, process_gone_at = NULL, idle_since = NULL WHERE handle = ?1",
-            params![handle, now],
-        )?;
-        Ok(before)
-    }
-
-    /// Ends the session. Leaving twice is not an error.
-    pub fn leave(&self, agent: &Agent, handle: &str, now: i64) -> Result<()> {
-        let conn = self.conn();
-        owned(&conn, agent, handle)?;
-        conn.execute(
-            "UPDATE sessions SET left_at = ?2 WHERE handle = ?1 AND left_at IS NULL",
-            params![handle, now],
-        )?;
-        Ok(())
-    }
-
-    /// The session, if it belongs to `agent` and has not ended.
-    pub fn live_session(&self, agent: &Agent, handle: &str, now: i64) -> Result<Session> {
-        let session = owned(&self.conn(), agent, handle)?;
-        if session.ended(now) {
-            return Err(SessionError::Gone);
-        }
-        Ok(session)
-    }
-
-    /// Sessions that have not ended: active first, then by latest signal.
-    pub fn sessions(&self, filter: Filter<'_>, now: i64) -> Result<Vec<Session>> {
-        live_sessions(&self.conn(), filter, now)
+        extra = (extra + 1).min(4);
     }
 }
 
-/// Sessions that have not ended (and are not `gone` for want of a process): active
-/// first, then by latest signal.
-pub(crate) fn live_sessions(
-    conn: &rusqlite::Connection,
-    filter: Filter<'_>,
-    now: i64,
-) -> Result<Vec<Session>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {COLUMNS} FROM sessions
-         WHERE left_at IS NULL AND (last_seen > ?1 OR steward = 1) AND (?2 IS NULL OR project = ?2)
-           AND (process_gone_at IS NULL OR last_seen > ?3 OR steward = 1)
-           AND (?4 IS NULL OR branch = ?4) AND (?5 OR steward = 0)"
-    ))?;
-    let rows = stmt.query_map(
-        params![
-            now - GONE_AFTER_SECS,
-            filter.project,
-            now - PROCESS_GONE_AFTER_SECS,
-            filter.branch,
-            filter.include_stewards
-        ],
-        row_to_session,
-    )?;
-    let mut sessions = rows.collect::<std::result::Result<Vec<_>, _>>()?;
-    if let Some(role) = filter.role {
-        sessions.retain(|s| s.roles.iter().any(|r| r == role));
+/// Whether `roles` register a steward: only a tool listed in `CHAPPE_STEWARD_TOOLS`
+/// (`listed`) may.
+fn steward_role(roles: &[String], tool: &str, listed: bool) -> Result<bool> {
+    let steward = roles.iter().any(|r| r == STEWARD);
+    if steward && !listed {
+        return Err(SessionError::NotAllowed(format!(
+            "the role steward is only for the tools listed in CHAPPE_STEWARD_TOOLS; {tool} is not"
+        )));
     }
+    Ok(steward)
+}
+
+/// The session, if it exists and belongs to `agent`.
+fn check_owner(session: Option<Session>, agent: &Agent) -> Result<Session> {
+    let session = session.ok_or(SessionError::NotFound)?;
+    if session.machine != agent.machine || session.tool != agent.tool {
+        return Err(SessionError::Forbidden);
+    }
+    Ok(session)
+}
+
+/// Active first, then by latest signal, then by handle.
+fn sort_sessions(sessions: &mut [Session], now: i64) {
     sessions.sort_by(|a, b| {
         (
             a.state(now) as u8,
@@ -553,41 +351,173 @@ pub(crate) fn live_sessions(
                 &b.handle,
             ))
     });
+}
+
+/// The session in `tx`, if it belongs to `agent`.
+fn owned_in(tx: &dyn Tx, agent: &Agent, handle: &str) -> StoreResult<Result<Session>> {
+    Ok(check_owner(tx.session(handle)?, agent))
+}
+
+impl Store {
+    /// Runs `f` in one transaction. A refusal (an `Err` inside the `Ok`) is decided before
+    /// anything is written, so committing it changes nothing.
+    fn atomically<R>(&self, f: impl FnOnce(&mut dyn Tx) -> StoreResult<Result<R>>) -> Result<R> {
+        self.atomic(f)?
+    }
+
+    /// Registers a session for `agent`. A session that registers again with a
+    /// `session_id` it already registered under (a tool firing its start hook
+    /// twice) gets its record back, updated, not a second one.
+    pub fn register(&self, agent: &Agent, new: NewSession, now: i64) -> Result<Session> {
+        let new = new.clean()?;
+        let steward = steward_role(&new.roles, &agent.tool, self.is_steward_tool(&agent.tool))?;
+        let session = self.atomic(|tx| {
+            tx.purge_sessions(now - KEEP_GONE_SECS, now - GONE_AFTER_SECS)?;
+            tx.ensure_project(&new.project)?;
+            let existing = match &new.session_id {
+                Some(id) => tx.find_registered(agent, id, now - GONE_AFTER_SECS)?,
+                None => None,
+            };
+            let handle = match existing {
+                Some(handle) => {
+                    tx.update_registered(&handle, &new, steward, now)?;
+                    handle
+                }
+                None => {
+                    let handle = choose_handle(&new.roles[0], short_id, |h| {
+                        Ok::<_, StoreError>(tx.session(h)?.is_some())
+                    })?;
+                    tx.insert_session(&handle, agent, &new, steward, now)?;
+                    handle
+                }
+            };
+            if steward {
+                tx.end_other_stewards(agent, &handle, now)?;
+            }
+            tx.session(&handle)
+        })?;
+        session.ok_or(SessionError::NotFound)
+    }
+
+    /// One session by its handle, ended or not.
+    pub fn session(&self, handle: &str) -> Result<Option<Session>> {
+        Ok(self.registry().session(handle)?)
+    }
+
+    /// Sets the name of the session (the tool's title for it changed). An empty
+    /// name keeps the old one.
+    pub fn set_name(&self, agent: &Agent, handle: &str, name: &str, now: i64) -> Result<()> {
+        self.atomically(|tx| {
+            let session = match owned_in(tx, agent, handle)? {
+                Ok(s) => s,
+                Err(e) => return Ok(Err(e)),
+            };
+            if session.ended(now) {
+                return Ok(Err(SessionError::Gone));
+            }
+            match clean_field("name", Some(name.to_string()), MAX_NAME) {
+                Ok(Some(name)) => tx.rename_unless_by_hand(handle, &name)?,
+                Ok(None) => {}
+                Err(e) => return Ok(Err(e)),
+            }
+            Ok(Ok(()))
+        })
+    }
+
+    /// Where the session is now: its directory and branch, as its hook sees
+    /// them. Says whether anything changed. Absent values keep the old ones.
+    pub fn set_place(
+        &self,
+        agent: &Agent,
+        handle: &str,
+        worktree: Option<&str>,
+        branch: Option<&str>,
+    ) -> Result<bool> {
+        self.atomically(|tx| {
+            if let Err(e) = owned_in(tx, agent, handle)? {
+                return Ok(Err(e));
+            }
+            let place = clean_field("worktree", worktree.map(str::to_string), 200)
+                .and_then(|w| Ok((w, clean_field("branch", branch.map(str::to_string), 100)?)));
+            let (worktree, branch) = match place {
+                Ok(place) => place,
+                Err(e) => return Ok(Err(e)),
+            };
+            Ok(Ok(tx.move_place(
+                handle,
+                worktree.as_deref(),
+                branch.as_deref(),
+            )?))
+        })
+    }
+
+    /// Records a signal from the session; returns its state before the signal.
+    pub fn beat(&self, agent: &Agent, handle: &str, now: i64) -> Result<State> {
+        self.atomically(|tx| {
+            let session = match owned_in(tx, agent, handle)? {
+                Ok(s) => s,
+                Err(e) => return Ok(Err(e)),
+            };
+            // A session that is `gone` only because its process vanished comes back with its signal.
+            if session.ended(now) {
+                return Ok(Err(SessionError::Gone));
+            }
+            let before = session.state(now);
+            tx.touch(handle, now)?;
+            Ok(Ok(before))
+        })
+    }
+
+    /// Ends the session. Leaving twice is not an error.
+    pub fn leave(&self, agent: &Agent, handle: &str, now: i64) -> Result<()> {
+        self.atomically(|tx| {
+            if let Err(e) = owned_in(tx, agent, handle)? {
+                return Ok(Err(e));
+            }
+            tx.end_session(handle, now)?;
+            Ok(Ok(()))
+        })
+    }
+
+    /// The session, if it belongs to `agent` and has not ended.
+    pub fn live_session(&self, agent: &Agent, handle: &str, now: i64) -> Result<Session> {
+        let session = check_owner(self.registry().session(handle)?, agent)?;
+        if session.ended(now) {
+            return Err(SessionError::Gone);
+        }
+        Ok(session)
+    }
+
+    /// Sessions that have not ended: active first, then by latest signal.
+    pub fn sessions(&self, filter: Filter<'_>, now: i64) -> Result<Vec<Session>> {
+        let mut sessions = self.registry().live_sessions(filter, now)?;
+        sort_sessions(&mut sessions, now);
+        Ok(sessions)
+    }
+}
+
+/// Sessions that have not ended (and are not `gone` for want of a process): active
+/// first, then by latest signal.
+/// Transitional: removed when the caller moves behind its storage trait.
+pub(crate) fn live_sessions(
+    conn: &rusqlite::Connection,
+    filter: Filter<'_>,
+    now: i64,
+) -> Result<Vec<Session>> {
+    let mut sessions = sqlite_registry::live_sessions(conn, filter, now)?;
+    sort_sessions(&mut sessions, now);
     Ok(sessions)
 }
 
-/// One live steward session per bot: a new one ends the ones before it, so that
-/// sessions that never expire do not pile up.
-fn end_other_stewards(
-    conn: &rusqlite::Connection,
-    agent: &Agent,
-    keep: &str,
-    now: i64,
-) -> rusqlite::Result<()> {
-    conn.execute(
-        "UPDATE sessions SET left_at = ?4
-         WHERE machine = ?1 AND tool = ?2 AND steward = 1 AND left_at IS NULL AND handle <> ?3",
-        params![agent.machine, agent.tool, keep, now],
-    )?;
-    Ok(())
-}
-
+/// Transitional: removed when the caller moves behind its storage trait.
 pub(crate) fn load(conn: &rusqlite::Connection, handle: &str) -> rusqlite::Result<Option<Session>> {
-    conn.query_row(
-        &format!("SELECT {COLUMNS} FROM sessions WHERE handle = ?1"),
-        [handle],
-        row_to_session,
-    )
-    .optional()
+    sqlite_registry::session(conn, handle)
 }
 
 /// The session, if it exists and belongs to `agent`.
+/// Transitional: removed when the caller moves behind its storage trait.
 pub(crate) fn owned(conn: &rusqlite::Connection, agent: &Agent, handle: &str) -> Result<Session> {
-    let session = load(conn, handle)?.ok_or(SessionError::NotFound)?;
-    if session.machine != agent.machine || session.tool != agent.tool {
-        return Err(SessionError::Forbidden);
-    }
-    Ok(session)
+    check_owner(load(conn, handle)?, agent)
 }
 
 #[cfg(test)]

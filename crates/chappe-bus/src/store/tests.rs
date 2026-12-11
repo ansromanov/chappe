@@ -403,3 +403,70 @@ fn the_waiter_columns_are_added_and_old_sessions_have_no_waiter() {
         .unwrap();
     assert_eq!((last_seen, idle, waiter), (2, None, None));
 }
+
+fn stored(name: &str, byte: u8) -> crate::storage::StoredToken {
+    let e = entry(name, byte);
+    crate::storage::StoredToken {
+        name: e.name,
+        machine: e.machine,
+        tool: e.tool,
+        hash: e.hash.to_vec(),
+        last_used_at: None,
+    }
+}
+
+#[test]
+fn plan_tokens_adds_rotates_and_removes() {
+    let entries = [
+        entry("a.claude", 1),
+        entry("b.codex", 9),
+        entry("c.claude", 3),
+    ];
+    let plan = plan_tokens(
+        &[
+            stored("a.claude", 1),
+            stored("b.codex", 2),
+            stored("d.claude", 4),
+        ],
+        &entries,
+    );
+    let replaced: Vec<_> = plan.replace.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(replaced, ["b.codex", "c.claude"]);
+    assert_eq!(plan.remove, ["d.claude"]);
+    assert_eq!(
+        plan.sync,
+        TokenSync {
+            added: 1,
+            rotated: 1,
+            removed: 1
+        }
+    );
+}
+
+#[test]
+fn plan_tokens_follows_a_hash_that_moves_to_another_name() {
+    // b takes a's hash before a is processed: storing b drops a, so a is added again
+    // and is not counted as removed.
+    let entries = [entry("b.codex", 1), entry("a.claude", 5)];
+    let plan = plan_tokens(&[stored("a.claude", 1), stored("b.codex", 2)], &entries);
+    let replaced: Vec<_> = plan.replace.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(replaced, ["b.codex", "a.claude"]);
+    assert!(plan.remove.is_empty());
+    assert_eq!(
+        plan.sync,
+        TokenSync {
+            added: 1,
+            rotated: 1,
+            removed: 0
+        }
+    );
+}
+
+#[test]
+fn steward_tools_taken_off_the_list_are_ended() {
+    let listed = ["bot".to_string()];
+    assert_eq!(
+        dropped_steward_tools(vec!["bot".into(), "old".into()], &listed),
+        ["old"]
+    );
+}

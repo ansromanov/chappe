@@ -666,3 +666,95 @@ fn a_name_given_by_hand_stays_until_it_is_given_by_hand_again() {
         Some("B")
     );
 }
+
+#[test]
+fn choose_handle_tries_longer_ids_while_taken() {
+    let mut asked = Vec::new();
+    let handle = choose_handle(
+        "audio",
+        |extra| format!("{extra}"),
+        |h| -> std::result::Result<bool, ()> {
+            asked.push(h.to_string());
+            Ok(asked.len() < 7)
+        },
+    )
+    .unwrap();
+    assert_eq!(handle, "audio-4");
+    assert_eq!(
+        asked,
+        [
+            "audio-0", "audio-1", "audio-2", "audio-3", "audio-4", "audio-4", "audio-4"
+        ],
+        "the id grows up to four extra digits"
+    );
+    let failed = choose_handle("audio", |_| "x".into(), |_| Err("down"));
+    assert_eq!(failed, Err("down"));
+}
+
+#[test]
+fn check_owner_needs_the_same_machine_and_tool() {
+    let mine = s_for(&devbox());
+    assert!(check_owner(Some(mine.clone()), &devbox()).is_ok());
+    assert!(matches!(
+        check_owner(None, &devbox()),
+        Err(SessionError::NotFound)
+    ));
+    for other in [agent("host-b", "claude"), agent("host-a", "codex")] {
+        assert!(matches!(
+            check_owner(Some(mine.clone()), &other),
+            Err(SessionError::Forbidden)
+        ));
+    }
+}
+
+#[test]
+fn the_steward_role_is_for_listed_tools_only() {
+    let roles = |r: &str| vec![r.to_string()];
+    assert!(!steward_role(&roles("audio"), "claude", false).unwrap());
+    assert!(steward_role(&roles(STEWARD), "bot", true).unwrap());
+    assert!(matches!(
+        steward_role(&roles(STEWARD), "claude", false),
+        Err(SessionError::NotAllowed(_))
+    ));
+}
+
+#[test]
+fn sessions_sort_active_first_then_by_latest_signal_then_handle() {
+    let at = |handle: &str, last_seen: i64| Session {
+        handle: handle.into(),
+        last_seen,
+        ..s_for(&devbox())
+    };
+    let mut list = vec![
+        at("idle", T0 - ACTIVE_WINDOW_SECS),
+        at("b", T0 - 5),
+        at("a", T0 - 5),
+        at("newest", T0),
+    ];
+    sort_sessions(&mut list, T0);
+    let order: Vec<_> = list.iter().map(|s| s.handle.as_str()).collect();
+    assert_eq!(order, ["newest", "a", "b", "idle"]);
+}
+
+/// A plain session of `agent`, for the pure functions.
+fn s_for(agent: &Agent) -> Session {
+    Session {
+        handle: "audio-1".into(),
+        machine: agent.machine.clone(),
+        tool: agent.tool.clone(),
+        roles: vec!["audio".into()],
+        project: "p".into(),
+        issue: None,
+        branch: None,
+        worktree: None,
+        session_id: None,
+        transcript: None,
+        name: None,
+        registered_at: T0,
+        last_seen: T0,
+        left_at: None,
+        process_gone_at: None,
+        steward: false,
+        activity: None,
+    }
+}
