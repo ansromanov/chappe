@@ -811,7 +811,8 @@ fn the_page_fits_a_phone() {
     assert!(page.contains(r#"content="width=device-width, initial-scale=1, viewport-fit=cover""#));
     assert!(!page.contains("user-scalable"));
     let css = include_str!("static/app.css");
-    let narrow = &css[css.find("@media (max-width: 800px)").unwrap()..];
+    let from = css.find("@media (max-width: 800px)").unwrap();
+    let narrow = &css[from..from + css[from..].find("\n}").unwrap()];
     // Touch targets of 44 px, a text size that stops iOS from zooming into the composer, and room
     // below the composer for the home bar.
     for rule in [
