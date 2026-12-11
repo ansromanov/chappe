@@ -1001,7 +1001,7 @@ fn the_doctor_checks_the_token_the_service_and_the_host_daemon_and_prints_no_tok
 #[test]
 fn what_the_hooks_report_shows_in_who_without_output_or_secrets() {
     let bus = Bus::start();
-    let mut browser = in_session(bus.env(Some(DEVBOX)), "hooks", "sess-act");
+    let mut browser = in_session(bus.env(Some(DEVBOX)), "activity", "sess-act");
     browser.vars.insert("CHAPPE_PROJECT".into(), "demo".into());
     browser.vars.insert("CHAPPE_ROLES".into(), "dev".into());
     let mac = bus.env(Some(MAC));
