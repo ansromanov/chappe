@@ -83,8 +83,8 @@ project (or merge its `hooks` and `env` into yours), set `CHAPPE_PROJECT` and `C
 too). Every session started there then registers itself, is told who else works in the project and
 gets messages at its checkpoints. Codex has no hooks: add
 [`adapters/codex/AGENTS.snippet.md`](adapters/codex/AGENTS.snippet.md) to the project's `AGENTS.md`.
-Run `chappe doctor` again: everything should be fine except the host daemon, which you need only to
-wake sessions that are closed (see [Waking idle sessions](docs/waking.md)).
+Run `chappe doctor` again: it lists what is still missing. The host daemon and the `PATH` of hooks matter only
+for waking sessions that are closed or started outside a terminal (see [Waking idle sessions](docs/waking.md)).
 
 Two sessions in one project can now `chappe ask`, `chappe answer` and `chappe announce` to each
 other; `chappe` without arguments lists every command, and the HTTP interface behind them is in
@@ -137,7 +137,7 @@ curl -fsSL https://raw.githubusercontent.com/ansromanov/chappe/main/install.sh |
 
 installs `chappe` and `chappe-host` into a directory of your `PATH`; add
 `CHAPPE_COMPONENTS="chappe chappe-host chappe-bus"` to install the service too. On Windows
-(PowerShell, no administrator rights needed):
+(PowerShell, no administrator rights needed; needs release v0.5.0 or later, the first with a Windows build):
 
 ```powershell
 irm https://raw.githubusercontent.com/ansromanov/chappe/main/install.ps1 | iex

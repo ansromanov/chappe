@@ -20,7 +20,7 @@ without `CHAPPE_URL` does nothing.
 | Variable | Meaning |
 | --- | --- |
 | `CHAPPE_URL` | Address of the service. Required. |
-| `CHAPPE_TOKEN`, `CHAPPE_TOKEN_FILE` | The token of the machine and tool. Without either, `~/.config/chappe/token` is read (on Windows `%APPDATA%\chappe\token`). |
+| `CHAPPE_TOKEN`, `CHAPPE_TOKEN_FILE` | The token of the machine and tool. Without either, the client reads `chappe/token.<tool>` (if it exists) or `chappe/token` in `$XDG_CONFIG_HOME`, `%APPDATA%` or `~/.config`, in that order. |
 | `CHAPPE_HANDLE` | The handle of the session, as printed by `chappe register`; saves `--handle` on every command. |
 | `CHAPPE_PROJECT`, `CHAPPE_ROLES` | Project and roles of a session that a hook registers (set them per repository, in `env` of `.claude/settings.json`). |
 | `CHAPPE_PROJECTS_ROOT`, `CHAPPE_PROJECT_MAP` | Machine-wide alternative: every directory below the root is a project; the map gathers directories into one project (`demo-*=demo,lab=demo`). |
