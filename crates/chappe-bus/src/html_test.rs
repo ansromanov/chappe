@@ -823,7 +823,9 @@ fn the_page_fits_a_phone() {
     ] {
         assert!(narrow.contains(rule), "{rule}");
     }
+}
 
+#[test]
 fn the_sidebar_marks_topics_with_unread_messages_and_their_project() {
     let n = vec![ProjectNav {
         name: "demo".into(),
