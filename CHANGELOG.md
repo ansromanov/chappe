@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.5.0 (2026-12-11)
+
+### Bug fixes
+- **doctor:** Judge a plain shell by what a session would have; ignore other tools' hook claude (#93)
+
+### Features
+- **release:** Windows binaries and install.ps1 (#92)
+- **bus:** An ask reaches a working session at its next tool round, not after five minutes (#94)
+
 ## v0.4.0 (2026-12-11)
 
 ### Bug fixes
