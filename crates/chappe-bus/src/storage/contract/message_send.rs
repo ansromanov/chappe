@@ -68,6 +68,7 @@ impl Backend {
                     .collect()
             }
             Backend::Fake(s) => s.rejections(),
+            Backend::Postgres(_) => pending_on_postgres(),
         }
     }
 }

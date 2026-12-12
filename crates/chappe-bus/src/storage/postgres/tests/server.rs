@@ -49,8 +49,9 @@ fn server() -> Option<String> {
     }
 }
 
-/// A database of its own for one test, dropped at the end.
-struct TestDb {
+/// A database of its own for one test, dropped at the end. The contract suite runs on it
+/// too.
+pub(in crate::storage) struct TestDb {
     base: String,
     name: String,
 }
@@ -58,7 +59,7 @@ struct TestDb {
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 impl TestDb {
-    fn new() -> Option<TestDb> {
+    pub(in crate::storage) fn new() -> Option<TestDb> {
         let base = server()?;
         let name = format!(
             "chappe_test_{}_{}",
@@ -98,12 +99,12 @@ impl TestDb {
         format!("{}{sep}dbname={}", self.base, self.name)
     }
 
-    fn open(&self) -> Result<Postgres, StoreError> {
+    pub(in crate::storage) fn open(&self) -> Result<Postgres, StoreError> {
         Postgres::open_with(self.config(), Vec::new())
     }
 
     /// A connection of the test's own, to look at what the backend did.
-    fn client(&self) -> Client {
+    pub(in crate::storage) fn client(&self) -> Client {
         self.config().connect(NoTls).unwrap()
     }
 }
@@ -191,15 +192,20 @@ fn a_server_error_does_not_show_the_password() {
     assert!(!text.contains(&secret), "{text}");
 }
 
-/// The areas are not there yet: every method fails with a clear error, inside a transaction
+/// The areas not there yet: every method fails with a clear error, inside a transaction
 /// too, and the failed transaction is rolled back so that the connection stays usable.
 #[test]
 fn the_store_on_postgres_fails_loudly_and_stays_usable() {
     let Some(db) = TestDb::new() else { return };
     let store = Store::open_db(&Database::parse(&db.url()).unwrap()).unwrap();
-    let err = store.registry().session("dev-0a1b").unwrap_err();
+    let err = store.messages().ensure_project("demo").unwrap_err();
     assert!(matches!(err, StoreError::NotImplemented { .. }), "{err:?}");
-    let err = store.atomic(|tx| tx.session("dev-0a1b")).unwrap_err();
+    let err = store
+        .atomic(|tx| {
+            tx.host_seen("host-a", 1)?;
+            tx.ensure_project("demo")
+        })
+        .unwrap_err();
     assert!(matches!(err, StoreError::NotImplemented { .. }), "{err:?}");
     assert_eq!(store.atomic(|_| Ok(7)).unwrap(), 7);
     store.ping().unwrap();
@@ -207,6 +213,56 @@ fn the_store_on_postgres_fails_loudly_and_stays_usable() {
         store.backup_to(std::path::Path::new("copy.db")),
         Err(StoreError::Unsupported(_))
     ));
+}
+
+/// The registry and wake areas through the store, as the service uses them: tokens synced
+/// and checked, a session and what its host reports about its process, a host's poll.
+#[test]
+fn the_store_keeps_tokens_sessions_and_hosts_on_postgres() {
+    use crate::registry::NewSession;
+    use crate::store::{Agent, TokenEntry};
+    use std::collections::HashMap;
+
+    let Some(db) = TestDb::new() else { return };
+    let store = Store::open_db(&Database::parse(&db.url()).unwrap()).unwrap();
+    let agent = Agent {
+        machine: "host-a".into(),
+        tool: "claude".into(),
+    };
+    let entry = TokenEntry {
+        name: "a.claude".into(),
+        machine: agent.machine.clone(),
+        tool: agent.tool.clone(),
+        hash: [7; 32],
+    };
+    let sync = store.sync_tokens(std::slice::from_ref(&entry)).unwrap();
+    assert_eq!(sync.added, 1);
+    assert_eq!(store.authenticate(&[7; 32]).unwrap(), Some(agent.clone()));
+    assert_eq!(store.authenticate(&[8; 32]).unwrap(), None);
+
+    let now = crate::store::now();
+    let new = NewSession {
+        roles: vec!["audio".into()],
+        project: "p".into(),
+        session_id: Some("sid-1".into()),
+        ..NewSession::default()
+    };
+    store
+        .atomic(|tx| tx.insert_session("audio-1", &agent, &new, false, now))
+        .unwrap();
+    let running = HashMap::from([("claude".to_string(), Vec::new())]);
+    store.note_processes(&agent, &running, now + 1).unwrap();
+    let session = store.session("audio-1").unwrap().unwrap();
+    assert_eq!(
+        session.process_gone_at,
+        Some(now + 1),
+        "no process reported"
+    );
+
+    store.host_is_up("host-a", now + 2);
+    assert_eq!(store.host_last_poll("host-a").unwrap(), Some(now + 2));
+    assert_eq!(store.sync_tokens(&[]).unwrap().removed, 1);
+    assert_eq!(store.authenticate(&[7; 32]).unwrap(), None);
 }
 
 /// The client runs its own runtime on a thread of its own, so the service's handlers, which

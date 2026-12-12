@@ -15,6 +15,7 @@ impl Backend {
         match self {
             Backend::Sqlite(s) => s,
             Backend::Fake(s) => s,
+            Backend::Postgres(p) => &p.pg,
         }
     }
 
@@ -30,6 +31,7 @@ impl Backend {
                     .unwrap();
             }
             Backend::Fake(s) => s.archive_thread(root),
+            Backend::Postgres(_) => pending_on_postgres(),
         }
     }
 }

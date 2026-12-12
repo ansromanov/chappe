@@ -1,6 +1,7 @@
 //! The PostgreSQL backend (#126), in progress: the connection, the single-instance lock, the
-//! schema and its migrations are here; the area traits are not implemented yet, and each of
-//! their methods fails with [`StoreError::NotImplemented`] (never a fallback to SQLite).
+//! schema and its migrations are here, and the registry and wake areas. The other area
+//! traits are not implemented yet, and each of their methods fails with
+//! [`StoreError::NotImplemented`] (never a fallback to SQLite).
 //!
 //! The synchronous `postgres` client runs its own Tokio runtime and panics when it is called
 //! from inside another one, which is where the service's handlers run. So the client lives
@@ -21,6 +22,9 @@ use crate::store::{Result, StoreError};
 mod connect;
 pub(crate) use connect::describe;
 
+mod registry;
+mod wake;
+
 mod pending {
     //! The areas not implemented on PostgreSQL yet. Each later step replaces one of these.
     mod activity;
@@ -28,9 +32,7 @@ mod pending {
     mod forge;
     mod message;
     mod notification;
-    mod registry;
     mod stats;
-    mod wake;
 }
 
 /// The key of the session-level advisory lock that keeps a second bus off the database
@@ -89,6 +91,76 @@ impl Tx for PostgresTx<'_> {}
 
 /// Outside `atomic`, each method is its own transaction.
 impl Tx for Postgres {}
+
+/// Where the SQL of an area runs: the store's connection, or the open transaction of
+/// `atomic`. Either way the work goes to the connection thread, so what `f` takes along must
+/// be owned. [`on_both!`] implements an area trait once over it, for both.
+pub(crate) trait OnClient {
+    /// Runs one statement (or several that need no transaction of their own).
+    fn on<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Client) -> Result<R> + Send + 'static,
+    ) -> Result<R>;
+    /// Runs several statements as one transaction (inside `atomic`, the open one).
+    fn in_tx<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Client) -> Result<R> + Send + 'static,
+    ) -> Result<R>;
+}
+
+impl OnClient for Postgres {
+    fn on<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Client) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        self.conn().call(f)
+    }
+    fn in_tx<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Client) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        self.conn().call(move |c| {
+            c.batch_execute("BEGIN")?;
+            match f(c) {
+                Ok(out) => {
+                    c.batch_execute("COMMIT")?;
+                    Ok(out)
+                }
+                Err(e) => {
+                    // The error that matters is `e`; a connection that cannot roll back is
+                    // gone, and the transaction with it.
+                    let _ = c.batch_execute("ROLLBACK");
+                    Err(e)
+                }
+            }
+        })
+    }
+}
+
+impl OnClient for PostgresTx<'_> {
+    fn on<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Client) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        self.conn.call(f)
+    }
+    fn in_tx<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Client) -> Result<R> + Send + 'static,
+    ) -> Result<R> {
+        self.conn.call(f)
+    }
+}
+
+/// Implements an area trait for both `Postgres` and `PostgresTx` from one body written over
+/// [`OnClient`]. A blanket `impl<T: OnClient>` would overlap the SQLite one over `OnConn`.
+macro_rules! on_both {
+    (impl $area:ident { $($body:tt)* }) => {
+        impl $area for $crate::storage::postgres::Postgres { $($body)* }
+        impl $area for $crate::storage::postgres::PostgresTx<'_> { $($body)* }
+    };
+}
+use on_both;
 
 /// The error of an area method that has no PostgreSQL implementation yet.
 pub(crate) fn not_yet<R>(area: &'static str, method: &'static str) -> Result<R> {
@@ -247,4 +319,4 @@ fn migrate(c: &mut Client) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::storage) mod tests;
