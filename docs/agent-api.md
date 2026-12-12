@@ -105,10 +105,19 @@ A steward sends only `notice`, always about a pull request:
 
 | Field | Rule |
 | --- | --- |
-| `to` | the author's handle, or `branch:<project>/<branch>` (not `@role` or `project:`); for `handed-over` only `owner` or `branch:<project>/<branch>`, and `owner` only for `handed-over` |
+| `to` | the author's handle, or `branch:<project>/<branch>` (not `@role` or `project:`); except `main-red`, which may also go to `@dev` or `project:<name>`; for `handed-over` only `owner` or `branch:<project>/<branch>`, and `owner` only for `handed-over` |
 | `pull` | `owner/repo#number`; owner and repo of letters, digits, `-`, `_`, `.`; kept as lowercase `owner/repo#N` without leading zeros |
 | `head` | the full head commit id, 40 (SHA-1) or 64 (SHA-256) hex digits, compared lowercase |
 | `reason` | one of `checks-red`, `main-red`, `review-threads`, `not-merging`, `handed-over` (the steward gives up on the pull request) |
+
+`main-red` (the default branch went red after the merge) is for the project's developers, not only the
+author of the pull request: it may go to `@dev` or `project:<name>`, and to nothing else among the
+roles (`@ops` is `422`). It is the one reason that may; every other reason to `@role` or `project:` is
+`422`. The address is routed as for any session: `@dev` means the developers of the steward's own
+project (as `@role` always means the sender's project), `project:<name>` the sessions of that project,
+all of them (nobody there, or no such project: `409`, as for anyone). Idle and working sessions are
+receivers alike, the steward itself never is. The budget is the steward's, not the ordinary
+ones: one notice per red head, whichever address (see below).
 
 The text gets a line `Pull request: acme/app#7 at 0123456789ab: a check is red`.
 
@@ -129,7 +138,7 @@ counted as noise on the owner's page, since a polling bot repeats itself by desi
 | Status | When |
 | --- | --- |
 | `201` | sent; the body says who gets it (`receivers`) |
-| `422` | a field is missing or malformed; a steward sending another kind, a notice without the three fields, or a notice to `@role`/`project:`; a hand-over to anything but `owner` or a branch, `owner` with another reason; anyone else using `pull`, `head` or `reason` |
+| `422` | a field is missing or malformed; a steward sending another kind, a notice without the three fields, or a notice to `@role`/`project:` with a reason other than `main-red`, or `main-red` to a role other than `@dev`; a hand-over to anything but `owner` or a branch, `owner` with another reason; anyone else using `pull`, `head` or `reason` |
 | `429` | `budget: one notice per pull request, head commit and reason; ... was told at HH:MM UTC`, or the hourly ceiling |
 | `409` | nobody to deliver to (no such session, it ended, nobody holds the role) |
 

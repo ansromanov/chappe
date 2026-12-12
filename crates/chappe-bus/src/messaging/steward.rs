@@ -105,8 +105,34 @@ pub(super) fn clean_pull(o: &Outgoing) -> Result<Option<PullKey>> {
     Ok(Some(PullKey { pull, head, reason }))
 }
 
-/// A steward sends only notices about pull requests, each to one session; nobody
-/// else names a pull request.
+/// The reason that may go to the project's developers (`@dev`, or `project:<name>`): the
+/// default branch is red, which every developer of the project needs to know, not only
+/// the author of the pull request that was merged.
+pub(super) const MAIN_RED: &str = "main-red";
+
+/// The role `main-red` may be sent to.
+const DEVELOPERS: &str = "@dev";
+
+/// Whether a steward's notice with `reason` may go `to` this address: one session (a handle
+/// or a branch) for every reason, and `main-red` also to `@dev` or `project:<name>`.
+fn check_address(reason: &str, to: Option<&str>) -> Result<()> {
+    let Some(to) = to else { return Ok(()) };
+    let group = to.starts_with('@') || to.starts_with("project:");
+    match (group, reason == MAIN_RED, to) {
+        (false, _, _) => Ok(()),
+        (true, true, DEVELOPERS) => Ok(()),
+        (true, true, t) if t.starts_with("project:") => Ok(()),
+        (true, true, _) => invalid(
+            "a main-red notice goes to a session, @dev (the developers of your project) or project:<name>, not to another role",
+        ),
+        (true, false, _) => invalid(
+            "a steward's notice goes to one session: the author's handle, not a role or a project (only main-red may go to @dev or project:<name>)",
+        ),
+    }
+}
+
+/// A steward sends only notices about pull requests, each to one session (but `main-red`,
+/// see [`check_address`]); nobody else names a pull request.
 pub(super) fn check_sender(
     kind: Kind,
     me: &Session,
@@ -114,14 +140,8 @@ pub(super) fn check_sender(
     to: Option<&str>,
 ) -> Result<()> {
     match (me.steward, kind, key) {
-        (true, Kind::Notice, Some(_))
-            if to.is_some_and(|t| t.starts_with('@') || t.starts_with("project:")) =>
-        {
-            invalid(
-                "a steward's notice goes to one session: the author's handle, not a role or a project",
-            )
-        }
-        (true, Kind::Notice, Some(_)) | (false, _, None) => Ok(()),
+        (true, Kind::Notice, Some(key)) => check_address(key.reason, to),
+        (false, _, None) => Ok(()),
         (true, Kind::Notice, None) => {
             invalid("a steward's notice needs --pull, --head and --reason")
         }

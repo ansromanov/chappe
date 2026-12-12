@@ -1,4 +1,5 @@
 use super::super::*;
+use super::check_address;
 use crate::registry::NewSession;
 
 const T0: i64 = 1_800_000_000;
@@ -273,16 +274,104 @@ fn a_steward_is_not_a_receiver_of_asks_or_other_messages() {
 }
 
 #[test]
+fn only_main_red_may_go_to_the_developers_or_a_project() {
+    let refusal = |reason: &str, to: &str| match check_address(reason, Some(to)) {
+        Err(SendError::Invalid(t)) => Some(t),
+        Ok(()) => None,
+        Err(other) => panic!("{other:?}"),
+    };
+    // main-red: a handle, a branch, @dev and project:<name> are taken, another role is not.
+    for to in [
+        "dev-1",
+        "branch:demo/feat/x",
+        "@dev",
+        "project:demo",
+        "project:x",
+    ] {
+        assert_eq!(refusal("main-red", to), None, "main-red to {to}");
+    }
+    for to in ["@ops", "@audio", "@steward", "@dev2"] {
+        let text = refusal("main-red", to).unwrap_or_default();
+        assert!(text.contains("@dev"), "main-red to {to}: {text}");
+    }
+    // Every other reason keeps one session.
+    for reason in ["checks-red", "review-threads", "not-merging", "handed-over"] {
+        for to in ["@dev", "@ops", "project:x"] {
+            let text = refusal(reason, to).unwrap_or_default();
+            assert!(text.contains("one session"), "{reason} to {to}: {text}");
+        }
+        for to in ["dev-1", "branch:demo/feat/x"] {
+            assert_eq!(refusal(reason, to), None, "{reason} to {to}");
+        }
+    }
+}
+
+#[test]
 fn a_stewards_notice_goes_to_one_session_not_to_a_role_or_a_project() {
     let (s, steward, _, _) = world();
-    for to in ["@dev", "project:demo"] {
-        let text = err_text(s.send(
-            &bot(),
-            pull_notice(&steward, to, "acme/app#7", HEAD, "checks-red"),
-            T0,
-        ));
-        assert!(text.contains("one session"), "{to}: {text}");
+    for reason in ["checks-red", "review-threads", "not-merging", "handed-over"] {
+        for to in ["@dev", "project:demo"] {
+            let text = err_text(s.send(
+                &bot(),
+                pull_notice(&steward, to, "acme/app#7", HEAD, reason),
+                T0,
+            ));
+            assert!(
+                text.contains("one session") || text.contains("hand-over"),
+                "{reason} to {to}: {text}"
+            );
+        }
     }
+}
+
+#[test]
+fn a_red_default_branch_reaches_the_developers_and_not_the_steward() {
+    let (s, steward, author, other) = world();
+    let (second, third) = (
+        session(&s, &agent("host-b", "claude"), "dev", T0),
+        session(&s, &agent("host-c", "claude"), "dev", T0),
+    );
+    for (to, pull) in [("@dev", "acme/app#7"), ("project:demo", "acme/app#8")] {
+        let sent = s
+            .send(
+                &bot(),
+                pull_notice(&steward, to, pull, HEAD, "main-red"),
+                T0,
+            )
+            .unwrap();
+        let mut got: Vec<&str> = sent.receivers.iter().map(|r| r.handle.as_str()).collect();
+        got.sort_unstable();
+        let mut want = vec![author.as_str(), second.as_str(), third.as_str()];
+        if to == "project:demo" {
+            want.push(other.as_str());
+        }
+        want.sort_unstable();
+        assert_eq!(got, want, "main-red to {to}");
+        assert!(sent.receivers.iter().all(|r| r.handle != steward));
+    }
+    // Same budget key: the second identical notice is refused, whatever the address.
+    let text = err_text(s.send(
+        &bot(),
+        pull_notice(&steward, "@dev", "acme/app#7", HEAD, "main-red"),
+        T0,
+    ));
+    assert!(text.contains("one notice per pull request"), "{text}");
+    // Another role, and a project that does not exist.
+    let text = err_text(s.send(
+        &bot(),
+        pull_notice(&steward, "@audio", "acme/app#9", HEAD, "main-red"),
+        T0,
+    ));
+    assert!(text.contains("@dev"), "{text}");
+    let text = err_text(s.send(
+        &bot(),
+        pull_notice(&steward, "project:nope", "acme/app#9", HEAD, "main-red"),
+        T0,
+    ));
+    assert!(
+        text.contains("nobody is working in the project nope"),
+        "{text}"
+    );
 }
 
 #[test]

@@ -1172,6 +1172,51 @@ async fn a_steward_hands_a_pull_request_to_the_owner_after_telling_the_author() 
 }
 
 #[tokio::test]
+async fn a_steward_tells_the_developers_that_the_default_branch_is_red() {
+    let (app, _) = app();
+    let bot = register(&app, TOKEN_BOT, r#"{"roles":["steward"],"project":"demo"}"#).await;
+    let dev_a = register(&app, TOKEN, r#"{"roles":["dev"],"project":"demo"}"#).await;
+    let dev_b = register(&app, TOKEN_MAC, r#"{"roles":["dev"],"project":"demo"}"#).await;
+    let notice = |to: &str, reason: &str| {
+        format!(
+            r#"{{"handle":"{bot}","kind":"notice","to":"{to}","what":"main is red after the merge","why":"every developer builds on it","pull":"acme/app#7","head":"0123456789abcdef0123456789abcdef01234567","reason":"{reason}"}}"#
+        )
+    };
+    let (status, out) = post(&app, TOKEN_BOT, "/v1/messages", &notice("@dev", "main-red")).await;
+    assert_eq!(status, StatusCode::CREATED, "{out}");
+    let sent: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let mut got: Vec<&str> = sent["receivers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["handle"].as_str().unwrap())
+        .collect();
+    got.sort_unstable();
+    let mut want = vec![dev_a.as_str(), dev_b.as_str()];
+    want.sort_unstable();
+    assert_eq!(got, want, "the developers only, not the steward: {out}");
+    // The same key again, to the same address or another.
+    for to in ["@dev", "project:demo"] {
+        let (status, out) = post(&app, TOKEN_BOT, "/v1/messages", &notice(to, "main-red")).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{to}: {out}");
+        assert!(out.contains("one notice per pull request"), "{out}");
+    }
+    // Any other reason keeps one session, and main-red keeps to @dev among the roles.
+    for (to, reason) in [
+        ("@dev", "checks-red"),
+        ("project:demo", "not-merging"),
+        ("@ops", "main-red"),
+    ] {
+        let (status, out) = post(&app, TOKEN_BOT, "/v1/messages", &notice(to, reason)).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{reason} to {to}: {out}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_session_that_reports_another_branch_is_found_on_it() {
     let (app, state) = app();
     let me = register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo"}"#).await;
