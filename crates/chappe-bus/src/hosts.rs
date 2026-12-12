@@ -1,8 +1,9 @@
 //! The Hosts view (ADR 0005): one row per machine known from the tokens, with its host
 //! daemon, the health of each harness and the connected sessions. Read the facts, decide
-//! with the pure [`health::host_health`], show: the page in `html/hosts.rs`, the JSON at
-//! `GET /hosts.json`.
+//! with the pure [`health::host_health`] and [`actions::summary`], show: the page in
+//! `html/hosts.rs`, the JSON at `GET /hosts.json`.
 
+pub mod actions;
 pub mod health;
 pub mod report;
 
@@ -12,6 +13,7 @@ use serde::Serialize;
 
 use crate::registry::Filter;
 use crate::store::{Result, Store};
+use actions::{Summary, summary};
 use health::{HostRow, MachineFacts, host_health};
 use report::HostReport;
 
@@ -20,6 +22,8 @@ use report::HostReport;
 pub struct HostsView {
     /// When the view was made; every time in it is a Unix time in seconds.
     pub now: i64,
+    /// How many machines need action, and what.
+    pub summary: Summary,
     pub hosts: Vec<HostRow>,
 }
 
@@ -76,12 +80,16 @@ impl Store {
 
     /// The Hosts view at `now`.
     pub fn hosts(&self, now: i64) -> Result<HostsView> {
-        let hosts = self
+        let hosts: Vec<HostRow> = self
             .machine_facts(now)?
             .iter()
             .map(|f| host_health(f, now))
             .collect();
-        Ok(HostsView { now, hosts })
+        Ok(HostsView {
+            now,
+            summary: summary(&hosts),
+            hosts,
+        })
     }
 }
 

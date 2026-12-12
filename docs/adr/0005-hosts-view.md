@@ -79,6 +79,25 @@ SQLite and PostgreSQL.
 A `chappe_hosts{state}` gauge is allowed by the rules but not part of this change; the page and the
 JSON answer the question.
 
+### Amendment (2026-12): states, notes and actions
+
+Issue [#179](https://github.com/ansromanov/chappe/issues/179). The health alone mixed "not used
+here" with "broken" and showed expected limits as faults forever. The rules above change so:
+
+- A harness also has a **state**, `ok`, `not_used` or `broken`, decided apart from its health.
+  `not_used` (a token but no session ever signalled, or a missing command and no session) is no
+  fault: its "no session has signalled yet" is a note, not an `unknown` finding, and it needs no
+  action.
+- A tool the daemon does not serve is a **note** ("idle sessions are not woken: …"), no longer
+  `degraded`. A missing command of a tool that no session uses is a note too.
+- A failed hook or token check (`hooks_on_path`, `token_files`, and `wait_hook` for `claude`)
+  also makes each installed or used harness `broken` (health `degraded`).
+- A daemon that asks for work but sent no report is older than the report (0.8.0): a `degraded`
+  finding of the machine. Its version is not guessed.
+- Each fault carries an **action**, one sentence with the fix, decided by the pure functions of
+  `hosts::actions`; a summary of the machines that need action tops the page and the JSON.
+- Machines are still known only from tokens and signals: one that never joined is not listed.
+
 ## Consequences
 
 - One more table and one optional field in the claim; old daemons and old services keep working.

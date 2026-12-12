@@ -1,5 +1,24 @@
 {
   "now": 1800259200,
+  "summary": {
+    "machines_total": 3,
+    "machines_ok": 1,
+    "machines_need_action": 2,
+    "actions": [
+      {
+        "machine": "host-a",
+        "text": "host daemon has not asked for work for 103 min: check that chappe-host is running"
+      },
+      {
+        "machine": "host-a",
+        "text": "claude: installed but hooks are not on PATH: put `chappe` on the PATH of services and run `chappe doctor`"
+      },
+      {
+        "machine": "mac",
+        "text": "codex: sessions run but the host daemon does not find the codex command: install it or put it on the PATH of chappe-host"
+      }
+    ]
+  },
   "hosts": [
     {
       "machine": "host-a",
@@ -7,6 +26,16 @@
       "reasons": [
         "the host daemon has not asked for work for 103 min: idle sessions are not woken",
         "hooks_on_path: chappe is not on the PATH of the daemon"
+      ],
+      "actions": [
+        {
+          "text": "host daemon has not asked for work for 103 min: check that chappe-host is running",
+          "subject": "host daemon"
+        },
+        {
+          "text": "claude: installed but hooks are not on PATH: put `chappe` on the PATH of services and run `chappe doctor`",
+          "subject": "claude"
+        }
       ],
       "daemon": {
         "status": "stale",
@@ -40,8 +69,12 @@
       "harnesses": [
         {
           "tool": "claude",
-          "health": "ok",
-          "reasons": [],
+          "state": "broken",
+          "health": "degraded",
+          "reasons": [
+            "hooks_on_path: hooks are not on PATH"
+          ],
+          "notes": [],
           "token": true,
           "served": true,
           "binary_found": true,
@@ -74,8 +107,9 @@
     },
     {
       "machine": "lab",
-      "health": "unknown",
+      "health": "ok",
       "reasons": [],
+      "actions": [],
       "daemon": {
         "status": "none",
         "last_poll": null,
@@ -87,9 +121,11 @@
       "harnesses": [
         {
           "tool": "claude",
-          "health": "unknown",
-          "reasons": [
-            "no session of claude has signalled yet"
+          "state": "not_used",
+          "health": "ok",
+          "reasons": [],
+          "notes": [
+            "not used here: has a token but no session has ever signalled; remove the token if unwanted"
           ],
           "token": true,
           "served": null,
@@ -104,6 +140,12 @@
       "machine": "mac",
       "health": "broken",
       "reasons": [],
+      "actions": [
+        {
+          "text": "codex: sessions run but the host daemon does not find the codex command: install it or put it on the PATH of chappe-host",
+          "subject": "codex"
+        }
+      ],
       "daemon": {
         "status": "online",
         "last_poll": 1800259170,
@@ -121,9 +163,11 @@
       "harnesses": [
         {
           "tool": "claude",
-          "health": "unknown",
-          "reasons": [
-            "no session of claude has signalled yet"
+          "state": "not_used",
+          "health": "ok",
+          "reasons": [],
+          "notes": [
+            "not used here: has a token but no session has ever signalled; remove the token if unwanted"
           ],
           "token": true,
           "served": true,
@@ -134,10 +178,12 @@
         },
         {
           "tool": "codex",
+          "state": "broken",
           "health": "broken",
           "reasons": [
             "the host daemon does not find the codex command: a wake cannot start it"
           ],
+          "notes": [],
           "token": true,
           "served": true,
           "binary_found": false,

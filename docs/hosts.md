@@ -1,18 +1,60 @@
 # The Hosts page
 
 `/hosts` is a page of the owner's UI, behind the same sign-on as the rest, linked from the sidebar.
-It lists every machine that has a token (`<machine>.<tool>`), worst health first, with:
+It says plainly what is not running on which machine and how to fix it.
 
+At the top, a **summary**: `N machines ok · M need action` and the list of actions, each as
+`machine → what is wrong and the fix`. When no machine needs action there is no summary.
+
+Then every machine that has a token (`<machine>.<tool>`) or a signal, worst health first, with:
+
+- its **actions**: one plain sentence each, saying what is wrong and the fix, for example
+  "host daemon is older than 0.8.0 and sends no report: update chappe-host" or
+  "claude: installed but hooks are not on PATH: put `chappe` on the PATH of services and run
+  `chappe doctor`". A healthy part never has one;
 - its **host daemon**: online (asked for work within two minutes), stale (since when), never seen,
-  or none (no `<machine>.host` token, which is allowed);
-- the **setup** the daemon reported (see [The host daemon](host.md#what-the-daemon-reports));
-- per **harness** (a tool with a token or sessions on the machine): whether it has a token, whether
-  the daemon serves it and finds its command, the last signal of one of its sessions, the last wake
-  and its result (`woken`, `failed`, `expired`, `pending`, `claimed`), and the connected sessions
-  (handle, name, project, branch, state, last signal);
+  or none (no `<machine>.host` token, which is allowed), with its version and system. A daemon that
+  asks for work but never sent a report is older than 0.8.0: the page shows
+  `version: unknown (too old to report)` and the action to update it. The version is not guessed
+  from anything else;
+- the **checks** the daemon reported (see [The host daemon](host.md#what-the-daemon-reports)), each
+  `ok`, `failed` or `not applicable`, with its detail and, when failed, a short fix;
+- per **harness** (a tool with a token or sessions on the machine) its **state**, its reasons and
+  notes, whether it has a token, whether the daemon serves it and finds its command, the last
+  signal of one of its sessions, the last wake and its result (`woken`, `failed`, `expired`,
+  `pending`, `claimed`), and the connected sessions (handle, name, project, branch, state, last
+  signal);
 - a **health** state, green `ok`, grey `unknown`, amber `degraded` or red `broken`, with the reasons.
 
-The rules are in [ADR 0005](adr/0005-hosts-view.md). No token is shown anywhere.
+## Harness states
+
+A harness's `state` says whether it works, apart from its health:
+
+- `ok`: it is used here and nothing is wrong.
+- `not_used`: it has a token, but no session of it has ever signalled (or the daemon does not find
+  its command and no session has signalled). Not a fault: it shows as a quiet note
+  ("not used here: …; remove the token if unwanted"), needs no action and does not make the
+  machine unhealthy.
+- `broken`: it is installed (the daemon finds its command) or used (it has sessions), and something
+  real is wrong: no token while sessions signal, its command is missing while sessions run, a
+  failed check of its own (`hooks_on_path`, `token_files`, and `wait_hook` for `claude`), or the
+  last wake failed or was given up. Each fault is an action.
+
+A failed check that no harness takes as its own (`host_token_file`, or a hook check on a machine
+where nothing is installed) is an action of the machine itself.
+
+## Notes: expected limits
+
+A **note** is a fact that is not a fault. A tool the daemon does not serve by design (for example
+one it has no adapter for, so its idle sessions cannot be woken) gets the note
+"idle sessions are not woken: the host daemon has no adapter for <tool>"; it does not lower the
+health.
+
+## A machine that never joined
+
+The page knows machines only from their tokens and signals. A machine with no token and no signal
+(for example a laptop that was never set up) is not listed: it cannot be told apart from a machine
+that does not exist.
 
 ## The same as JSON
 
@@ -21,16 +63,24 @@ The rules are in [ADR 0005](adr/0005-hosts-view.md). No token is shown anywhere.
 ```json
 {
   "now": 1800259200,
+  "summary": {
+    "machines_total": 3, "machines_ok": 2, "machines_need_action": 1,
+    "actions": [{"machine": "mac",
+                 "text": "codex: sessions run but the host daemon does not find the codex command: install it or put it on the PATH of chappe-host"}]
+  },
   "hosts": [{
     "machine": "mac",
     "health": "broken",
     "reasons": [],
+    "actions": [{"text": "codex: sessions run but the host daemon does not find the codex command: install it or put it on the PATH of chappe-host",
+                 "subject": "codex"}],
     "daemon": {"status": "online", "last_poll": 1800259170, "reported_at": 1800259170,
                "version": "1.2.3", "os": "linux"},
     "checks": [{"name": "wait_hook", "ok": null, "detail": "no Claude Code settings"}],
     "harnesses": [{
-      "tool": "codex", "health": "broken",
+      "tool": "codex", "state": "broken", "health": "broken",
       "reasons": ["the host daemon does not find the codex command: a wake cannot start it"],
+      "notes": [],
       "token": true, "served": true, "binary_found": false, "last_signal": 1800252900,
       "last_wake": {"at": 1800252800, "result": "pending", "note": null},
       "sessions": [{"handle": "audio-7607", "name": null, "project": "demo", "branch": null,
@@ -40,5 +90,8 @@ The rules are in [ADR 0005](adr/0005-hosts-view.md). No token is shown anywhere.
 }
 ```
 
-Times are Unix seconds. `health` is `ok`, `unknown`, `degraded` or `broken`; `daemon.status` is
-`online`, `stale`, `never` or `none`; a session's `state` is `active`, `idle`, `no_process` or `gone`.
+Times are Unix seconds. `health` is `ok`, `unknown`, `degraded` or `broken`; a harness's `state` is
+`ok`, `not_used` or `broken`; an action's `subject` is `host daemon`, a tool or a check's name;
+`daemon.status` is `online`, `stale`, `never` or `none`; a session's `state` is `active`, `idle`,
+`no_process` or `gone`. A machine needs action when it has at least one action; `machines_ok` is
+the rest.

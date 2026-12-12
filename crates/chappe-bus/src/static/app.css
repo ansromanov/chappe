@@ -190,3 +190,8 @@ table.stats th, table.stats td { text-align: left; padding: 4px 12px 4px 0; bord
 .health { font-size: .85rem; font-weight: 600; white-space: nowrap; }
 .h-ok { color: #2eb67d; } .h-unknown { color: #868686; } .h-degraded { color: #d9822b; } .h-broken { color: #c9184a; }
 section.host { margin-bottom: 24px; } ul.reasons { margin: 2px 0 8px; padding-left: 20px; }
+/* Hosts page: the summary, the actions to take and the quiet notes. */
+section.summary { margin-bottom: 20px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+section.summary p { margin: 0 0 4px; font-weight: 600; }
+ul.actions { margin: 2px 0 8px; padding-left: 20px; color: #d9822b; }
+ul.notes { margin: 2px 0 8px; padding-left: 20px; color: var(--muted); font-size: .9rem; }

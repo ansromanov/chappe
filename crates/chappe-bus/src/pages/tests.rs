@@ -634,7 +634,7 @@ async fn the_hosts_page_shows_each_machine_its_health_and_reasons_escaped_and_no
         "<h2>host-a ",
         "<h2>ci ",
         r#"<span class="health h-degraded">● degraded</span>"#,
-        "not served by the host daemon: idle sessions are not woken",
+        "idle sessions are not woken: the host daemon has no adapter for",
         "wait_hook: &lt;script&gt;x&lt;/script&gt; missing",
         "Host daemon: online",
         "Host daemon: no host daemon token",

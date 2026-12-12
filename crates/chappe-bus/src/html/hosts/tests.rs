@@ -1,0 +1,108 @@
+use super::*;
+use crate::hosts::actions::summary;
+use crate::hosts::health::{MachineFacts, host_health};
+use crate::hosts::report::{Check, HostReport, ToolReport};
+
+const NOW: i64 = 1_800_000_000;
+
+fn facts(machine: &str) -> MachineFacts {
+    MachineFacts {
+        machine: machine.into(),
+        tokens: ["claude", "host"].map(String::from).into(),
+        last_poll: Some(NOW - 30),
+        report: Some((
+            NOW - 30,
+            HostReport {
+                version: "1.0.0".into(),
+                os: "linux".into(),
+                served_tools: vec!["claude".into()],
+                tools: [(
+                    "claude".to_string(),
+                    ToolReport {
+                        binary_found: Some(true),
+                    },
+                )]
+                .into(),
+                checks: vec![],
+            },
+        )),
+        signals: [("claude".to_string(), NOW - 600)].into(),
+        ..MachineFacts::default()
+    }
+}
+
+fn page(machines: Vec<MachineFacts>) -> String {
+    let hosts: Vec<HostRow> = machines.iter().map(|f| host_health(f, NOW)).collect();
+    let view = HostsView {
+        now: NOW,
+        summary: summary(&hosts),
+        hosts,
+    };
+    hosts_page(&Nav::from(vec![]), &view)
+}
+
+#[test]
+fn all_ok_shows_no_summary_and_no_action() {
+    let html = page(vec![facts("host-a"), facts("host-b")]);
+    assert!(!html.contains(r#"class="summary""#), "{html}");
+    assert!(!html.contains(r#"class="actions""#), "{html}");
+}
+
+#[test]
+fn the_summary_lists_each_action_by_machine_escaped() {
+    let mut old = facts("host-<b>");
+    old.report = None;
+    let mut checks = facts("host-c");
+    checks.report.as_mut().unwrap().1.checks = vec![
+        Check {
+            name: "host_token_file".into(),
+            ok: Some(false),
+            detail: "readable <by> others".into(),
+        },
+        Check {
+            name: "wait_hook".into(),
+            ok: None,
+            detail: "no Claude Code settings".into(),
+        },
+        Check {
+            name: "hooks_on_path".into(),
+            ok: Some(true),
+            detail: "found".into(),
+        },
+    ];
+    let html = page(vec![facts("host-a"), old, checks]);
+    for text in [
+        r#"<section class="summary">"#,
+        "1 machine ok · 2 need action",
+        "<li><b>host-&lt;b&gt;</b> → host daemon is older than 0.8.0 and sends no report: update chappe-host</li>",
+        "version: unknown (too old to report)",
+        // Each check with its result, its detail and, when failed, the fix.
+        "<td>host_token_file</td><td>",
+        ">failed</span>",
+        "readable &lt;by&gt; others",
+        "make the host token file readable by its owner only (mode 0600)",
+        ">not applicable</span>",
+        ">ok</span>",
+    ] {
+        assert!(html.contains(text), "{text}: {html}");
+    }
+    assert!(!html.contains("<b>host-<b>"), "escaped");
+}
+
+#[test]
+fn a_harness_shows_its_state_and_its_notes_quietly() {
+    let mut f = facts("host-a");
+    f.tokens.insert("opencode".into());
+    let html = page(vec![f]);
+    for text in [
+        r#"<span class="health h-unknown">○ not used</span>"#,
+        r#"<ul class="notes"><li>idle sessions are not woken: the host daemon has no adapter for opencode</li>"#,
+        r#"<span class="health h-ok">● ok</span>"#,
+    ] {
+        assert!(html.contains(text), "{text}: {html}");
+    }
+    assert!(
+        !html.contains(r#"class="summary""#),
+        "not used is not an action"
+    );
+}

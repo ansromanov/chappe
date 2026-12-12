@@ -107,10 +107,11 @@ fn each_rule_gives_its_health_and_reason() {
         ),
         (
             "not served",
+            // An expected limit: a note, not a finding (`actions/tests.rs`).
             |f| f.report.as_mut().unwrap().1.served_tools = vec!["codex".into()],
-            Health::Degraded,
-            vec!["not served by the host daemon: idle sessions are not woken"],
-            Health::Degraded,
+            Health::Ok,
+            vec![],
+            Health::Ok,
             vec![],
         ),
         (
@@ -131,11 +132,12 @@ fn each_rule_gives_its_health_and_reason() {
             vec![],
         ),
         (
+            // Not used here: a note, not a finding (`actions/tests.rs`).
             "never signalled",
             |f| f.signals.clear(),
-            Health::Unknown,
-            vec!["no session of claude has signalled yet"],
-            Health::Unknown,
+            Health::Ok,
+            vec![],
+            Health::Ok,
             vec![],
         ),
         (
@@ -230,8 +232,9 @@ fn each_rule_gives_its_health_and_reason() {
                     },
                 ]
             },
-            Health::Ok,
-            vec![],
+            // The hooks are the harness's own: it is broken too.
+            Health::Degraded,
+            vec!["hooks_on_path: hooks are not on PATH"],
             Health::Degraded,
             vec!["hooks_on_path: chappe is not on the PATH of a service"],
         ),
