@@ -4,14 +4,15 @@
 It says plainly what is not running on which machine and how to fix it.
 
 At the top, a **summary**: `N machines ok · M need action` and the list of actions, each as
-`machine → what is wrong and the fix`. When no machine needs action there is no summary.
+`machine → what is wrong and the fix`. The line is always there; the list only when there are
+actions.
 
 Then every machine that has a token (`<machine>.<tool>`) or a signal, worst health first, with:
 
 - its **actions**: one plain sentence each, saying what is wrong and the fix, for example
   "host daemon is older than 0.8.0 and sends no report: update chappe-host" or
-  "claude: installed but hooks are not on PATH: put `chappe` on the PATH of services and run
-  `chappe doctor`". A healthy part never has one;
+  "claude: installed but hooks are not on PATH: run `chappe doctor`: it shows whether a hook finds
+  `chappe` and how to link it". A healthy part never has one;
 - its **host daemon**: online (asked for work within two minutes), stale (since when), never seen,
   or none (no `<machine>.host` token, which is allowed), with its version and system. A daemon that
   asks for work but never sent a report is older than 0.8.0: the page shows
@@ -39,6 +40,13 @@ A harness's `state` says whether it works, apart from its health:
   real is wrong: no token while sessions signal, its command is missing while sessions run, a
   failed check of its own (`hooks_on_path`, `token_files`, and `wait_hook` for `claude`), or the
   last wake failed or was given up. Each fault is an action.
+
+`state` and `health` answer different questions and can differ: `state` says whether something
+must be fixed, `health` how well the harness is seen to work. A harness whose sessions have been
+quiet for a day is `ok` (nothing to fix) with health `unknown`; one whose last wake failed is
+`broken` with health `degraded`; a `not_used` one has health `ok`. The badge of a harness shows its
+`state`; the badge of a machine shows its `health`, the worst of its own findings and of its
+harnesses' health. Whether a machine needs action is decided by its actions alone.
 
 A failed check that no harness takes as its own (`host_token_file`, or a hook check on a machine
 where nothing is installed) is an action of the machine itself.

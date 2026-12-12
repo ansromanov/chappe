@@ -191,7 +191,7 @@ fn each_case_gives_its_state_notes_and_actions() {
             machine_health: Health::Degraded,
             actions: vec![(
                 "claude",
-                "claude: installed but hooks are not on PATH: put `chappe` on the PATH of services and run `chappe doctor`",
+                "claude: installed but hooks are not on PATH: run `chappe doctor`: it shows whether a hook finds `chappe` and how to link it",
             )],
             ..ok("", |_| {})
         },
@@ -212,7 +212,7 @@ fn each_case_gives_its_state_notes_and_actions() {
             machine_health: Health::Degraded,
             actions: vec![(
                 "hooks_on_path",
-                "hooks_on_path failed: chappe is not on the PATH: put `chappe` on the PATH of services and run `chappe doctor`",
+                "hooks_on_path failed: chappe is not on the PATH: run `chappe doctor`: it shows whether a hook finds `chappe` and how to link it",
             )],
             ..ok("", |_| {})
         },
@@ -222,7 +222,7 @@ fn each_case_gives_its_state_notes_and_actions() {
             machine_health: Health::Degraded,
             actions: vec![(
                 "host_token_file",
-                "host_token_file failed: readable by others: make the host token file readable by its owner only (mode 0600)",
+                "host_token_file failed: readable by others: chmod 600 the host token file; `chappe doctor` shows which file",
             )],
             ..ok("", |_| {})
         },
@@ -242,7 +242,7 @@ fn each_case_gives_its_state_notes_and_actions() {
             machine_health: Health::Broken,
             actions: vec![(
                 "claude",
-                "claude: sessions signal but this machine has no claude token: add the token file host-a.claude",
+                "claude: sessions signal but this machine has no claude token: issue a claude token for this machine",
             )],
             ..ok("", |_| {})
         },
@@ -371,7 +371,9 @@ fn a_failed_check_breaks_only_the_harnesses_it_applies_to() {
 #[test]
 fn the_hint_table_covers_every_check_and_only_those() {
     for name in CHECK_NAMES {
-        assert!(check_hint(name).is_some(), "{name}");
+        let hint = check_hint(name).unwrap_or_else(|| panic!("{name}"));
+        // Every fix points at the doctor, which shows the details on the machine.
+        assert!(hint.contains("`chappe doctor`"), "{name}: {hint}");
     }
     assert_eq!(check_hint("something_new"), None);
 }

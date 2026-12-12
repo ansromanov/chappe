@@ -11,7 +11,7 @@
       },
       {
         "machine": "host-a",
-        "text": "claude: installed but hooks are not on PATH: put `chappe` on the PATH of services and run `chappe doctor`"
+        "text": "claude: installed but hooks are not on PATH: run `chappe doctor`: it shows whether a hook finds `chappe` and how to link it"
       },
       {
         "machine": "mac",
@@ -33,7 +33,7 @@
           "subject": "host daemon"
         },
         {
-          "text": "claude: installed but hooks are not on PATH: put `chappe` on the PATH of services and run `chappe doctor`",
+          "text": "claude: installed but hooks are not on PATH: run `chappe doctor`: it shows whether a hook finds `chappe` and how to link it",
           "subject": "claude"
         }
       ],

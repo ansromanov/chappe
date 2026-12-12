@@ -44,18 +44,21 @@ pub fn harness_state(faults: usize, used: bool) -> HarnessState {
     }
 }
 
-/// The fix of a failed check, by its name; `None` for a name the service does not know.
+/// The fix of a failed check, by its name; `None` for a name the service does not know. Each
+/// points at `chappe doctor`, which shows the details on the machine.
 pub fn check_hint(name: &str) -> Option<&'static str> {
     match name {
         "host_token_file" => {
-            Some("make the host token file readable by its owner only (mode 0600)")
+            Some("chmod 600 the host token file; `chappe doctor` shows which file")
         }
-        "hooks_on_path" => Some("put `chappe` on the PATH of services and run `chappe doctor`"),
+        "hooks_on_path" => {
+            Some("run `chappe doctor`: it shows whether a hook finds `chappe` and how to link it")
+        }
         "wait_hook" => Some(
-            "add `chappe hook claude Wait` to the Claude Code settings; `chappe doctor` shows how",
+            "add the hooks of adapters/claude/settings.json to the Claude Code settings and run `chappe doctor`",
         ),
         "token_files" => {
-            Some("write an agent token file on this machine; `chappe doctor` shows where")
+            Some("run `chappe doctor`: it shows where `chappe` looks for the agent token")
         }
         _ => None,
     }

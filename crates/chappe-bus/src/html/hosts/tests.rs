@@ -42,9 +42,12 @@ fn page(machines: Vec<MachineFacts>) -> String {
 }
 
 #[test]
-fn all_ok_shows_no_summary_and_no_action() {
+fn all_ok_shows_the_summary_line_and_no_action() {
     let html = page(vec![facts("host-a"), facts("host-b")]);
-    assert!(!html.contains(r#"class="summary""#), "{html}");
+    assert!(
+        html.contains(r#"<section class="summary"><p>2 machines ok · 0 need action</p></section>"#),
+        "{html}"
+    );
     assert!(!html.contains(r#"class="actions""#), "{html}");
 }
 
@@ -80,7 +83,7 @@ fn the_summary_lists_each_action_by_machine_escaped() {
         "<td>host_token_file</td><td>",
         ">failed</span>",
         "readable &lt;by&gt; others",
-        "make the host token file readable by its owner only (mode 0600)",
+        "chmod 600 the host token file; `chappe doctor` shows which file",
         ">not applicable</span>",
         ">ok</span>",
     ] {
@@ -102,7 +105,7 @@ fn a_harness_shows_its_state_and_its_notes_quietly() {
         assert!(html.contains(text), "{text}: {html}");
     }
     assert!(
-        !html.contains(r#"class="summary""#),
+        html.contains("1 machine ok · 0 need action"),
         "not used is not an action"
     );
 }

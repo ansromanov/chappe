@@ -161,27 +161,28 @@ fn host_html(out: &mut String, h: &HostRow, now: i64) {
     out.push_str("</section>");
 }
 
-/// How many machines need action and what; nothing when none does.
+/// How many machines are ok and how many need action, always; then the actions, if any.
 fn summary_html(out: &mut String, s: &Summary) {
-    if s.machines_need_action == 0 {
-        return;
-    }
     let plural = if s.machines_ok == 1 { "" } else { "s" };
     let _ = write!(
         out,
-        r#"<section class="summary"><p>{ok} machine{plural} ok · {need} need action</p><ul class="actions">"#,
+        r#"<section class="summary"><p>{ok} machine{plural} ok · {need} need action</p>"#,
         ok = s.machines_ok,
         need = s.machines_need_action,
     );
-    for a in &s.actions {
-        let _ = write!(
-            out,
-            "<li><b>{}</b> → {}</li>",
-            escape(&a.machine),
-            escape(&a.text)
-        );
+    if !s.actions.is_empty() {
+        out.push_str(r#"<ul class="actions">"#);
+        for a in &s.actions {
+            let _ = write!(
+                out,
+                "<li><b>{}</b> → {}</li>",
+                escape(&a.machine),
+                escape(&a.text)
+            );
+        }
+        out.push_str("</ul>");
     }
-    out.push_str("</ul></section>");
+    out.push_str("</section>");
 }
 
 /// The summary, then the machines known from the tokens, worst first, then by name.

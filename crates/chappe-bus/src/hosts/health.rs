@@ -206,8 +206,7 @@ fn harness(
         actions.push(Action::new(
             tool,
             format!(
-                "{tool}: sessions signal but this machine has no {tool} token: add the token file {}.{tool}",
-                f.machine
+                "{tool}: sessions signal but this machine has no {tool} token: issue a {tool} token for this machine"
             ),
         ));
     }
