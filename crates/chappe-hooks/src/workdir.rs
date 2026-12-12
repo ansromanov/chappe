@@ -32,6 +32,13 @@ pub(crate) struct Memo {
     /// The worktree and branch last sent to the bus.
     pub(crate) worktree: Option<String>,
     pub(crate) branch: Option<String>,
+    /// The project the session was registered in or last moved to; none in a memo of an
+    /// older hook.
+    #[serde(default)]
+    pub(crate) project: Option<String>,
+    /// The service refused the field `project` (it is older): it is not sent again.
+    #[serde(default)]
+    pub(crate) project_refused: bool,
 }
 
 /// A worktree (its top directory) and the branch checked out there; none on a detached head.
@@ -86,22 +93,26 @@ pub(crate) fn dir_to_check(located: Option<&Located>, memo: &Memo) -> Option<Str
     }
 }
 
-/// Whether to ask the bus now, and the place to send with the ask. A place is sent only when it
-/// differs from the one sent last; it goes with the next due ask, or at once when its branch is
-/// new (a steward addresses sessions by branch).
+/// Whether to ask the bus now, and the place and project to send with the ask. A place is sent
+/// only when it differs from the one sent last; it goes with the next due ask, or at once when
+/// its branch is new (a steward addresses sessions by branch). The `project` the rules of the
+/// root give the directory goes at once when it differs from the one registered or sent last,
+/// unless the service refused the field.
 pub(crate) fn decide<'a>(
     memo: &Memo,
     place: Option<&'a Place>,
+    project: Option<&'a str>,
     due: bool,
-) -> (bool, Option<&'a Place>) {
+) -> (bool, Option<&'a Place>, Option<&'a str>) {
+    let project = project.filter(|p| !memo.project_refused && memo.project.as_deref() != Some(p));
     let Some(place) = place else {
-        return (due, None);
+        return (due || project.is_some(), None, project);
     };
     let changed =
         memo.worktree.as_deref() != Some(place.worktree.as_str()) || memo.branch != place.branch;
     let new_branch = place.branch.is_some() && place.branch != memo.branch;
-    let ask = due || (changed && new_branch);
-    (ask, (ask && changed).then_some(place))
+    let ask = due || (changed && new_branch) || project.is_some();
+    (ask, (ask && changed).then_some(place), project)
 }
 
 /// One word of a shell command, unquoted. `expands` when the shell would change it (a variable, a

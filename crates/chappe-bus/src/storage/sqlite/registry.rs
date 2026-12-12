@@ -228,6 +228,18 @@ pub(crate) fn move_place(
     Ok(changed > 0)
 }
 
+pub(crate) fn move_project(
+    conn: &Connection,
+    handle: &str,
+    project: &str,
+) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE sessions SET project = ?2 WHERE handle = ?1 AND project IS NOT ?2",
+        params![handle, project],
+    )?;
+    Ok(changed > 0)
+}
+
 pub(crate) fn touch(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE sessions SET last_seen = ?2, process_gone_at = NULL, idle_since = NULL WHERE handle = ?1",
@@ -385,6 +397,9 @@ impl RegistryStore for Sqlite {
     fn move_place(&self, handle: &str, wt: Option<&str>, branch: Option<&str>) -> Result<bool> {
         Ok(move_place(&self.conn(), handle, wt, branch)?)
     }
+    fn move_project(&self, handle: &str, project: &str) -> Result<bool> {
+        Ok(move_project(&self.conn(), handle, project)?)
+    }
     fn touch(&self, handle: &str, now: i64) -> Result<()> {
         Ok(touch(&self.conn(), handle, now)?)
     }
@@ -454,6 +469,9 @@ impl RegistryStore for SqliteTx<'_> {
     }
     fn move_place(&self, handle: &str, wt: Option<&str>, branch: Option<&str>) -> Result<bool> {
         Ok(move_place(self.conn, handle, wt, branch)?)
+    }
+    fn move_project(&self, handle: &str, project: &str) -> Result<bool> {
+        Ok(move_project(self.conn, handle, project)?)
     }
     fn touch(&self, handle: &str, now: i64) -> Result<()> {
         Ok(touch(self.conn, handle, now)?)

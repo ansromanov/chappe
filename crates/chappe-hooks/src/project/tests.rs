@@ -194,3 +194,26 @@ fn a_session_below_the_root_takes_its_project_from_the_origin_remote() {
     std::fs::remove_dir_all(root).unwrap();
     std::fs::remove_dir_all(outside).unwrap();
 }
+
+#[test]
+fn the_project_follows_the_repository_by_the_rules_of_the_root() {
+    let map = "demo-*=demo,parent=parent";
+    // A checkout with an origin below the root: the repository, the map applied to it.
+    assert_eq!(
+        followed(false, Some("group"), Some("repo"), "").as_deref(),
+        Some("repo")
+    );
+    assert_eq!(
+        followed(false, Some("group"), Some("demo-wifi"), map).as_deref(),
+        Some("demo")
+    );
+    // A map entry for the directory wins, as at the start.
+    assert_eq!(
+        followed(false, Some("parent"), Some("repo"), map).as_deref(),
+        Some("parent")
+    );
+    // Nothing moves: an explicit CHAPPE_PROJECT, outside the root, or no origin.
+    assert_eq!(followed(true, Some("group"), Some("repo"), ""), None);
+    assert_eq!(followed(false, None, Some("repo"), ""), None);
+    assert_eq!(followed(false, Some("group"), None, ""), None);
+}

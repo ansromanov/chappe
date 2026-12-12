@@ -598,16 +598,24 @@ fn project(report: &mut Report<'_>, env: &Env) {
     report.heading("Where a session started here would be");
     let cwd = env.cwd.as_deref();
     match hook::placement(env, cwd) {
-        Ok(place) => report.line(
-            Level::Ok,
-            "project of this directory",
-            &format!(
-                "{} (roles {}); {}",
-                place.project,
-                place.roles.join(", "),
-                place.why
-            ),
-        ),
+        Ok(place) => {
+            report.line(
+                Level::Ok,
+                "project of this directory",
+                &format!(
+                    "{} (roles {}); {}",
+                    place.project,
+                    place.roles.join(", "),
+                    place.why
+                ),
+            );
+            let follows = if env.get("CHAPPE_PROJECT").is_some() {
+                "no: CHAPPE_PROJECT is set, the session stays in it"
+            } else {
+                "yes: in another checkout below CHAPPE_PROJECTS_ROOT the session moves to the project the same rules give it (a CHAPPE_PROJECT_MAP entry, else the origin remote)"
+            };
+            report.line(Level::Ok, "project follows the session", follows);
+        }
         Err(why) => report.line(
             Level::Warn,
             "project of this directory",

@@ -97,10 +97,30 @@ that decided):
    directory that is not a checkout (a parent of several repositories).
 
 The remote never places a session that the root does not: a session outside the root, or in the
-root itself, is still not registered. The project is decided when the session starts; a session
-that later moves into another repository by `cd` keeps it (its branch and worktree follow it).
-To set the project of one repository by hand, set `CHAPPE_PROJECT` and `CHAPPE_ROLES` in its
-settings, or add a map entry for its directory.
+root itself, is still not registered. To set the project of one repository by hand, set
+`CHAPPE_PROJECT` and `CHAPPE_ROLES` in its settings, or add a map entry for its directory.
+
+### The project follows the session
+
+The project is decided when the session starts, and follows it as its branch does: when the
+directory it works in (found as in [The branch follows the worktree](#the-branch-follows-the-worktree))
+lies in a git checkout with an `origin` below the root, the hooks apply the same rules to that
+directory, and when they give another project than the one registered or sent last, the new
+project goes with the next inbox check at once, even inside the three-second limit. A session
+that starts in a parent directory of several repositories (registered under the parent's name)
+and works in one of them by `cd` is then found by `project:REPO`, `branch:REPO/BRANCH` and
+`chappe who --project REPO`. Its roles, issue and name do not change.
+
+The limits:
+
+- A session with `CHAPPE_PROJECT` set never moves.
+- A map entry for the directory still wins: a directory gathered by `CHAPPE_PROJECT_MAP` keeps its
+  project in every checkout below it.
+- Only a checkout below the root with an `origin` moves the session. A directory outside the root,
+  the root itself, a directory that is not a checkout or a checkout without an `origin` changes
+  nothing: the session stays in the project it was in last.
+- A service older than this refuses the field; the hooks then ask without it and stop sending it
+  for that session. Starting the session again registers it where it starts.
 
 ## Antigravity CLI
 

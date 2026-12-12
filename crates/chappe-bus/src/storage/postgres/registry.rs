@@ -244,6 +244,14 @@ fn move_place(
     Ok(changed > 0)
 }
 
+fn move_project(c: &mut Client, handle: &str, project: &str) -> Result<bool> {
+    let changed = c.execute(
+        "UPDATE sessions SET project = $2 WHERE handle = $1 AND project IS DISTINCT FROM $2",
+        &[&handle, &project],
+    )?;
+    Ok(changed > 0)
+}
+
 fn touch(c: &mut Client, handle: &str, now: i64) -> Result<()> {
     c.execute(
         "UPDATE sessions SET last_seen = $2, process_gone_at = NULL, idle_since = NULL
@@ -391,6 +399,10 @@ on_both! {
             let handle = handle.to_owned();
             let (wt, branch) = (wt.map(str::to_owned), branch.map(str::to_owned));
             self.on(move |c| move_place(c, &handle, wt.as_deref(), branch.as_deref()))
+        }
+        fn move_project(&self, handle: &str, project: &str) -> Result<bool> {
+            let (handle, project) = (handle.to_owned(), project.to_owned());
+            self.on(move |c| move_project(c, &handle, &project))
         }
         fn touch(&self, handle: &str, now: i64) -> Result<()> {
             let handle = handle.to_owned();

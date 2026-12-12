@@ -67,6 +67,9 @@ pub trait RegistryStore {
         worktree: Option<&str>,
         branch: Option<&str>,
     ) -> Result<bool>;
+    /// Moves the session to `project` (which exists); nothing else of it changes. Says
+    /// whether anything changed.
+    fn move_project(&self, handle: &str, project: &str) -> Result<bool>;
     /// A signal from the session: seen now, its process is there, not idle.
     fn touch(&self, handle: &str, now: i64) -> Result<()>;
     /// Ends the session unless it has already ended.
@@ -98,6 +101,7 @@ pub(crate) const METHODS: &[&str] = &[
     "end_stewards_of_tool",
     "rename_unless_by_hand",
     "move_place",
+    "move_project",
     "touch",
     "end_session",
     "stored_tokens",

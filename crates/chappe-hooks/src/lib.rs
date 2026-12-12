@@ -602,6 +602,7 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                 &InboxBody {
                     handle: &h,
                     name: None,
+                    project: None,
                     worktree: None,
                     branch: None,
                     activity: None,

@@ -293,6 +293,32 @@ contract_tests! {
         });
     }
 
+    move_project_changes_only_the_project => |s| {
+        s.each_way(|r| {
+            let a = agent("claude");
+            let first = NewSession {
+                issue: Some("7".into()),
+                branch: Some("main".into()),
+                worktree: Some("/w".into()),
+                name: Some("Mine".into()),
+                name_by_hand: true,
+                ..new("audio", "parent")
+            };
+            r.insert_session("audio-1", &a, &first, true, T0).unwrap();
+            let before = get(r, "audio-1");
+            assert!(r.move_project("audio-1", "repo").unwrap());
+            assert!(!r.move_project("audio-1", "repo").unwrap(), "already there");
+            let after = get(r, "audio-1");
+            assert_eq!(after.project, "repo");
+            assert_eq!(Session { project: "parent".into(), ..after }, before);
+            let found = r.live_sessions(Filter { project: Some("repo"), ..everyone() }, T0).unwrap();
+            assert_eq!(handles(found), ["audio-1"]);
+            let gone = r.live_sessions(Filter { project: Some("parent"), ..everyone() }, T0).unwrap();
+            assert!(gone.is_empty());
+            assert!(!r.move_project("nobody", "repo").unwrap());
+        });
+    }
+
     touch_and_end_session => |s| {
         s.each_way(|r| {
             r.insert_session("audio-1", &agent("claude"), &new("audio", "p"), false, T0).unwrap();

@@ -487,6 +487,46 @@ fn a_session_says_where_it_is_now() {
 }
 
 #[test]
+fn a_session_moves_to_the_project_of_the_repository_it_works_in() {
+    let s = store();
+    let first = NewSession {
+        issue: Some("7".into()),
+        branch: Some("feat/x".into()),
+        ..new("dev", "parent")
+    };
+    let h = s.register(&devbox(), first, T0).unwrap().handle;
+    let before = s.session(&h).unwrap().unwrap();
+    assert!(s.set_project(&devbox(), &h, "repo").unwrap());
+    assert!(
+        !s.set_project(&devbox(), &h, "repo").unwrap(),
+        "already there"
+    );
+    let after = s.session(&h).unwrap().unwrap();
+    assert_eq!(after.project, "repo");
+    // Nothing else of the session changes.
+    assert_eq!(
+        Session {
+            project: "parent".into(),
+            ..after
+        },
+        before
+    );
+    // A new project is created, as by a registration.
+    assert!(s.nav().unwrap().iter().any(|p| p.name == "repo"));
+    // Only the token that registered the session moves it, and only to a valid name.
+    assert!(matches!(
+        s.set_project(&agent("mac", "claude"), &h, "other"),
+        Err(SessionError::Forbidden)
+    ));
+    for bad in ["", "Repo", "a b", "-x", &"x".repeat(33)] {
+        let err = s.set_project(&devbox(), &h, bad).unwrap_err().to_string();
+        assert!(err.contains("project: lowercase letters"), "{bad:?}: {err}");
+    }
+    assert!(!s.nav().unwrap().iter().any(|p| p.name == "other"));
+    assert_eq!(s.session(&h).unwrap().unwrap().project, "repo");
+}
+
+#[test]
 fn registry_adds_no_messages() {
     let s = store();
     s.ensure_projects(&["all".into()]).unwrap();

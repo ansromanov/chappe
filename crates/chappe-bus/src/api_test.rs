@@ -1166,6 +1166,84 @@ async fn a_session_that_reports_another_branch_is_found_on_it() {
 }
 
 #[tokio::test]
+async fn a_session_that_reports_another_project_is_found_in_it() {
+    let (app, state) = app();
+    let me = register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"repo"}"#).await;
+    let dev = register(
+        &app,
+        TOKEN,
+        r#"{"roles":["dev"],"project":"parent","issue":"7"}"#,
+    )
+    .await;
+    let notice = |to: &str| {
+        format!(
+            r#"{{"handle":"{me}","kind":"notice","to":"{to}","what":"the pull request for {to} changed","why":"the checks failed"}}"#
+        )
+    };
+    let receivers = |to: &str| {
+        let body = notice(to);
+        let app = &app;
+        async move {
+            let dry = body.replacen('{', r#"{"dry_run":true,"#, 1);
+            // Nobody there is a refusal that names no session.
+            post(app, TOKEN_MAC, "/v1/messages", &dry).await.1
+        }
+    };
+    let listed = |project: &str| {
+        let uri = format!("/v1/sessions?project={project}");
+        let app = &app;
+        async move { call(app, api("GET", &uri, Some(TOKEN), None)).await.2 }
+    };
+    let inbox = |fields: &str| format!(r#"{{"handle":"{dev}"{fields}}}"#);
+    let mut events = state.events.subscribe();
+    // The hook reports the repository and the branch the session works in now.
+    let (status, out) = post(
+        &app,
+        TOKEN,
+        "/v1/inbox",
+        &inbox(r#","project":"repo","worktree":"/w/repo","branch":"feat/x""#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let mut seen = Vec::new();
+    while let Ok(topic) = events.try_recv() {
+        seen.push(topic);
+    }
+    assert!(
+        seen.iter().any(|t| t == "board") && seen.iter().any(|t| t == "nav"),
+        "{seen:?}"
+    );
+    assert!(receivers("branch:repo/feat/x").await.contains(&dev));
+    assert!(receivers("project:repo").await.contains(&dev));
+    let parent = receivers("project:parent").await;
+    assert!(
+        !parent.contains(&dev) && parent.contains("nobody is working"),
+        "{parent}"
+    );
+    assert!(listed("repo").await.contains(&dev));
+    assert!(!listed("parent").await.contains(&dev));
+    let stored = state.store.session(&dev).unwrap().unwrap();
+    assert_eq!(
+        (stored.project.as_str(), stored.issue.as_deref()),
+        ("repo", Some("7"))
+    );
+    // A bad name is refused, with the reason, and moves nothing.
+    let (status, out) = post(&app, TOKEN, "/v1/inbox", &inbox(r#","project":"Bad Name""#)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{out}");
+    assert!(out.contains("project"), "{out}");
+    // Another token cannot move the session.
+    let (status, _) = post(
+        &app,
+        TOKEN_MAC,
+        "/v1/inbox",
+        &inbox(r#","project":"other""#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(state.store.session(&dev).unwrap().unwrap().project, "repo");
+}
+
+#[tokio::test]
 async fn the_waiter_of_an_idle_session_gets_an_ask_over_http() {
     let (app, _) = app();
     let browser = register(&app, TOKEN, r#"{"roles":["browser"],"project":"demo"}"#).await;

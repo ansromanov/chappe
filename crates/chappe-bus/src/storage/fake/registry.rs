@@ -209,6 +209,19 @@ macro_rules! registry_over_state {
                 }))
             }
 
+            fn move_project(&self, handle: &str, project: &str) -> Result<bool> {
+                Ok(self.with(|st| {
+                    let Some(f) = session_mut(st, handle) else {
+                        return false;
+                    };
+                    if f.session.project == project {
+                        return false;
+                    }
+                    f.session.project = project.to_string();
+                    true
+                }))
+            }
+
             fn touch(&self, handle: &str, now: i64) -> Result<()> {
                 self.with(|st| {
                     if let Some(f) = session_mut(st, handle) {

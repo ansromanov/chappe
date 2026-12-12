@@ -205,6 +205,9 @@ fn valid_role(s: &str) -> bool {
     valid_name(s, |c| c.is_ascii_lowercase(), 24)
 }
 
+/// Why a project name is refused.
+const BAD_PROJECT: &str = "project: lowercase letters, digits and '-', up to 32 characters";
+
 pub(crate) fn valid_project(s: &str) -> bool {
     valid_name(s, |c| c.is_ascii_lowercase() || c.is_ascii_digit(), 32)
 }
@@ -255,7 +258,7 @@ impl NewSession {
         }
         let project = self.project.trim().to_string();
         if !valid_project(&project) {
-            return invalid("project: lowercase letters, digits and '-', up to 32 characters");
+            return invalid(BAD_PROJECT);
         }
         Ok(NewSession {
             roles,
@@ -446,6 +449,23 @@ impl Store {
                 worktree.as_deref(),
                 branch.as_deref(),
             )?))
+        })
+    }
+
+    /// The project the session works in now, as its hook sees it (the repository it moved
+    /// into). The name is checked as at registration and a new project is created; nothing
+    /// else of the session changes. Says whether anything changed.
+    pub fn set_project(&self, agent: &Agent, handle: &str, project: &str) -> Result<bool> {
+        self.atomically(|tx| {
+            if let Err(e) = owned_in(tx, agent, handle)? {
+                return Ok(Err(e));
+            }
+            let project = project.trim();
+            if !valid_project(project) {
+                return Ok(invalid(BAD_PROJECT));
+            }
+            tx.ensure_project(project)?;
+            Ok(Ok(tx.move_project(handle, project)?))
         })
     }
 

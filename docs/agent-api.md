@@ -189,6 +189,14 @@ The body may carry `activity` for the registry: `{"tool": "Bash", "command": "..
 "repo": "github.com/acme/core", "root": "/work/core", "turn_start": true}` (all optional; `turn_start` forgets the files of the previous turn). The service
 cuts and cleans it, and an `activity` it cannot take does not cost the session its inbox.
 
+It may also carry where the session works now: `worktree` and `branch` (see above), and `project`,
+the project of the repository it moved into. A `project` is checked as at registration (lowercase
+letters, digits and `-`, up to 32 characters; an unknown one is created) and changes nothing else of
+the session: a bad name is refused with `422`, a session of another token with `403`, before anything
+of the request is applied. From then on `who --project`, `project:` and `branch:` find the session in
+its new project. A service older than this field refuses it with `422` (`unknown field`); the hook
+then asks again without it.
+
 ### Edit collisions
 
 When two live sessions of one project report an edit of the same path of one repository from

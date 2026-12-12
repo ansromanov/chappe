@@ -494,6 +494,26 @@ fn the_doctor_says_the_origin_remote_decided_the_project_and_never_prints_its_ad
         line.contains("renamed (roles dev)") && line.contains("origin remote"),
         "{text}"
     );
+    let follows = |text: &str| {
+        text.lines()
+            .find(|l| l.contains("project follows the session"))
+            .unwrap_or_default()
+            .to_string()
+    };
+    let line = follows(&text);
+    assert!(
+        line.starts_with("ok") && line.contains("CHAPPE_PROJECT_MAP") && line.contains("origin"),
+        "{text}"
+    );
+    // An explicit project stays.
+    let mut explicit = env.clone();
+    for (k, v) in [("CHAPPE_PROJECT", "demo"), ("CHAPPE_ROLES", "dev")] {
+        explicit.vars.insert(k.into(), v.into());
+    }
+    let mut out = Vec::new();
+    run(&explicit, &mut out);
+    let other = String::from_utf8(out).unwrap();
+    assert!(follows(&other).contains("CHAPPE_PROJECT is set"), "{other}");
     assert!(
         !text.contains(&user) && !text.contains(&secret) && !text.contains("forge.example"),
         "{text}"
