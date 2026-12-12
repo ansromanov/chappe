@@ -3,7 +3,8 @@
 Status: accepted (2026-12). Issues: [#128](https://github.com/ansromanov/chappe/issues/128) (storage
 interface, first) and [#126](https://github.com/ansromanov/chappe/issues/126) (PostgreSQL, builds on it).
 #128 is implemented (plan steps 1 to 4, including the guard); #126 is in progress: the
-`storage::postgres` connection, lock, schema and paired migrations are in, the area traits are next.
+`storage::postgres` connection, lock, schema and paired migrations are in, and the registry and wake
+areas; the other area traits are next.
 See [Implementation](#implementation).
 
 ## Context
@@ -116,9 +117,12 @@ behind an interface that has an in-memory fake. This is enforced, not hoped for:
   creates the whole PostgreSQL schema (`schema/postgres.rs`).
 - `storage/postgres.rs` and `storage/postgres/` (#126, in progress): the connection (on a thread of its
   own, because the synchronous `postgres` client cannot be called from inside the service's Tokio
-  runtime), the advisory lock, the `schema_version` table and the migrations. The area traits are
-  stubs in `postgres/pending/` that fail with `StoreError::NotImplemented`; each later step replaces
-  one. `storage/engine.rs`: the backend `Store` runs on, chosen by `CHAPPE_DB`.
+  runtime), the advisory lock, the `schema_version` table and the migrations. The registry and wake
+  areas are in `postgres/{registry,wake}.rs`, written once over a small `OnClient` trait (the
+  connection, or the open transaction of `atomic`) and implemented for both handles by a macro. The
+  other area traits are stubs in `postgres/pending/` that fail with `StoreError::NotImplemented`;
+  each later step replaces one. The contract suite runs on PostgreSQL for the implemented areas;
+  the others are listed in `PENDING_ON_POSTGRES` (`storage/contract.rs`). `storage/engine.rs`: the backend `Store` runs on, chosen by `CHAPPE_DB`.
 - `storage/fake.rs` and `storage/fake/`: the in-memory fake.
 - `storage/contract.rs` and `storage/contract/`: the contract suite, run on both (tests only).
 - `crates/chappe-hooks/src/http.rs`, `crates/chappe-host/src/http.rs`: the `HttpClient` trait, its

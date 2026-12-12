@@ -25,6 +25,7 @@ impl Backend {
         match self {
             Backend::Sqlite(s) => s,
             Backend::Fake(s) => s,
+            Backend::Postgres(p) => &p.pg,
         }
     }
 

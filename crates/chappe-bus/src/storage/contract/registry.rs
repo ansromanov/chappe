@@ -70,6 +70,7 @@ impl Backend {
         match self {
             Backend::Sqlite(_) => Backend::sqlite(),
             Backend::Fake(_) => Backend::fake(),
+            Backend::Postgres(_) => Backend::new_postgres().expect("the server of this test"),
         }
     }
 
@@ -77,6 +78,7 @@ impl Backend {
         match self {
             Backend::Sqlite(s) => s,
             Backend::Fake(s) => s,
+            Backend::Postgres(p) => &p.pg,
         }
     }
 

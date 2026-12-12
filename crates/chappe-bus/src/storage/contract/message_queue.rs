@@ -23,6 +23,7 @@ impl Backend {
             Backend::Fake(s) => s
                 .delivery(id, handle)
                 .map(|d| (d.state.to_string(), d.handed_at, d.delivered_at)),
+            Backend::Postgres(_) => pending_on_postgres(),
         }
     }
 
@@ -44,6 +45,7 @@ impl Backend {
                     .collect()
             }
             Backend::Fake(s) => s.notes_of(handle),
+            Backend::Postgres(_) => pending_on_postgres(),
         }
     }
 
@@ -60,6 +62,7 @@ impl Backend {
                     > 0
             }
             Backend::Fake(s) => s.ask_told(id),
+            Backend::Postgres(_) => pending_on_postgres(),
         }
     }
 

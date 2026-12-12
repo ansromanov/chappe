@@ -21,6 +21,7 @@ impl Backend {
         match self {
             Backend::Sqlite(s) => s,
             Backend::Fake(s) => s,
+            Backend::Postgres(p) => &p.pg,
         }
     }
 
@@ -85,6 +86,7 @@ impl Backend {
                     .unwrap();
             }
             Backend::Fake(s) => s.seed_message(m.clone()),
+            Backend::Postgres(_) => pending_on_postgres(),
         }
     }
 
@@ -100,6 +102,7 @@ impl Backend {
                     .unwrap();
             }
             Backend::Fake(s) => s.add_delivery(id, handle),
+            Backend::Postgres(_) => pending_on_postgres(),
         }
     }
 }
@@ -354,6 +357,16 @@ impl Backend {
                 )
                 .unwrap(),
             Backend::Fake(s) => s.wake_times(id).unwrap(),
+            Backend::Postgres(p) => {
+                let r =
+                    p.db.client()
+                        .query_one(
+                            "SELECT created_at, not_before, note FROM wakes WHERE id = $1",
+                            &[&id],
+                        )
+                        .unwrap();
+                (r.get(0), r.get(1), r.get(2))
+            }
         }
     }
 
@@ -370,6 +383,14 @@ impl Backend {
                     .collect()
             }
             Backend::Fake(s) => s.wake_log(),
+            Backend::Postgres(p) => {
+                p.db.client()
+                    .query("SELECT at, machine, outcome FROM wake_log ORDER BY at", &[])
+                    .unwrap()
+                    .iter()
+                    .map(|r| (r.get(0), r.get(1), r.get(2)))
+                    .collect()
+            }
         }
     }
 }
