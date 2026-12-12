@@ -1,12 +1,14 @@
-//! The Hosts page (ADR 0005): each machine with its host daemon, the setup the daemon
-//! reported, and per harness its health, the reasons, and the connected sessions. Health is
-//! green, amber or red by class; every text is escaped. No token is ever shown: the view has
-//! none.
+//! The Hosts page (ADR 0005): a summary of what needs action, then each machine with its
+//! actions, its host daemon, the checks the daemon reported, and per harness its state, the
+//! reasons, the notes and the connected sessions. It only renders the decisions of
+//! `hosts::health` and `hosts::actions`. Health is green, amber or red by class; every text is
+//! escaped. No token is ever shown: the view has none.
 
 use std::fmt::Write;
 
 use super::{Nav, escape, format_ago, shell};
 use crate::hosts::HostsView;
+use crate::hosts::actions::{HarnessState, Summary, check_hint, check_result};
 use crate::hosts::health::{DaemonStatus, HarnessRow, Health, HostRow};
 use crate::session_label::{Facts, label};
 
@@ -16,6 +18,14 @@ fn health_badge(h: Health) -> &'static str {
         Health::Unknown => r#"<span class="health h-unknown">● unknown</span>"#,
         Health::Degraded => r#"<span class="health h-degraded">● degraded</span>"#,
         Health::Broken => r#"<span class="health h-broken">● broken</span>"#,
+    }
+}
+
+fn state_badge(s: HarnessState) -> &'static str {
+    match s {
+        HarnessState::Ok => r#"<span class="health h-ok">● ok</span>"#,
+        HarnessState::NotUsed => r#"<span class="health h-unknown">○ not used</span>"#,
+        HarnessState::Broken => r#"<span class="health h-broken">● broken</span>"#,
     }
 }
 
@@ -31,12 +41,13 @@ fn yes_no(v: Option<bool>) -> &'static str {
     }
 }
 
-fn reasons(out: &mut String, reasons: &[String]) {
-    if reasons.is_empty() {
+fn list<'a>(out: &mut String, class: &str, items: impl IntoIterator<Item = &'a String>) {
+    let mut items = items.into_iter().peekable();
+    if items.peek().is_none() {
         return;
     }
-    out.push_str(r#"<ul class="reasons">"#);
-    for r in reasons {
+    let _ = write!(out, r#"<ul class="{class}">"#);
+    for r in items {
         let _ = write!(out, "<li>{}</li>", escape(r));
     }
     out.push_str("</ul>");
@@ -55,6 +66,9 @@ fn daemon_line(h: &HostRow, now: i64) -> String {
             "; chappe-host {v} on {os}, reported {}",
             ago(now, d.reported_at)
         ),
+        _ if matches!(d.status, DaemonStatus::Online | DaemonStatus::Stale) => {
+            "; version: unknown (too old to report)".into()
+        }
         _ => String::new(),
     };
     escape(&format!("Host daemon: {status}{build}"))
@@ -68,14 +82,15 @@ fn harness_html(out: &mut String, machine: &str, h: &HarnessRow, now: i64) {
         out,
         r#"<h3>{tool} {badge}</h3><p class="about">token: {token} · served by the daemon: {served} · command found: {binary} · last signal: {signal} · last wake: {wake}</p>"#,
         tool = escape(&h.tool),
-        badge = health_badge(h.health),
+        badge = state_badge(h.state),
         token = if h.token { "yes" } else { "no" },
         served = yes_no(h.served),
         binary = yes_no(h.binary_found),
         signal = escape(&ago(now, h.last_signal)),
         wake = escape(&wake),
     );
-    reasons(out, &h.reasons);
+    list(out, "reasons", &h.reasons);
+    list(out, "notes", &h.notes);
     if h.sessions.is_empty() {
         return;
     }
@@ -115,20 +130,27 @@ fn host_html(out: &mut String, h: &HostRow, now: i64) {
         badge = health_badge(h.health),
         daemon = daemon_line(h, now),
     );
-    reasons(out, &h.reasons);
+    list(out, "actions", h.actions.iter().map(|a| &a.text));
+    list(out, "reasons", &h.reasons);
     if !h.checks.is_empty() {
-        out.push_str(r#"<table class="stats"><thead><tr><th>Check</th><th>Result</th><th>Detail</th></tr></thead><tbody>"#);
+        out.push_str(r#"<table class="stats"><thead><tr><th>Check</th><th>Result</th><th>Detail</th><th>Fix</th></tr></thead><tbody>"#);
         for c in &h.checks {
-            let result = match c.ok {
-                Some(true) => r#"<span class="health h-ok">ok</span>"#,
-                Some(false) => r#"<span class="health h-degraded">failed</span>"#,
-                None => r#"<span class="health h-unknown">n/a</span>"#,
+            let class = match c.ok {
+                Some(true) => "h-ok",
+                Some(false) => "h-degraded",
+                None => "h-unknown",
+            };
+            let fix = match c.ok {
+                Some(false) => check_hint(&c.name).unwrap_or(""),
+                _ => "",
             };
             let _ = write!(
                 out,
-                "<tr><td>{}</td><td>{result}</td><td>{}</td></tr>",
+                r#"<tr><td>{}</td><td><span class="health {class}">{}</span></td><td>{}</td><td>{}</td></tr>"#,
                 escape(&c.name),
-                escape(&c.detail)
+                check_result(c.ok),
+                escape(&c.detail),
+                escape(fix)
             );
         }
         out.push_str("</tbody></table>");
@@ -139,11 +161,36 @@ fn host_html(out: &mut String, h: &HostRow, now: i64) {
     out.push_str("</section>");
 }
 
-/// The machines known from the tokens, worst first, then by name.
+/// How many machines are ok and how many need action, always; then the actions, if any.
+fn summary_html(out: &mut String, s: &Summary) {
+    let plural = if s.machines_ok == 1 { "" } else { "s" };
+    let _ = write!(
+        out,
+        r#"<section class="summary"><p>{ok} machine{plural} ok · {need} need action</p>"#,
+        ok = s.machines_ok,
+        need = s.machines_need_action,
+    );
+    if !s.actions.is_empty() {
+        out.push_str(r#"<ul class="actions">"#);
+        for a in &s.actions {
+            let _ = write!(
+                out,
+                "<li><b>{}</b> → {}</li>",
+                escape(&a.machine),
+                escape(&a.text)
+            );
+        }
+        out.push_str("</ul>");
+    }
+    out.push_str("</section>");
+}
+
+/// The summary, then the machines known from the tokens, worst first, then by name.
 pub fn hosts_page(nav: &Nav, view: &HostsView) -> String {
     let mut hosts: Vec<&HostRow> = view.hosts.iter().collect();
     hosts.sort_by(|a, b| b.health.cmp(&a.health).then(a.machine.cmp(&b.machine)));
     let mut body = String::new();
+    summary_html(&mut body, &view.summary);
     if hosts.is_empty() {
         body.push_str(r#"<p class="empty">No machine has a token yet.</p>"#);
     }
@@ -151,8 +198,11 @@ pub fn hosts_page(nav: &Nav, view: &HostsView) -> String {
         host_html(&mut body, h, view.now);
     }
     let main = format!(
-        r#"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><h1>Hosts</h1><span class="about">machines from the tokens, their host daemons and harnesses; the same as JSON at <a href="/hosts.json">/hosts.json</a></span></div></header>
+        r#"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><h1>Hosts</h1><span class="about">machines with a token or a signal (one that never joined is not listed), their host daemons and harnesses; the same as JSON at <a href="/hosts.json">/hosts.json</a></span></div></header>
 <div class="scroll">{body}</div>"#
     );
     shell("Hosts — chappe-bus", nav, None, "", &main)
 }
+
+#[cfg(test)]
+mod tests;

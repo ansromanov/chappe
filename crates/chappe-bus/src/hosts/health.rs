@@ -7,6 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
+use super::actions::{
+    Action, DAEMON, HarnessState, check_action, check_hint, check_problem, harness_state,
+};
 use super::report::{Check, HostReport};
 use crate::registry::Session;
 use crate::storage::{LastWake, WakeState};
@@ -67,6 +70,8 @@ pub struct HostRow {
     pub health: Health,
     /// The machine's own findings (the daemon and the checks); a harness has its own.
     pub reasons: Vec<String>,
+    /// What to fix on the machine, its daemon and its harnesses; empty when nothing.
+    pub actions: Vec<Action>,
     pub daemon: DaemonRow,
     /// The setup as the daemon reported it.
     pub checks: Vec<Check>,
@@ -85,8 +90,12 @@ pub struct DaemonRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HarnessRow {
     pub tool: String,
+    /// Whether it works: `ok`, `not_used` (no fault, but never used here) or `broken`.
+    pub state: HarnessState,
     pub health: Health,
     pub reasons: Vec<String>,
+    /// Expected limits and why it counts as not used: quiet, never a fault.
+    pub notes: Vec<String>,
     pub token: bool,
     /// Whether the daemon serves the tool; `None` without a report.
     pub served: Option<bool>,
@@ -171,15 +180,34 @@ fn session_row(s: &Session, now: i64) -> SessionRow {
     }
 }
 
-/// The row of one harness: the tool's token, whether the daemon serves it and finds its
-/// command, the newest signal of a session, the newest wake.
-fn harness(f: &MachineFacts, tool: &str, daemon: DaemonStatus, now: i64) -> HarnessRow {
+/// The row of one harness and its actions: the tool's token, whether the daemon serves it and
+/// finds its command, the failed checks that are its own, the newest signal of a session, the
+/// newest wake. A harness never used here has no fault for a missing command or a never
+/// signalling session: it is `not_used`, with a note.
+fn harness(
+    f: &MachineFacts,
+    tool: &str,
+    daemon: DaemonStatus,
+    checks: &[Check],
+    taken: &mut BTreeSet<String>,
+    now: i64,
+) -> (HarnessRow, Vec<Action>) {
     let mut findings: Vec<(Health, String)> = Vec::new();
+    let mut actions: Vec<Action> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    let last_signal = f.signals.get(tool).copied();
+    let used = last_signal.is_some() || f.sessions.iter().any(|s| s.tool == tool);
     let token = f.tokens.contains(tool);
     if !token {
         findings.push((
             Health::Broken,
             format!("no token for {tool} on this machine: its sessions cannot join"),
+        ));
+        actions.push(Action::new(
+            tool,
+            format!(
+                "{tool}: sessions signal but this machine has no {tool} token: issue a {tool} token for this machine"
+            ),
         ));
     }
     let report = f.report.as_ref().map(|(_, r)| r);
@@ -187,28 +215,58 @@ fn harness(f: &MachineFacts, tool: &str, daemon: DaemonStatus, now: i64) -> Harn
     let binary_found = report
         .and_then(|r| r.tools.get(tool))
         .and_then(|t| t.binary_found);
+    let command_missing =
+        daemon != DaemonStatus::None && served == Some(true) && binary_found == Some(false);
     if daemon != DaemonStatus::None {
         if served == Some(false) {
-            findings.push((
-                Health::Degraded,
-                "not served by the host daemon: idle sessions are not woken".into(),
+            notes.push(format!(
+                "idle sessions are not woken: the host daemon has no adapter for {tool}"
             ));
         }
-        if served == Some(true) && binary_found == Some(false) {
-            findings.push((
-                Health::Broken,
-                format!("the host daemon does not find the {tool} command: a wake cannot start it"),
-            ));
+        if command_missing {
+            if used {
+                findings.push((
+                    Health::Broken,
+                    format!(
+                        "the host daemon does not find the {tool} command: a wake cannot start it"
+                    ),
+                ));
+                actions.push(Action::new(tool, format!("{tool}: sessions run but the host daemon does not find the {tool} command: install it or put it on the PATH of chappe-host")));
+            } else {
+                notes.push(format!("not used here: the host daemon does not find the {tool} command and no session has signalled"));
+            }
+        }
+    }
+    if binary_found == Some(true) || used {
+        for c in checks.iter().filter(|c| c.ok == Some(false)) {
+            if let Some(problem) = check_problem(&c.name, tool) {
+                taken.insert(c.name.clone());
+                findings.push((Health::Degraded, format!("{}: {problem}", c.name)));
+                let hint = check_hint(&c.name).unwrap_or("run `chappe doctor`");
+                actions.push(Action::new(
+                    tool,
+                    format!("{tool}: installed but {problem}: {hint}"),
+                ));
+            }
         }
     }
     let last_wake = f.wakes.get(tool).map(wake_row).map(|(row, finding)| {
         if let Some(text) = finding {
+            actions.push(Action::new(
+                tool,
+                format!("{tool}: {text}: see the log of chappe-host"),
+            ));
             findings.push((Health::Degraded, text));
         }
         row
     });
-    let last_signal = f.signals.get(tool).copied();
+    let state = harness_state(actions.len(), used);
     match last_signal {
+        None if state == HarnessState::NotUsed => {
+            if !command_missing {
+                notes.push("not used here: has a token but no session has ever signalled; remove the token if unwanted".into());
+            }
+        }
         None => findings.push((
             Health::Unknown,
             format!("no session of {tool} has signalled yet"),
@@ -226,17 +284,20 @@ fn harness(f: &MachineFacts, tool: &str, daemon: DaemonStatus, now: i64) -> Harn
         .map(|s| session_row(s, now))
         .collect();
     sessions.sort_by(|a, b| a.handle.cmp(&b.handle));
-    HarnessRow {
+    let row = HarnessRow {
         tool: tool.to_string(),
+        state,
         health: worst(&findings),
         reasons: findings.into_iter().map(|(_, r)| r).collect(),
+        notes,
         token,
         served,
         binary_found,
         last_signal,
         last_wake,
         sessions,
-    }
+    };
+    (row, actions)
 }
 
 fn worst(findings: &[(Health, String)]) -> Health {
@@ -247,19 +308,44 @@ fn worst(findings: &[(Health, String)]) -> Health {
 pub fn host_health(f: &MachineFacts, now: i64) -> HostRow {
     let status = daemon_status(f.tokens.contains("host"), f.last_poll, now);
     let mut findings: Vec<(Health, String)> = Vec::new();
+    let mut actions: Vec<Action> = Vec::new();
     match (status, f.last_poll) {
-        (DaemonStatus::Stale, Some(t)) => findings.push((
-            Health::Degraded,
-            format!(
-                "the host daemon has not asked for work for {}: idle sessions are not woken",
-                duration(now - t)
-            ),
-        )),
-        (DaemonStatus::Never, _) => findings.push((
-            Health::Degraded,
-            "the host daemon has a token but never asked for work".into(),
-        )),
+        (DaemonStatus::Stale, Some(t)) => {
+            findings.push((
+                Health::Degraded,
+                format!(
+                    "the host daemon has not asked for work for {}: idle sessions are not woken",
+                    duration(now - t)
+                ),
+            ));
+            actions.push(Action::new(
+                DAEMON,
+                format!(
+                    "host daemon has not asked for work for {}: check that chappe-host is running",
+                    duration(now - t)
+                ),
+            ));
+        }
+        (DaemonStatus::Never, _) => {
+            findings.push((
+                Health::Degraded,
+                "the host daemon has a token but never asked for work".into(),
+            ));
+            actions.push(Action::new(DAEMON, "host daemon has a token but never asked for work: start chappe-host, or remove the host token if this machine has no daemon".into()));
+        }
         _ => {}
+    }
+    // A daemon that asks for work but never reported is older than the report (0.8.0); its
+    // version is not guessed from anything else.
+    if matches!(status, DaemonStatus::Online | DaemonStatus::Stale) && f.report.is_none() {
+        findings.push((
+            Health::Degraded,
+            "no report: the daemon is older than 0.8.0 — update chappe-host".into(),
+        ));
+        actions.push(Action::new(
+            DAEMON,
+            "host daemon is older than 0.8.0 and sends no report: update chappe-host".into(),
+        ));
     }
     let checks = f
         .report
@@ -278,10 +364,23 @@ pub fn host_health(f: &MachineFacts, now: i64) -> HostRow {
         .chain(f.sessions.iter().map(|s| s.tool.as_str()))
         .filter(|t| *t != "host")
         .collect();
+    // The failed checks a harness took as its own fault; the rest are actions of their own.
+    let mut taken: BTreeSet<String> = BTreeSet::new();
+    let mut harness_actions: Vec<Action> = Vec::new();
     let harnesses: Vec<HarnessRow> = tools
         .into_iter()
-        .map(|t| harness(f, t, status, now))
+        .map(|t| {
+            let (row, acts) = harness(f, t, status, &checks, &mut taken, now);
+            harness_actions.extend(acts);
+            row
+        })
         .collect();
+    for c in checks.iter().filter(|c| c.ok == Some(false)) {
+        if !taken.contains(&c.name) {
+            actions.push(check_action(&c.name, &c.detail));
+        }
+    }
+    actions.extend(harness_actions);
     let health = harnesses
         .iter()
         .map(|h| h.health)
@@ -292,6 +391,7 @@ pub fn host_health(f: &MachineFacts, now: i64) -> HostRow {
         machine: f.machine.clone(),
         health,
         reasons: findings.into_iter().map(|(_, r)| r).collect(),
+        actions,
         daemon: DaemonRow {
             status,
             last_poll: f.last_poll,
