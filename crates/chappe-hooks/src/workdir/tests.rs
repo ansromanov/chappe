@@ -1,0 +1,220 @@
+use super::*;
+use serde_json::json;
+
+/// The directories of a made-up machine.
+const DIRS: &[&str] = &[
+    "/",
+    "/w",
+    "/w/repo",
+    "/w/repo/src",
+    "/w/wt",
+    "/w/wt/feat-x",
+    "/w/wt/feat-x/src",
+    "/w/wt/my tree",
+    "/w/wt/it's",
+    "/home/u",
+    "/home/u/code",
+];
+
+fn is_dir(d: &str) -> bool {
+    DIRS.contains(&d)
+}
+
+fn bash(command: &str) -> Value {
+    json!({"cwd": "/w/repo", "tool_calls": [{"tool_name": "Bash", "tool_input": {"command": command}}]})
+}
+
+fn located(payload: &Value) -> Option<Located> {
+    working_dir(payload, Some("/home/u"), &is_dir)
+}
+
+#[test]
+fn a_cd_in_a_shell_call_says_where_the_session_works() {
+    let tool = |d: &str| Some(Located::Tool(d.to_string()));
+    let cwd = Some(Located::Cwd("/w/repo".into()));
+    for (command, want) in [
+        ("cd /w/wt/feat-x && cargo test", tool("/w/wt/feat-x")),
+        ("cd /w/wt/feat-x", tool("/w/wt/feat-x")),
+        ("cd /w/wt/feat-x/ ; git status", tool("/w/wt/feat-x")),
+        ("cd ../wt/feat-x && make", tool("/w/wt/feat-x")),
+        ("cd src", tool("/w/repo/src")),
+        ("cd ./src/.. && ls", tool("/w/repo")),
+        ("pushd /w/wt/feat-x >/dev/null && ls", tool("/w/wt/feat-x")),
+        ("cd -P /w/wt/feat-x", tool("/w/wt/feat-x")),
+        ("cd -- /w/wt/feat-x", tool("/w/wt/feat-x")),
+        (r#"cd "/w/wt/my tree" && ls"#, tool("/w/wt/my tree")),
+        ("cd '/w/wt/my tree'", tool("/w/wt/my tree")),
+        (r"cd /w/wt/my\ tree", tool("/w/wt/my tree")),
+        (r#"cd "/w/wt/it's""#, tool("/w/wt/it's")),
+        ("cd ~/code && ls", tool("/home/u/code")),
+        ("cd", tool("/home/u")),
+        ("cd ~", tool("/home/u")),
+        ("cd /w/wt\ncargo test", tool("/w/wt")),
+        ("cd /w/wt || exit 1", tool("/w/wt")),
+        // Several: the last that resolves, relative to the one before.
+        ("cd /w/wt && cd feat-x && cd src", tool("/w/wt/feat-x/src")),
+        ("cd /w/wt/feat-x && cd /nowhere", tool("/w/wt/feat-x")),
+        ("cd /w/wt/feat-x && cd $DIR && cd src", tool("/w/wt/feat-x")),
+        // A subshell's cd is where the work happens; the shell comes back after it.
+        ("(cd /w/wt && make) && cd src", tool("/w/repo/src")),
+        ("(cd /w/wt/feat-x && cargo test)", tool("/w/wt/feat-x")),
+        // What cannot be resolved is not guessed.
+        ("cd -", cwd.clone()),
+        ("cd $HOME/code", cwd.clone()),
+        ("cd \"$(git rev-parse --show-toplevel)\"", cwd.clone()),
+        ("cd `pwd`/src", cwd.clone()),
+        ("cd /w/wt/feat-*", cwd.clone()),
+        ("cd ~other/code", cwd.clone()),
+        ("cd /nowhere && ls", cwd.clone()),
+        ("cd nowhere/src", cwd.clone()),
+        (r"cd C:\w\wt", cwd.clone()),
+        ("pushd", cwd.clone()),
+        ("pushd +1", cwd.clone()),
+        // Not a cd, or a cd that is an argument of something else.
+        ("cargo test", cwd.clone()),
+        ("echo cd /w/wt", cwd.clone()),
+        ("git -C /w/wt status", cwd.clone()),
+        ("echo 'x && cd /w/wt'", cwd.clone()),
+    ] {
+        assert_eq!(located(&bash(command)), want, "{command}");
+    }
+}
+
+#[test]
+fn an_edited_file_says_where_the_session_works_and_a_read_one_does_not() {
+    let call = |tool: &str, key: &str, path: &str| json!({"cwd": "/w/repo", "tool_calls": [{"tool_name": tool, "tool_input": {key: path}}]});
+    let tool = |d: &str| Some(Located::Tool(d.to_string()));
+    let cwd = Some(Located::Cwd("/w/repo".into()));
+    for (payload, want) in [
+        (
+            call("Edit", "file_path", "/w/wt/feat-x/src/a.rs"),
+            tool("/w/wt/feat-x/src"),
+        ),
+        (
+            call("Write", "file_path", "/w/wt/feat-x/new.md"),
+            tool("/w/wt/feat-x"),
+        ),
+        (
+            call("MultiEdit", "file_path", "src/a.rs"),
+            tool("/w/repo/src"),
+        ),
+        (
+            call("NotebookEdit", "notebook_path", "/w/wt/n.ipynb"),
+            tool("/w/wt"),
+        ),
+        // Reading a file elsewhere does not move the session.
+        (
+            call("Read", "file_path", "/w/wt/feat-x/Cargo.toml"),
+            cwd.clone(),
+        ),
+        // A file in a directory that is not there, or of a tool that does not name one.
+        (call("Write", "file_path", "/nowhere/a.rs"), cwd.clone()),
+        (call("Grep", "path", "/w/wt"), cwd.clone()),
+    ] {
+        assert_eq!(located(&payload), want, "{payload}");
+    }
+}
+
+#[test]
+fn the_last_call_that_says_something_wins_and_the_cwd_is_the_fallback() {
+    let batch = json!({"cwd": "/w/repo", "tool_calls": [
+        {"tool_name": "Bash", "tool_input": {"command": "cd /w/wt && ls"}},
+        {"tool_name": "Edit", "tool_input": {"file_path": "/w/wt/feat-x/src/a.rs"}},
+        {"tool_name": "Bash", "tool_input": {"command": "cargo test"}}
+    ]});
+    assert_eq!(
+        located(&batch),
+        Some(Located::Tool("/w/wt/feat-x/src".into()))
+    );
+    // A read after the move leaves the session where its `cd` took it.
+    let read_after = json!({"cwd": "/w/repo", "tool_calls": [
+        {"tool_name": "Bash", "tool_input": {"command": "cd /w/wt/feat-x"}},
+        {"tool_name": "Read", "tool_input": {"file_path": "/w/repo/src/a.rs"}}
+    ]});
+    assert_eq!(
+        located(&read_after),
+        Some(Located::Tool("/w/wt/feat-x".into()))
+    );
+    // One call at the top of the payload (PreToolUse, PostToolUse).
+    let single =
+        json!({"cwd": "/w/repo", "tool_name": "Bash", "tool_input": {"command": "cd /w/wt"}});
+    assert_eq!(located(&single), Some(Located::Tool("/w/wt".into())));
+    // Nothing to go on: the cwd, or nothing at all.
+    assert_eq!(
+        located(&json!({"cwd": "/w/repo"})),
+        Some(Located::Cwd("/w/repo".into()))
+    );
+    assert_eq!(located(&json!({})), None);
+    // Without a home a `~` is not resolved.
+    assert_eq!(
+        working_dir(&bash("cd ~/code"), None, &is_dir),
+        Some(Located::Cwd("/w/repo".into()))
+    );
+}
+
+fn memo(cwd: &str, dir: &str, worktree: &str, branch: &str) -> Memo {
+    Memo {
+        cwd: Some(cwd.into()),
+        dir: Some(dir.into()),
+        worktree: Some(worktree.into()),
+        branch: Some(branch.into()),
+    }
+}
+
+#[test]
+fn the_directory_to_look_at_does_not_flap_back_to_an_unchanged_cwd() {
+    let tool = Located::Tool("/w/wt/feat-x".into());
+    let cwd = Located::Cwd("/w/repo".into());
+    let was = memo("/w/repo", "/w/wt/feat-x", "/w/wt/feat-x", "feat/x");
+    // The tools point somewhere: there.
+    assert_eq!(
+        dir_to_check(Some(&tool), &was).as_deref(),
+        Some("/w/wt/feat-x")
+    );
+    // The same cwd as before says nothing new: where the session was last seen.
+    assert_eq!(
+        dir_to_check(Some(&cwd), &was).as_deref(),
+        Some("/w/wt/feat-x")
+    );
+    // A cwd that moved, or the first look, is the cwd.
+    let moved = memo("/w/other", "/w/wt/feat-x", "/w/wt/feat-x", "feat/x");
+    assert_eq!(dir_to_check(Some(&cwd), &moved).as_deref(), Some("/w/repo"));
+    assert_eq!(
+        dir_to_check(Some(&cwd), &Memo::default()).as_deref(),
+        Some("/w/repo")
+    );
+    assert_eq!(dir_to_check(None, &Memo::default()), None);
+}
+
+#[test]
+fn a_changed_place_is_sent_and_a_new_branch_is_sent_at_once() {
+    let place = |w: &str, b: Option<&str>| Place {
+        worktree: w.into(),
+        branch: b.map(str::to_string),
+    };
+    let was = memo("/w/repo", "/w/repo", "/w/repo", "main");
+    let same = place("/w/repo", Some("main"));
+    let other_tree = place("/w/wt/copy", Some("main"));
+    let feat = place("/w/wt/feat-x", Some("feat/x"));
+    let detached = place("/w/wt/old", None);
+    // Nothing changed: the ask goes when it is due, without the place.
+    assert_eq!(decide(&was, Some(&same), true), (true, None));
+    assert_eq!(decide(&was, Some(&same), false), (false, None));
+    assert_eq!(decide(&was, None, true), (true, None));
+    // Another worktree of the same branch waits for the next due ask.
+    assert_eq!(
+        decide(&was, Some(&other_tree), true),
+        (true, Some(&other_tree))
+    );
+    assert_eq!(decide(&was, Some(&other_tree), false), (false, None));
+    // Another branch goes at once, even when the ask is not due.
+    assert_eq!(decide(&was, Some(&feat), false), (true, Some(&feat)));
+    // A detached head has no branch to send: the worktree waits for a due ask.
+    assert_eq!(decide(&was, Some(&detached), false), (false, None));
+    assert_eq!(decide(&was, Some(&detached), true), (true, Some(&detached)));
+    // The first look sends what it finds.
+    assert_eq!(
+        decide(&Memo::default(), Some(&same), true),
+        (true, Some(&same))
+    );
+}

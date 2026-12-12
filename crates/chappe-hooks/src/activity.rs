@@ -37,34 +37,45 @@ pub(crate) fn activity_of(event: &str, payload: &Value) -> Option<ActivityBody> 
             ..ActivityBody::default()
         }),
         "PostToolBatch" => {
-            let calls: Vec<&Value> = match payload["tool_calls"].as_array() {
-                Some(calls) => calls.iter().collect(),
-                None if payload["tool_name"].is_string() => vec![payload],
-                None => return None,
-            };
             let mut out = ActivityBody::default();
-            for call in calls {
-                let Some(name) = call["tool_name"].as_str() else {
-                    continue;
-                };
-                let input = &call["tool_input"];
+            for (name, input) in tool_calls(payload)? {
                 out.command = (name == "Bash")
                     .then(|| input["command"].as_str().map(redact_command))
                     .flatten();
                 out.tool = Some(name.to_string());
-                if matches!(name, "Edit" | "Write" | "MultiEdit" | "NotebookEdit") {
-                    let path = input["file_path"]
-                        .as_str()
-                        .or(input["notebook_path"].as_str());
-                    if let Some(path) = path {
-                        out.files.push(path.to_string());
-                    }
+                if matches!(name, "Edit" | "Write" | "MultiEdit" | "NotebookEdit")
+                    && let Some(path) = file_of(input)
+                {
+                    out.files.push(path.to_string());
                 }
             }
             out.tool.is_some().then_some(out)
         }
         _ => None,
     }
+}
+
+/// The tool calls of a payload, in order, as name and input: the `tool_calls` of a batch, or one
+/// call at the top. None for a payload of another shape.
+pub(crate) fn tool_calls(payload: &Value) -> Option<Vec<(&str, &Value)>> {
+    let calls: Vec<&Value> = match payload["tool_calls"].as_array() {
+        Some(calls) => calls.iter().collect(),
+        None if payload["tool_name"].is_string() => vec![payload],
+        None => return None,
+    };
+    Some(
+        calls
+            .into_iter()
+            .filter_map(|c| Some((c["tool_name"].as_str()?, &c["tool_input"])))
+            .collect(),
+    )
+}
+
+/// The file a tool's input names (`file_path`, or a notebook's `notebook_path`).
+pub(crate) fn file_of(input: &Value) -> Option<&str> {
+    input["file_path"]
+        .as_str()
+        .or(input["notebook_path"].as_str())
 }
 
 /// `path` below `root` is shown relative to it.

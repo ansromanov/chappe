@@ -1242,3 +1242,89 @@ fn the_template_of_the_antigravity_hooks_runs_the_command_that_exists() {
         );
     }
 }
+
+/// A repository on `main` with a worktree on `feat/x` and one on `feat/y`, in a temporary
+/// directory; none when git is not there.
+#[cfg(unix)]
+fn repo_with_worktrees(name: &str) -> Option<(String, String, String)> {
+    let dir = std::env::temp_dir().join(format!("chappe-e2e-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(["-c", "init.defaultBranch=main", "-C"])
+            .arg(&repo)
+            .args(args)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    if !git(&["init", "-q"]) || !git(&["commit", "-q", "--allow-empty", "-m", "x"]) {
+        return None;
+    }
+    let (x, y) = (dir.join("feat-x"), dir.join("feat-y"));
+    for (branch, wt) in [("feat/x", &x), ("feat/y", &y)] {
+        assert!(git(&["worktree", "add", "-q", "-b", branch, wt.to_str()?]));
+    }
+    let s = |p: &std::path::Path| p.display().to_string();
+    Some((s(&repo), s(&x), s(&y)))
+}
+
+// The working directory is inferred from POSIX paths only (a Windows path is not followed).
+#[cfg(unix)]
+#[test]
+fn a_session_that_moves_to_a_worktree_is_found_on_its_branch() {
+    let Some((repo, feat_x, feat_y)) = repo_with_worktrees("follow") else {
+        eprintln!("git is not available: skipped");
+        return;
+    };
+    let bus = Bus::start();
+    let mut env = in_session(bus.env(Some(DEVBOX)), "follow-state", "sess-follow");
+    env.vars.insert("CHAPPE_PROJECT".into(), "demo".into());
+    env.vars.insert("CHAPPE_ROLES".into(), "dev".into());
+    let event = |name: &str, calls: serde_json::Value| {
+        let payload = serde_json::json!({
+            "session_id": "sess-follow", "cwd": repo, "hook_event_name": name, "tool_calls": calls
+        });
+        let out = hook(&env, name, &payload.to_string());
+        assert_eq!(out.code, 0, "{}", out.err);
+    };
+    let on = |branch: &str| {
+        chappe(&env, &format!("who --project demo --branch {branch}"))
+            .out
+            .contains("dev-")
+    };
+    event("SessionStart", serde_json::json!([]));
+    assert!(on("main"), "registered where it started");
+    // The first round of tool calls is a due ask; the next one comes within the rate limit.
+    event("PostToolBatch", serde_json::json!([]));
+    event(
+        "PostToolBatch",
+        serde_json::json!([{"tool_name": "Bash", "tool_input": {"command": format!("cd '{feat_x}' && cargo test")}}]),
+    );
+    assert!(on("feat/x"), "a new branch is sent at once");
+    assert!(!on("main"));
+    // Later calls without a `cd` from the same start directory do not pull it back.
+    event(
+        "PostToolBatch",
+        serde_json::json!([{"tool_name": "Bash", "tool_input": {"command": "cargo test"}}]),
+    );
+    let prompt = serde_json::json!({"session_id": "sess-follow", "cwd": repo, "hook_event_name": "UserPromptSubmit"});
+    assert_eq!(hook(&env, "UserPromptSubmit", &prompt.to_string()).code, 0);
+    assert!(on("feat/x"), "no flapping back to the start directory");
+    // An edited file of another worktree moves it there; the most recent branch wins.
+    event(
+        "PostToolBatch",
+        serde_json::json!([{"tool_name": "Edit", "tool_input": {"file_path": format!("{feat_y}/a.rs")}}]),
+    );
+    assert!(on("feat/y") && !on("feat/x"));
+    // Starting again registers it where it starts, and the hook sends the move again.
+    event("SessionStart", serde_json::json!([]));
+    assert!(on("main"));
+    event(
+        "PostToolBatch",
+        serde_json::json!([{"tool_name": "Bash", "tool_input": {"command": format!("cd {feat_x}")}}]),
+    );
+    assert!(on("feat/x"));
+}

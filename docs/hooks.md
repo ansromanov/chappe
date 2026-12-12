@@ -41,6 +41,30 @@ There is no hook for the end of a session on purpose: a closed terminal is an id
 finished one, and a request for it may wake it. A session ends with `chappe leave`, which the
 project's `AGENTS.md` asks for, or after a day of silence.
 
+### The branch follows the worktree
+
+A session often starts in a parent directory or on `main` and then works in a git worktree of
+another branch. The hooks keep its registered branch and worktree current, so that a notice to
+`branch:PROJECT/BRANCH` and `chappe who --branch` find it there. The directory it works in is
+taken from its tool calls, because the `cwd` the tool reports need not follow a `cd`:
+
+- the last `cd` or `pushd` of a shell command that can be resolved (`cd <path> && ...`, quoted
+  paths, `~`, paths relative to the session's directory, several `cd`s in a row);
+- else the directory of a file it edited or wrote (reading a file does not move the session);
+- else the session's directory, when that changed since the last look; otherwise the place
+  stays where the session was last seen, so it does not flip back between calls.
+
+The worktree is the top directory of the git checkout that holds that directory, and the branch
+the one checked out there. Nothing is guessed: a `cd` to a variable, a command substitution, a
+glob, `cd -`, a directory that does not exist or one outside a git checkout changes nothing, and
+neither does `git -C <path>` or a Windows path. A detached head keeps the registered branch.
+A `cd` into another repository counts as the new place, even for a quick look, until an edit or
+another `cd` points elsewhere.
+
+The place is sent only when it differs from the one sent last: with the next inbox check, or at
+once when the branch is new, even inside the three-second limit. Several branches in one session:
+the most recent wins. Starting the session again registers it where it starts.
+
 ### One project per directory, for every project on the machine
 
 Instead of `CHAPPE_PROJECT` per repository, set `CHAPPE_PROJECTS_ROOT` once for the machine: every

@@ -21,6 +21,7 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Value, json};
 
 pub use crate::waiter::{WaitLimits, wait};
+use crate::workdir::{self, Memo, Place};
 use crate::{Client, Env, Handle, InboxAnswer, InboxBody, RegisterBody, Reply, safe_name};
 /// `PostToolBatch` fires after every round of tool calls: ask the service at
 /// most this often.
@@ -199,6 +200,10 @@ fn start(
             let registered = serde_json::from_str::<Handle>(&reply).ok()?;
             let handle = registered.handle;
             env.remember_handle(session_id, &handle);
+            // Registered where it starts: what the hook sent before no longer stands.
+            if let Some(path) = memo_path(env, session_id) {
+                let _ = std::fs::remove_file(path);
+            }
             let briefing = registered
                 .briefing
                 .map_or(String::new(), |b| format!("\n{b}"));
@@ -359,14 +364,29 @@ fn inbox(
     rate_limited: bool,
 ) -> Option<String> {
     let handle = env.remembered_handle(session_id)?;
-    if rate_limited && !due(env, session_id) {
+    let is_due = !rate_limited || due(env, session_id);
+    // The session moves between worktrees and branches as it works: the board finds its issue
+    // by them, and a steward its session by the branch. Git is asked when the ask is due or the
+    // session moved; an unchanged place is not sent again.
+    let cwd = payload["cwd"].as_str();
+    let old = read_memo(env, session_id);
+    let located = workdir::working_dir(payload, env.home(), &|d| std::path::Path::new(d).is_dir());
+    let dir = workdir::dir_to_check(located.as_ref(), &old);
+    let place = dir
+        .as_deref()
+        .filter(|d| is_due || old.dir.as_deref() != Some(*d))
+        .and_then(git_place);
+    let (ask, send) = workdir::decide(&old, place.as_ref(), is_due);
+    let mut memo = Memo {
+        cwd: cwd.map(str::to_string).or_else(|| old.cwd.clone()),
+        dir: dir.or_else(|| old.dir.clone()),
+        ..old.clone()
+    };
+    if !ask {
+        write_memo(env, session_id, &old, &memo);
         return None;
     }
     let name = env.session_name(Some(session_id));
-    // The session moves between worktrees and branches as it works; the board
-    // finds its issue by them.
-    let cwd = payload["cwd"].as_str();
-    let branch = cwd.and_then(git_branch);
     let mut activity = crate::activity::activity_of(event, payload);
     if let (Some(a), Some(cwd)) = (activity.as_mut().filter(|a| !a.files.is_empty()), cwd) {
         let root = git_toplevel(cwd).unwrap_or_else(|| cwd.to_string());
@@ -377,18 +397,59 @@ fn inbox(
         &InboxBody {
             handle: &handle,
             name: name.as_deref(),
-            worktree: cwd,
-            branch: branch.as_deref(),
+            worktree: send.map(|p| p.worktree.as_str()),
+            branch: send.and_then(|p| p.branch.as_deref()),
             activity: activity.as_ref(),
         },
     ) {
         Reply::Ok(reply) => {
+            if let Some(p) = send {
+                memo.worktree = Some(p.worktree.clone());
+                memo.branch.clone_from(&p.branch);
+            }
+            write_memo(env, session_id, &old, &memo);
             let answer = serde_json::from_str::<InboxAnswer>(&reply).ok()?;
             let mut parts: Vec<&str> = answer.notes.iter().map(String::as_str).collect();
             parts.extend(answer.messages.iter().map(|m| m.rendered.as_str()));
             (!parts.is_empty()).then(|| parts.join("\n\n---\n\n"))
         }
-        _ => None,
+        _ => {
+            write_memo(env, session_id, &old, &memo);
+            None
+        }
+    }
+}
+
+/// The worktree that holds `dir` and its branch; none outside a repository.
+fn git_place(dir: &str) -> Option<Place> {
+    Some(Place {
+        worktree: git_toplevel(dir)?,
+        branch: git_branch(dir),
+    })
+}
+
+/// Where the hook last saw the session and what it last sent (`<session>.place`).
+fn memo_path(env: &Env, session_id: &str) -> Option<std::path::PathBuf> {
+    Some(env.handles_dir()?.join(format!("{session_id}.place")))
+}
+
+fn read_memo(env: &Env, session_id: &str) -> Memo {
+    memo_path(env, session_id)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Writes the memo when it changed.
+fn write_memo(env: &Env, session_id: &str, old: &Memo, new: &Memo) {
+    if old == new {
+        return;
+    }
+    if let (Some(path), Ok(text)) = (memo_path(env, session_id), serde_json::to_string(new)) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, text);
     }
 }
 
