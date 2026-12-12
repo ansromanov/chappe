@@ -197,7 +197,11 @@ impl Store {
 
     /// Projects and their topics for the sidebar: `all` first, then by name.
     pub fn nav(&self) -> Result<Nav> {
-        let now = now();
+        self.nav_at(now())
+    }
+
+    /// [`Store::nav`] as of `now`.
+    pub fn nav_at(&self, now: i64) -> Result<Nav> {
         let unseen = self.unseen_notifications(now)?;
         let live = self.registry().live_sessions(Filter::default(), now)?;
         let live_in = |project: &str| {
@@ -684,5 +688,20 @@ mod tests {
                 ("demo", vec!["general", "audio"], 2)
             ]
         );
+    }
+
+    /// The sidebar is read at the time it is given, not at the clock: two reads at one time
+    /// are the same, whichever second they run in, and sessions age with that time.
+    #[test]
+    fn nav_reads_at_the_time_it_is_given() {
+        use crate::metrics::golden_tests::{NOW, fixture};
+        let s = fixture(Store::open_in_memory().unwrap());
+        let nav = s.nav_at(NOW).unwrap();
+        assert_eq!(nav.now, NOW);
+        assert!(nav.iter().any(|p| p.live_sessions > 0), "{nav:?}");
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert_eq!(format!("{:?}", s.nav_at(NOW).unwrap()), format!("{nav:?}"));
+        let later = s.nav_at(NOW + 30 * DAY).unwrap();
+        assert!(later.iter().all(|p| p.live_sessions == 0), "{later:?}");
     }
 }
