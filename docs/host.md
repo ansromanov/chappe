@@ -38,7 +38,7 @@ On Windows, with both scripts saved in one folder, run in PowerShell as the user
 
 The task starts at logon in a hidden window, has no time limit and is restarted if it fails; running the
 command again replaces it (`-Claude`, `-Codex`, `-TokenFile` and `-BinDir` set the paths that differ from the
-defaults; remove it with `Unregister-ScheduledTask chappe-host -Confirm:$false`). `CHAPPE_HOST_TASK=1` with
+defaults; without `-TokenFile` the daemon uses the token rule above; remove it with `Unregister-ScheduledTask chappe-host -Confirm:$false`). `CHAPPE_HOST_TASK=1` with
 `install.ps1` registers the same task name with a bare `chappe-host.exe`, which reads its settings from the user's
 environment variables; use the scripts above for a task that needs none, since either replaces the other.
 

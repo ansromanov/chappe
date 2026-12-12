@@ -4,14 +4,16 @@
 #
 #   .\chappe-host.ps1 -Url https://chappe.example.com
 #
-# The token is read by the daemon from -TokenFile, which is never printed or logged here.
-# Default token file: %APPDATA%\chappe\host-token (the daemon also tries ~/.config; see docs/host.md).
+# The token is read by the daemon, never by this script, and is never printed or logged here.
+# Without -TokenFile (or CHAPPE_HOST_TOKEN_FILE) the daemon uses its own rule: the first of
+# $XDG_CONFIG_HOME, %APPDATA% and ~/.config that holds chappe\host-token (see docs/host.md).
 [CmdletBinding()]
 param(
     # The address of chappe-bus: there is no default (CHAPPE_URL).
     [string]$Url = $env:CHAPPE_URL,
     [string]$BinDir = (Join-Path $env:LOCALAPPDATA 'chappe\bin'),
-    [string]$TokenFile = $(if ($env:CHAPPE_HOST_TOKEN_FILE) { $env:CHAPPE_HOST_TOKEN_FILE } else { Join-Path $env:APPDATA 'chappe\host-token' }),
+    # Only if the token is not where the daemon looks by itself (CHAPPE_HOST_TOKEN_FILE).
+    [string]$TokenFile = $env:CHAPPE_HOST_TOKEN_FILE,
     # Full paths of the tools, if they are not on the PATH of the task (CHAPPE_HOST_CLAUDE, CHAPPE_HOST_CODEX).
     [string]$Claude = $env:CHAPPE_HOST_CLAUDE,
     [string]$Codex = $env:CHAPPE_HOST_CODEX,
@@ -27,7 +29,7 @@ $exe = Join-Path $BinDir 'chappe-host.exe'
 if (-not (Test-Path $exe)) { throw "chappe-host.exe not found in $BinDir (pass -BinDir)" }
 
 $env:CHAPPE_URL = $Url
-$env:CHAPPE_HOST_TOKEN_FILE = $TokenFile
+if ($TokenFile) { $env:CHAPPE_HOST_TOKEN_FILE = $TokenFile }
 if ($Claude) { $env:CHAPPE_HOST_CLAUDE = $Claude }
 if ($Codex) { $env:CHAPPE_HOST_CODEX = $Codex }
 if ($ClaudeModel) { $env:CHAPPE_HOST_CLAUDE_MODEL = $ClaudeModel }
