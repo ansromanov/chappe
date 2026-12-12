@@ -1,0 +1,11 @@
+name: PostgreSQL with TLS
+description: >-
+  Starts a throwaway PostgreSQL with TLS on (container chappe-pg-tls, 127.0.0.1:55433) and
+  exports CHAPPE_TEST_POSTGRES_TLS_URL and CHAPPE_TEST_POSTGRES_TLS_ROOT to the later steps.
+  Stop it with `docker stop chappe-pg-tls` in an `if: always()` step. Linux runners only.
+runs:
+  using: composite
+  steps:
+    - name: Start PostgreSQL with TLS
+      shell: bash
+      run: scripts/postgres-tls-test.sh | sed 's/^export //' >> "$GITHUB_ENV"

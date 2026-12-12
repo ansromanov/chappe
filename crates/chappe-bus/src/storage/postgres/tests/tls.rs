@@ -1,7 +1,7 @@
 //! TLS to PostgreSQL: which connector each `sslmode` makes, what each one verifies of the
 //! server's certificate (with certificates made up here), and, against servers, that
-//! `require` refuses a server without TLS. The handshake with a real TLS server runs only on
-//! a developer's machine: `scripts/postgres-tls-test.sh` starts one and says what to set.
+//! `require` refuses a server without TLS. The handshake with a real TLS server needs
+//! `scripts/postgres-tls-test.sh` (CI runs it; a developer's machine skips the test without it).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,7 +14,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use super::super::connect::{Mode, Tls, Verify};
 use super::super::tls::{Connector, connector, verifier};
 use super::super::{Postgres, StoreError};
-use super::server::TestDb;
+use super::server::{TestDb, server_required};
 
 fn tls(mode: Mode, root_cert: Option<&std::path::Path>) -> Tls {
     Tls {
@@ -175,16 +175,23 @@ fn encrypted(pg: &Postgres) -> bool {
         .unwrap()
 }
 
-/// LOCAL ONLY, never in CI: the handshake with a PostgreSQL server that has TLS on, with a
-/// certificate for `localhost` from a throwaway authority. `CHAPPE_TEST_POSTGRES_TLS_URL`
-/// names the server by `localhost`, `CHAPPE_TEST_POSTGRES_TLS_ROOT` is the authority's
-/// certificate; `scripts/postgres-tls-test.sh` sets both up. Skipped when they are not set.
+/// The handshake with a PostgreSQL server that has TLS on, with a certificate for `localhost`
+/// from a throwaway authority. `CHAPPE_TEST_POSTGRES_TLS_URL` names the server by
+/// `localhost`, `CHAPPE_TEST_POSTGRES_TLS_ROOT` is the authority's certificate;
+/// `scripts/postgres-tls-test.sh` sets both up. Skipped on a developer's machine when they
+/// are not set, but a failure in CI on Linux, where the workflow starts that server.
 #[test]
-fn a_tls_server_is_reached_and_verified_local_only() {
+fn a_tls_server_is_reached_and_verified() {
     let (Ok(base), Ok(root)) = (
         std::env::var("CHAPPE_TEST_POSTGRES_TLS_URL"),
         std::env::var("CHAPPE_TEST_POSTGRES_TLS_ROOT"),
     ) else {
+        let ci = std::env::var("CI").ok();
+        assert!(
+            !server_required(cfg!(target_os = "linux"), ci.as_deref()),
+            "CHAPPE_TEST_POSTGRES_TLS_URL and CHAPPE_TEST_POSTGRES_TLS_ROOT are not set: in CI \
+             the TLS handshake test must run, not be skipped (see .github/actions/postgres-tls)"
+        );
         eprintln!("skipped: the TLS handshake test runs only with CHAPPE_TEST_POSTGRES_TLS_URL");
         return;
     };
