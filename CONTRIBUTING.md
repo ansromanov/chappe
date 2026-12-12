@@ -45,6 +45,17 @@ Start with a failing test, then change the code until it passes. Unit tests sit 
 to a test; if it cannot have one (a pure move, a comment), write `[skip-tests: reason]` in the pull
 request description. Tests use made-up values, never real paths, host names or tokens.
 
+## Labels on issues
+
+Maintainers mark issues with three labels that say who may act on them:
+
+- `ready`: reviewed, can be taken into work.
+- `needs-human-review`: needs a decision from the maintainer (see the comment) before anyone builds it.
+- `blocked`: waiting for something that is not in this issue.
+
+Open a task with the [task template](.github/ISSUE_TEMPLATE/task.md): the result, the acceptance
+criteria, how to verify, the dependencies, the priority and the model tier.
+
 ## Pull requests
 
 - Work on a branch, never on `main`; every change is a pull request with green CI.
