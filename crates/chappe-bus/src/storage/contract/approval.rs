@@ -107,6 +107,33 @@ contract_tests! {
         });
     }
 
+    approval_and_pending_approvals_read_requests_for_the_owner => |s| {
+        s.approval_ways(cards, |a, c| {
+            assert!(a.approval(c[0]).unwrap().is_none());
+            assert!(a.pending_approvals().unwrap().is_empty());
+            a.add_approval(&request(c[1], "kernel-1", T0, T0 + 20)).unwrap();
+            a.add_approval(&request(c[0], "audio-1", T0, T0 + 10)).unwrap();
+            a.add_approval(&request(c[2], "audio-1", T0, T0 + 30)).unwrap();
+            let one = a.approval(c[0]).unwrap().unwrap();
+            assert_eq!(
+                (one.id, one.handle.as_str(), one.head.as_deref(), one.state, one.expires_at),
+                (c[0], "audio-1", Some("abc"), ApprovalState::Pending, T0 + 10)
+            );
+            assert_eq!(
+                a.pending_approvals().unwrap().iter().map(|a| a.id).collect::<Vec<_>>(),
+                [c[0], c[1], c[2]],
+                "oldest first"
+            );
+            a.set_approval_state(c[1], ApprovalState::Approved, T0 + 1).unwrap();
+            assert_eq!(a.approval(c[1]).unwrap().unwrap().state, ApprovalState::Approved);
+            assert_eq!(
+                a.pending_approvals().unwrap().iter().map(|a| a.id).collect::<Vec<_>>(),
+                [c[0], c[2]],
+                "a decided request does not wait"
+            );
+        });
+    }
+
     a_request_inside_a_failed_atomic_leaves_nothing => |s| {
         let c = cards(s.messages());
         let err = s

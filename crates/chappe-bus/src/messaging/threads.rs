@@ -2,8 +2,6 @@
 //! author of the message; only that session gets it. A thread is open, closed (takes no more
 //! replies) or archived (left out of the feed); the state belongs to the first message, the root.
 
-use rusqlite::{Connection, OptionalExtension, params};
-
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,51 +38,44 @@ pub struct Thread {
     pub state: ThreadState,
 }
 
-/// The first message of the thread that holds `id`.
-fn root_of(conn: &Connection, id: i64) -> rusqlite::Result<Option<i64>> {
-    conn.query_row(
-        "SELECT COALESCE(reply_to, id) FROM messages WHERE id = ?1",
-        [id],
-        |r| r.get(0),
-    )
-    .optional()
+/// The thread of `root` from its messages (the root first, then the replies), or none
+/// when the root is not among them.
+fn thread_of(root: i64, mut all: Vec<Message>, state: ThreadState) -> Option<Thread> {
+    if all.first().is_none_or(|m| m.id != root) {
+        return None;
+    }
+    let root = all.remove(0);
+    Some(Thread {
+        root,
+        replies: all,
+        state,
+    })
 }
 
-fn state_of(conn: &Connection, root: i64) -> rusqlite::Result<ThreadState> {
-    let s: Option<String> = conn
-        .query_row(
-            "SELECT state FROM threads WHERE root_id = ?1",
-            [root],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(s.as_deref()
-        .and_then(ThreadState::parse)
-        .unwrap_or(ThreadState::Open))
+/// Who the owner's reply in `thread` goes to: the author of its first message, in the topic
+/// of it. Only an open thread takes replies.
+fn reply_target(thread: &Thread) -> Result<(&str, &str, &str, i64)> {
+    if thread.state != ThreadState::Open {
+        return Err(SendError::Unavailable(format!(
+            "the thread of #{} is {}: open it to reply",
+            thread.root.id,
+            thread.state.as_str()
+        )));
+    }
+    let root = &thread.root;
+    Ok((&root.sender, &root.project, &root.topic, root.id))
 }
 
 impl Store {
     /// The thread that holds the message `id`, or none when there is no such message.
     pub fn thread(&self, id: i64) -> Result<Option<Thread>> {
-        let (root_id, state) = {
-            let conn = self.conn();
-            let Some(root_id) = root_of(&conn, id)? else {
+        Ok(self.atomic(|tx| {
+            let Some(root) = tx.thread_root(id)? else {
                 return Ok(None);
             };
-            (root_id, state_of(&conn, root_id)?)
-        };
-        let mut all = self
-            .messages_where("id = ?1 OR reply_to = ?1", &[&root_id], 500)
-            .map_err(SendError::Store)?;
-        if all.is_empty() || all[0].id != root_id {
-            return Ok(None);
-        }
-        let root = all.remove(0);
-        Ok(Some(Thread {
-            root,
-            replies: all,
-            state,
-        }))
+            let state = tx.thread_state(root)?;
+            Ok(thread_of(root, tx.thread_messages(root, 500)?, state))
+        })?)
     }
 
     /// Free text of the owner to the author of a message, in the thread of that message. Like a
@@ -93,39 +84,18 @@ impl Store {
         let thread = self
             .thread(id)?
             .ok_or_else(|| SendError::Unavailable(format!("no message #{id}")))?;
-        if thread.state != ThreadState::Open {
-            return Err(SendError::Unavailable(format!(
-                "the thread of #{} is {}: open it to reply",
-                thread.root.id,
-                thread.state.as_str()
-            )));
-        }
-        let author = thread.root.sender.clone();
-        self.owner_message(
-            &author,
-            &thread.root.project,
-            &thread.root.topic,
-            text,
-            Some(thread.root.id),
-            now,
-        )
+        let (author, project, topic, root) = reply_target(&thread)?;
+        self.owner_message(author, project, topic, text, Some(root), now)
     }
 
     /// Opens, closes or archives the thread that holds the message `id`.
     pub fn set_thread_state(&self, id: i64, state: ThreadState, now: i64) -> Result<()> {
-        let conn = self.conn();
-        let root = root_of(&conn, id)?
-            .ok_or_else(|| SendError::Unavailable(format!("no message #{id}")))?;
-        if state == ThreadState::Open {
-            conn.execute("DELETE FROM threads WHERE root_id = ?1", [root])?;
-        } else {
-            conn.execute(
-                "INSERT INTO threads (root_id, state, at) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (root_id) DO UPDATE SET state = excluded.state, at = excluded.at",
-                params![root, state.as_str(), now],
-            )?;
-        }
-        Ok(())
+        self.sending(|tx| {
+            let root = tx
+                .thread_root(id)?
+                .ok_or_else(|| SendError::Unavailable(format!("no message #{id}")))?;
+            Ok(tx.set_thread_state(root, state, now)?)
+        })
     }
 }
 

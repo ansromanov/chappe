@@ -77,12 +77,7 @@ impl Store {
     /// The last `limit` messages between the owner and the session, oldest first: what the owner
     /// wrote to it and what it wrote to the owner.
     pub fn dm_messages(&self, handle: &str, limit: usize) -> Result<Vec<Message>> {
-        self.messages_where(
-            "(sender = ?1 AND target = 'owner') OR (sender = 'owner' AND to_handle = ?1)",
-            &[&handle],
-            limit,
-        )
-        .map_err(SendError::Store)
+        Ok(self.messages().dm_messages(handle, limit)?)
     }
 }
 

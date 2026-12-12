@@ -123,6 +123,14 @@ through_atomic! {
     steward_facts(notice: &crate::storage::StewardNotice<'_>, since: i64) -> crate::storage::StewardFacts;
     record_steward_notice(notice: &crate::storage::StewardNotice<'_>, message_id: i64, now: i64) -> ();
     answered_asks(since: i64) -> Vec<crate::storage::AnsweredAsk>;
+    answer_times(since: i64) -> Vec<Option<i64>>;
+    sent_counts(since: i64) -> Vec<crate::storage::SentCounts>;
+    rejection_counts(since: i64) -> Vec<(String, i64)>;
+    dm_messages(handle: &str, limit: usize) -> Vec<crate::chat::Message>;
+    thread_root(id: i64) -> Option<i64>;
+    thread_state(root: i64) -> crate::messaging::ThreadState;
+    thread_messages(root: i64, limit: usize) -> Vec<crate::chat::Message>;
+    set_thread_state(root: i64, state: crate::messaging::ThreadState, now: i64) -> ();
 }
 
 /// `audio-1` on host-a gets an ask (1, from `kernel-1`) and an announcement (2); `left-1`

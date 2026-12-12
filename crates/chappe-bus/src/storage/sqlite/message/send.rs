@@ -1,11 +1,15 @@
 //! The SQL of sending: what routing and the budgets read, rejections and the steward's
-//! notices.
+//! notices, the noise numbers, and the threads and direct messages of the owner.
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use super::messages_where;
+use crate::chat::Message;
 use crate::message::Kind;
+use crate::messaging::ThreadState;
 use crate::storage::{
-    AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, Rejection, StewardFacts, StewardNotice,
+    AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, Rejection, SentCounts, StewardFacts,
+    StewardNotice,
 };
 
 fn exists(conn: &Connection, sql: &str, args: impl rusqlite::Params) -> rusqlite::Result<bool> {
@@ -171,4 +175,102 @@ pub(super) fn answered_asks(conn: &Connection, since: i64) -> rusqlite::Result<V
         })
     })?
     .collect()
+}
+
+pub(super) fn answer_times(conn: &Connection, since: i64) -> rusqlite::Result<Vec<Option<i64>>> {
+    let mut stmt = conn.prepare(
+        "SELECT (SELECT MIN(a.created_at) FROM messages a WHERE a.answers = m.id) - m.created_at
+         FROM messages m WHERE m.kind = 'ask' AND m.from_project IS NOT NULL AND m.created_at > ?1",
+    )?;
+    stmt.query_map([since], |r| r.get(0))?.collect()
+}
+
+pub(super) fn sent_counts(conn: &Connection, since: i64) -> rusqlite::Result<Vec<SentCounts>> {
+    let mut stmt = conn.prepare(
+        "SELECT m.from_project, COUNT(*), SUM(m.kind = 'ask'),
+                SUM(m.kind = 'ask' AND EXISTS (SELECT 1 FROM messages a WHERE a.answers = m.id))
+         FROM messages m WHERE m.from_project IS NOT NULL AND m.created_at > ?1
+         GROUP BY m.from_project ORDER BY m.from_project",
+    )?;
+    stmt.query_map([since], |r| {
+        Ok(SentCounts {
+            project: r.get(0)?,
+            sent: r.get(1)?,
+            asks: r.get(2)?,
+            answered: r.get(3)?,
+        })
+    })?
+    .collect()
+}
+
+pub(super) fn rejection_counts(
+    conn: &Connection,
+    since: i64,
+) -> rusqlite::Result<Vec<(String, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT project, COUNT(*) FROM rejections WHERE at > ?1 GROUP BY project ORDER BY project",
+    )?;
+    stmt.query_map([since], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect()
+}
+
+pub(super) fn dm_messages(
+    conn: &Connection,
+    handle: &str,
+    limit: usize,
+) -> rusqlite::Result<Vec<Message>> {
+    messages_where(
+        conn,
+        "(sender = ?1 AND target = 'owner') OR (sender = 'owner' AND to_handle = ?1)",
+        &[&handle],
+        limit,
+    )
+}
+
+pub(super) fn thread_root(conn: &Connection, id: i64) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT COALESCE(reply_to, id) FROM messages WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+pub(super) fn thread_state(conn: &Connection, root: i64) -> rusqlite::Result<ThreadState> {
+    let s: Option<String> = conn
+        .query_row(
+            "SELECT state FROM threads WHERE root_id = ?1",
+            [root],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(s.as_deref()
+        .and_then(ThreadState::parse)
+        .unwrap_or(ThreadState::Open))
+}
+
+pub(super) fn thread_messages(
+    conn: &Connection,
+    root: i64,
+    limit: usize,
+) -> rusqlite::Result<Vec<Message>> {
+    messages_where(conn, "id = ?1 OR reply_to = ?1", &[&root], limit)
+}
+
+pub(super) fn set_thread_state(
+    conn: &Connection,
+    root: i64,
+    state: ThreadState,
+    now: i64,
+) -> rusqlite::Result<()> {
+    if state == ThreadState::Open {
+        conn.execute("DELETE FROM threads WHERE root_id = ?1", [root])?;
+    } else {
+        conn.execute(
+            "INSERT INTO threads (root_id, state, at) VALUES (?1, ?2, ?3)
+             ON CONFLICT (root_id) DO UPDATE SET state = excluded.state, at = excluded.at",
+            params![root, state.as_str(), now],
+        )?;
+    }
+    Ok(())
 }

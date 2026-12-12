@@ -1,7 +1,6 @@
 //! The approval area: the requests of agents for the owner to allow one action. The
 //! decisions (the budget, what an expired request tells the agent) stay in
-//! `messaging/approvals.rs`; this is only what they read and write. So far it holds what
-//! sending a request and expiring requests need; the owner's reads and decisions follow.
+//! `messaging/approvals.rs`; this is only what they read and write.
 
 use crate::messaging::{Approval, ApprovalState};
 use crate::store::Result;
@@ -39,6 +38,10 @@ pub trait ApprovalStore {
     fn approval_counts(&self, handle: &str, since: i64) -> Result<ApprovalCounts>;
     /// Stores a request.
     fn add_approval(&self, new: &NewApproval<'_>) -> Result<()>;
+    /// The request of the card `id`.
+    fn approval(&self, id: i64) -> Result<Option<Approval>>;
+    /// The requests that wait for a decision, oldest first.
+    fn pending_approvals(&self) -> Result<Vec<Approval>>;
 }
 
 /// The methods of [`ApprovalStore`]; the contract suite checks each has a test.
@@ -48,4 +51,6 @@ pub(crate) const METHODS: &[&str] = &[
     "set_approval_state",
     "approval_counts",
     "add_approval",
+    "approval",
+    "pending_approvals",
 ];

@@ -19,14 +19,13 @@ mod contract;
 pub use approval::{ApprovalCounts, ApprovalStore, NewApproval};
 pub use message::{
     AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord, QueuedMessage,
-    Rejection, StewardFacts, StewardNotice, TopicFacts,
+    Rejection, SentCounts, StewardFacts, StewardNotice, TopicFacts,
 };
 pub use registry::{RegistryStore, StoredToken};
 #[cfg(test)]
 pub(crate) use sqlite::MIGRATIONS;
 /// The SQL of the approval area, for the owner's reads and decisions that still query a
 /// connection. Transitional, like `sqlite_registry`.
-pub(crate) use sqlite::approval as sqlite_approval;
 /// The SQL of the messaging area, for the modules that still query a connection.
 /// Transitional, like `sqlite_registry`.
 pub(crate) use sqlite::message as sqlite_message;

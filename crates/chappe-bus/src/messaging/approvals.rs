@@ -3,11 +3,8 @@
 //! as a message of the owner in the thread of the card. An approval is a signal, not a credential:
 //! chappe executes nothing. It names one action, one target and one commit, and is used once.
 
-use rusqlite::{OptionalExtension, params};
-
 use super::compose::Fields;
 use super::*;
-use crate::storage::sqlite_approval::{COLUMNS, row};
 use crate::storage::{ApprovalCounts, NewApproval, NewRecord, Tx};
 
 /// The closed list of actions an agent can ask about.
@@ -170,70 +167,54 @@ pub(crate) fn expire_approvals(tx: &dyn Tx, now: i64) -> crate::store::Result<()
     Ok(())
 }
 
+/// The state the owner's decision gives a request, or none when it was decided or has expired
+/// already: a decision is final.
+fn decision(a: &Approval, approve: bool) -> Option<ApprovalState> {
+    (a.state == ApprovalState::Pending).then_some(if approve {
+        ApprovalState::Approved
+    } else {
+        ApprovalState::Denied
+    })
+}
+
 impl Store {
     pub fn approval(&self, id: i64, now: i64) -> Result<Option<Approval>> {
-        self.atomic(|tx| expire_approvals(tx, now))?;
-        let conn = self.conn();
-        Ok(conn
-            .query_row(
-                &format!("SELECT {COLUMNS} FROM approvals WHERE id = ?1"),
-                [id],
-                row,
-            )
-            .optional()?)
+        Ok(self.atomic(|tx| {
+            expire_approvals(tx, now)?;
+            tx.approval(id)
+        })?)
     }
 
     /// The requests that wait for the owner, oldest first.
     pub fn pending_approvals(&self, now: i64) -> Result<Vec<Approval>> {
-        self.atomic(|tx| expire_approvals(tx, now))?;
-        let conn = self.conn();
-        let mut stmt = conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM approvals WHERE state = 'pending' ORDER BY id"
-        ))?;
-        Ok(stmt
-            .query_map([], row)?
-            .collect::<std::result::Result<Vec<_>, _>>()?)
+        Ok(self.atomic(|tx| {
+            expire_approvals(tx, now)?;
+            tx.pending_approvals()
+        })?)
     }
 
     /// The owner decides. A decision is final: on a request that was decided or has expired this
     /// changes nothing and returns it as it is. The agent gets the answer in the thread of the
     /// card, and an idle one is woken like the receiver of an ask.
     pub fn decide_approval(&self, id: i64, approve: bool, now: i64) -> Result<Option<Approval>> {
-        self.atomic(|tx| expire_approvals(tx, now))?;
-        let decided = {
-            let conn = self.conn();
-            let Some(mut a) = conn
-                .query_row(
-                    &format!("SELECT {COLUMNS} FROM approvals WHERE id = ?1"),
-                    [id],
-                    row,
-                )
-                .optional()?
-            else {
+        let decided = self.atomic(|tx| {
+            expire_approvals(tx, now)?;
+            let Some(mut a) = tx.approval(id)? else {
                 return Ok(None);
             };
-            if a.state != ApprovalState::Pending {
-                return Ok(Some(a));
-            }
-            a.state = if approve {
-                ApprovalState::Approved
-            } else {
-                ApprovalState::Denied
+            let Some(state) = decision(&a, approve) else {
+                return Ok(Some((a, None)));
             };
-            conn.execute(
-                "UPDATE approvals SET state = ?2, decided_at = ?3 WHERE id = ?1",
-                params![id, a.state.as_str(), now],
-            )?;
-            a
+            tx.set_approval_state(id, state, now)?;
+            a.state = state;
+            let topic = tx.message_place(id)?.map(|(_, topic)| topic);
+            Ok(Some((a, topic)))
+        })?;
+        let Some((decided, topic)) = decided else {
+            return Ok(None);
         };
-        // The same writer as for a reply: stored, queued, and an idle session is woken. An agent
-        // that has left does not stop the decision from standing.
-        let topic: Option<String> = self
-            .conn()
-            .query_row("SELECT topic FROM messages WHERE id = ?1", [id], |r| {
-                r.get(0)
-            })
-            .optional()?;
+        // After the commit, with the same writer as for a reply: stored, queued, and an idle
+        // session is woken. An agent that has left does not stop the decision from standing.
         if let Some(topic) = topic {
             let text = answer_text(&decided, decided.state);
             match self.owner_message(

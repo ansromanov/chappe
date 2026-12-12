@@ -57,6 +57,20 @@ macro_rules! approval_over_state {
                 });
                 Ok(())
             }
+
+            fn approval(&self, id: i64) -> Result<Option<Approval>> {
+                Ok(self.with(|st| st.approvals.get(&id).cloned()))
+            }
+
+            fn pending_approvals(&self) -> Result<Vec<Approval>> {
+                Ok(self.with(|st| {
+                    st.approvals
+                        .values()
+                        .filter(|a| a.state == ApprovalState::Pending)
+                        .cloned()
+                        .collect()
+                }))
+            }
         }
     };
 }

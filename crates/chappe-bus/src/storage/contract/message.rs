@@ -289,6 +289,7 @@ fn every_message_store_method_has_a_contract_test() {
         include_str!("message.rs"),
         include_str!("message_queue.rs"),
         include_str!("message_send.rs"),
+        include_str!("message_threads.rs"),
     ]
     .map(|t| &t[t.find("contract_tests! {").unwrap()..])
     .concat();

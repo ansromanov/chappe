@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use super::{StoredToken, Tx, WakeState};
-use crate::messaging::Approval;
+use crate::messaging::{Approval, ThreadState};
 use crate::registry::Session;
 use crate::store::Result;
 
@@ -27,8 +27,8 @@ struct State {
     topics: BTreeMap<(String, String), FakeTopic>,
     /// The last message the owner read, by project and topic.
     owner_reads: BTreeMap<(String, String), i64>,
-    /// The first messages of archived threads.
-    archived: BTreeSet<i64>,
+    /// The threads that are not open, by their first message.
+    threads: BTreeMap<i64, ThreadState>,
     hosts: BTreeMap<String, i64>,
     wakes: BTreeMap<i64, FakeWake>,
     wake_log: Vec<(i64, String, String)>,
