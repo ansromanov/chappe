@@ -52,7 +52,14 @@ spec:
             - name: CHAPPE_LISTEN
               value: "0.0.0.0:8080"
             - name: CHAPPE_DB
+              {{- if .Values.database.existingSecret }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.existingSecret }}
+                  key: {{ .Values.database.secretKey }}
+              {{- else }}
               value: /data/chappe-bus.db
+              {{- end }}
             - name: CHAPPE_TOKENS_DIR
               value: /etc/chappe/tokens
             {{- if .Values.config.projects }}
@@ -78,8 +85,10 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           volumeMounts:
+            {{- if not .Values.database.existingSecret }}
             - name: data
               mountPath: /data
+            {{- end }}
             - name: tokens
               mountPath: /etc/chappe/tokens
               readOnly: true
@@ -105,9 +114,11 @@ spec:
             periodSeconds: 10
             failureThreshold: 2
       volumes:
+        {{- if not .Values.database.existingSecret }}
         - name: data
           persistentVolumeClaim:
             claimName: {{ include "chappe-bus.claimName" . }}
+        {{- end }}
         - name: tokens
           secret:
             secretName: {{ include "chappe-bus.tokensSecret" . }}

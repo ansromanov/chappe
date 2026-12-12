@@ -116,7 +116,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
       - name: Lint
-        run: helm lint deploy/helm/chappe-bus --strict
+        run: |
+          set -euo pipefail
+          chart=deploy/helm/chappe-bus
+          helm lint "$chart" --strict
+          helm lint "$chart" --strict -f "$chart/ci/full-values.yaml"
+          helm lint "$chart" --strict -f "$chart/ci/postgres-values.yaml"
       - name: Render and validate against the Kubernetes schemas
         run: |
           set -euo pipefail
@@ -124,8 +129,35 @@ jobs:
           {
             helm template t "$chart"
             echo '---'
-            helm template t "$chart" -f deploy/helm/chappe-bus/ci/full-values.yaml
+            helm template t "$chart" -f "$chart/ci/full-values.yaml"
+            echo '---'
+            helm template t "$chart" -f "$chart/ci/postgres-values.yaml"
           } | docker run --rm -i ghcr.io/yannh/kubeconform:latest -strict -summary -
+      - name: The database is SQLite by default and PostgreSQL from a Secret
+        run: |
+          set -euo pipefail
+          chart=deploy/helm/chappe-bus
+          sqlite=$(helm template t "$chart")
+          pg=$(helm template t "$chart" -f "$chart/ci/postgres-values.yaml")
+          has() { grep -q -- "$1" <<<"$2" || { echo "missing: $1"; exit 1; }; }
+          lacks() { if grep -q -- "$1" <<<"$2"; then echo "unexpected: $1"; exit 1; fi; }
+          # Default: the SQLite path on a claimed volume, and no Secret for the database.
+          has 'value: /data/chappe-bus.db' "$sqlite"
+          has 'kind: PersistentVolumeClaim' "$sqlite"
+          has 'claimName: t-chappe-bus-data' "$sqlite"
+          lacks 'name: chappe-db' "$sqlite"
+          # PostgreSQL: the URL only from the Secret; no SQLite path, claim or data volume.
+          has '- name: CHAPPE_DB' "$pg"
+          has 'secretKeyRef:' "$pg"
+          has 'name: chappe-db' "$pg"
+          has 'key: url' "$pg"
+          lacks '/data/chappe-bus.db' "$pg"
+          lacks 'kind: PersistentVolumeClaim' "$pg"
+          lacks 'claimName:' "$pg"
+          lacks 'mountPath: /data$' "$pg"
+          # One instance either way.
+          has 'replicas: 1' "$pg"
+          has 'type: Recreate' "$pg"
 
   docker:
     name: image builds and runs
