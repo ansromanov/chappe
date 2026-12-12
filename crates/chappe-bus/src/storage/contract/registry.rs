@@ -302,14 +302,6 @@ contract_tests! {
         });
     }
 
-    ensure_project_is_idempotent => |s| {
-        // Nothing in this area reads projects back; the chat area's tests check the topics.
-        s.each_way(|r| {
-            r.ensure_project("p").unwrap();
-            r.ensure_project("p").unwrap();
-        });
-    }
-
     replace_token_adds_rotates_and_frees_the_hash => |s| {
         s.each_way(|r| {
             r.replace_token(&token("a.claude", "claude", 1), T0).unwrap();

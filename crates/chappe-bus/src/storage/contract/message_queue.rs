@@ -1,11 +1,11 @@
-//! The contract of the queue methods of [`WakeStore`]: what a wake reads from and writes
-//! to the messaging tables. Seeding goes past the traits (messages have no trait yet).
+//! The contract of the queue methods of [`MessageStore`]: deliveries, notes and closed
+//! asks. Seeding goes past the traits, to set ids and columns no method writes.
 
 use super::wake::{Delivery, T0, message};
 use super::*;
 use crate::message::Kind;
 use crate::messaging::{HAND_LEASE, closed_ask_note};
-use crate::storage::{QueuedMessage, WakeStore};
+use crate::storage::{MessageStore, QueuedMessage};
 
 const DAY: i64 = 86_400;
 
@@ -65,22 +65,26 @@ impl Backend {
 
     /// Runs `check` on this backend and on a fresh one, both seeded by `seed`, the
     /// second inside `atomic` but with the reads of the result outside it.
-    fn queue_ways(&self, seed: impl Fn(&Backend), check: impl Fn(&Backend, &dyn WakeStore)) {
+    pub(super) fn queue_ways(
+        &self,
+        seed: impl Fn(&Backend),
+        check: impl Fn(&Backend, &dyn MessageStore),
+    ) {
         seed(self);
-        check(self, self.wakes());
+        check(self, self.messages());
         let fresh = self.fresh();
         seed(&fresh);
-        check(&fresh, &AtomicWakes(&fresh));
+        check(&fresh, &AtomicMessages(&fresh));
     }
 }
 
-/// A [`WakeStore`] that runs each call in its own `atomic`, so the checks of a queue
+/// A [`MessageStore`] that runs each call in its own `atomic`, so the checks of a queue
 /// test can read the result through the backend in between.
-struct AtomicWakes<'a>(&'a Backend);
+struct AtomicMessages<'a>(&'a Backend);
 
 macro_rules! through_atomic {
     ($($name:ident($($arg:ident: $ty:ty),*) -> $out:ty;)*) => {
-        impl WakeStore for AtomicWakes<'_> {
+        impl MessageStore for AtomicMessages<'_> {
             $(fn $name(&self, $($arg: $ty),*) -> Result<$out> {
                 self.0.atomic(|tx| tx.$name($($arg),*))
             })*
@@ -89,25 +93,21 @@ macro_rules! through_atomic {
 }
 
 through_atomic! {
-    host_seen(machine: &str, now: i64) -> ();
-    host_last_poll(machine: &str) -> Option<i64>;
-    waiter(handle: &str) -> Option<crate::storage::WaiterSeen>;
-    waiter_started(handle: &str, now: i64) -> ();
-    waiter_polled(handle: &str, now: i64) -> ();
-    end_idle(handle: &str) -> ();
-    process_records(machine: &str, tool: &str, seen_after: i64) -> Vec<crate::storage::ProcessRecord>;
-    set_process_gone(handle: &str, at: Option<i64>) -> ();
-    open_wake(handle: &str) -> Option<crate::storage::StoredWake>;
-    wakes_since(handle: &str, since: i64) -> i64;
-    add_wake(handle: &str, state: crate::storage::WakeState, note: Option<&str>, now: i64) -> ();
-    stale_wakes(created_by: i64) -> Vec<crate::storage::StoredWake>;
-    due_wakes(machine: &str, now: i64, limit: usize) -> Vec<crate::storage::StoredWake>;
-    wake(id: i64) -> Option<crate::storage::StoredWake>;
-    update_wake(id: i64, update: crate::storage::WakeUpdate<'_>) -> ();
-    log_wake(machine: &str, outcome: &str, now: i64) -> ();
+    ensure_project(project: &str) -> ();
+    topics() -> Vec<(String, crate::chat::TopicInfo)>;
+    topic(project: &str, name: &str) -> Option<crate::chat::TopicInfo>;
+    topic_facts(project: &str, name: &str, created_by: &str, since: i64) -> crate::storage::TopicFacts;
+    add_topic(project: &str, name: &str, about: Option<&str>, created_by: &str, now: i64) -> ();
+    mark_read(project: &str, topic: &str) -> ();
+    add_message(new: &crate::storage::NewRecord<'_>) -> i64;
+    message_place(id: i64) -> Option<(String, String)>;
+    recent_messages(project: &str, topic: &str, limit: usize) -> Vec<crate::chat::Message>;
+    queue_message(id: i64, handles: &[String]) -> ();
     queued(handle: &str) -> Vec<QueuedMessage>;
     queued_on(machine: &str) -> Vec<(String, QueuedMessage)>;
+    last_delivered(handle: &str) -> Option<i64>;
     expire_queue(handle: &str, now: i64) -> ();
+    sweep_queue(now: i64) -> usize;
     take_notes(handle: &str, now: i64) -> Vec<String>;
     leave_note(handle: &str, text: &str, now: i64) -> ();
     mark_ask_told(message_id: i64, now: i64) -> ();
@@ -281,6 +281,42 @@ contract_tests! {
             assert!(b.ask_told(10) && b.ask_told(11));
             assert!(!b.ask_told(12) && !b.ask_told(15) && !b.ask_told(16));
             assert!(w.take_notes("audio-1", T0 + 300).unwrap().is_empty(), "closed once");
+        });
+    }
+
+    queue_message_queues_once_per_session => |s| {
+        s.queue_ways(queue, |b, m| {
+            m.queue_message(3, &["audio-1".to_string(), "video-1".to_string()]).unwrap();
+            assert_eq!(b.state_of(3, "audio-1"), "queued");
+            m.mark_delivered("video-1", &[3], T0 + 5).unwrap();
+            m.queue_message(3, &["video-1".to_string()]).unwrap();
+            assert_eq!(b.state_of(3, "video-1"), "delivered", "a session that has it keeps it");
+            let got: Vec<i64> = m.queued("audio-1").unwrap().iter().map(|q| q.id).collect();
+            assert_eq!(got, [1, 2, 3]);
+        });
+    }
+
+    last_delivered_is_the_latest_delivery_of_the_session => |s| {
+        s.queue_ways(queue, |_, m| {
+            assert_eq!(m.last_delivered("audio-1").unwrap(), None);
+            m.mark_delivered("audio-1", &[2], T0 + 7).unwrap();
+            m.mark_delivered("audio-1", &[1], T0 + 5).unwrap();
+            m.mark_delivered("video-1", &[3], T0 + 9).unwrap();
+            assert_eq!(m.last_delivered("audio-1").unwrap(), Some(T0 + 7));
+        });
+    }
+
+    sweep_queue_expires_every_session_s_queue => |s| {
+        s.queue_ways(queue, |b, m| {
+            m.hand_over("video-1", &[3], T0 + 10).unwrap();
+            assert_eq!(m.sweep_queue(T0 + 10 + HAND_LEASE - 1).unwrap(), 0, "within the lease");
+            assert_eq!(m.sweep_queue(T0 + 10 + HAND_LEASE).unwrap(), 1, "a lost handover returns");
+            assert_eq!(b.delivery(3, "video-1").unwrap(), ("queued".to_string(), None, None));
+            assert_eq!(m.sweep_queue(T0 + 3601).unwrap(), 1, "the ask ran out");
+            assert_eq!(b.state_of(1, "audio-1"), "expired");
+            assert_eq!(m.sweep_queue(T0 + 2 + DAY + 1).unwrap(), 3, "older than a day, the one of a session that left too");
+            assert_eq!(b.state_of(3, "left-1"), "expired");
+            assert_eq!(m.sweep_queue(T0 + 2 * DAY).unwrap(), 0);
         });
     }
 }

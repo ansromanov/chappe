@@ -10,20 +10,26 @@ use super::{StoredToken, Tx, WakeState};
 use crate::registry::Session;
 use crate::store::Result;
 
+mod message;
 mod registry;
 mod wake;
 
-pub use wake::{FakeDelivery, FakeMessage};
+pub use message::{FakeDelivery, FakeMessage};
 
 #[derive(Clone, Debug, Default)]
 struct State {
     sessions: BTreeMap<String, FakeSession>,
     tokens: BTreeMap<String, StoredToken>,
     projects: BTreeSet<String>,
+    /// By project and name.
+    topics: BTreeMap<(String, String), FakeTopic>,
+    /// The last message the owner read, by project and topic.
+    owner_reads: BTreeMap<(String, String), i64>,
+    /// The first messages of archived threads.
+    archived: BTreeSet<i64>,
     hosts: BTreeMap<String, i64>,
     wakes: BTreeMap<i64, FakeWake>,
     wake_log: Vec<(i64, String, String)>,
-    /// The messaging tables the wake area reads and writes (see `storage::wake`).
     messages: BTreeMap<i64, FakeMessage>,
     /// In the order they were added, as the real table returns them.
     deliveries: Vec<FakeDelivery>,
@@ -48,6 +54,13 @@ struct FakeWake {
     state: WakeState,
     attempts: i64,
     note: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct FakeTopic {
+    about: Option<String>,
+    created_by: String,
+    created_at: i64,
 }
 
 #[derive(Clone, Debug)]

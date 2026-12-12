@@ -247,7 +247,7 @@ fn line(text: &str) -> String {
 }
 
 fn ensure_events_topic(conn: &Connection, project: &str) -> rusqlite::Result<()> {
-    crate::chat::ensure_project(conn, project)
+    crate::storage::sqlite_message::ensure_project(conn, project)
 }
 
 /// Writes a line to the `events` topic of `project`. It is nobody's message:

@@ -229,11 +229,6 @@ macro_rules! registry_over_state {
                 Ok(())
             }
 
-            fn ensure_project(&self, project: &str) -> Result<()> {
-                self.with(|st| st.projects.insert(project.to_string()));
-                Ok(())
-            }
-
             fn stored_tokens(&self) -> Result<Vec<StoredToken>> {
                 Ok(self.with(|st| st.tokens.values().cloned().collect()))
             }

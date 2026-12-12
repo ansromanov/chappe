@@ -1,0 +1,572 @@
+//! [`MessageStore`] over the fake's collections, for both the store and its transaction.
+
+use super::{Fake, FakeNote, FakeTopic, FakeTx, State};
+use crate::chat::{AskInfo, Message, TopicInfo};
+use crate::message::{GENERAL, Kind, OWNER};
+use crate::messaging::{CLOSE_ASKS_WITHIN, HAND_LEASE, QUEUE_TTL, closed_ask_note};
+use crate::storage::{MessageStore, NewRecord, QueuedMessage, TopicFacts};
+use crate::store::Result;
+
+/// A stored message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FakeMessage {
+    pub id: i64,
+    pub kind: Kind,
+    pub sender: String,
+    pub sender_name: Option<String>,
+    pub project: String,
+    pub topic: String,
+    pub text: String,
+    pub created_at: i64,
+    pub reply_by: Option<i64>,
+    /// The ask this message answers.
+    pub answers: Option<i64>,
+    /// An ask sent with `--wait`.
+    pub wait: bool,
+    pub to_handle: Option<String>,
+    pub target: Option<String>,
+    pub from_project: Option<String>,
+    /// For a reply of the owner: the first message of its thread.
+    pub reply_to: Option<i64>,
+}
+
+/// A delivery of a message to a session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FakeDelivery {
+    pub message_id: i64,
+    pub handle: String,
+    /// `queued`, `handed`, `delivered` or `expired`.
+    pub state: &'static str,
+    pub handed_at: Option<i64>,
+    pub delivered_at: Option<i64>,
+}
+
+fn queued_message(st: &State, m: &FakeMessage) -> QueuedMessage {
+    let kind = Kind::parse(m.kind.stored()).unwrap_or(m.kind);
+    QueuedMessage {
+        id: m.id,
+        kind,
+        sender: m.sender.clone(),
+        sender_name: m.sender_name.clone(),
+        agent: st.sessions.get(&m.sender).map(|f| f.session.agent()),
+        project: m.project.clone(),
+        topic: m.topic.clone(),
+        text: m.text.clone(),
+        created_at: m.created_at,
+        reply_by: m.reply_by,
+        answers_waiting_ask: kind == Kind::Answer
+            && m.answers
+                .and_then(|q| st.messages.get(&q))
+                .is_some_and(|q| q.wait),
+    }
+}
+
+/// The queued messages of the deliveries `which` picks, as `(handle, message)`.
+fn queued_where(st: &State, which: impl Fn(&str) -> bool) -> Vec<(String, QueuedMessage)> {
+    st.deliveries
+        .iter()
+        .filter(|d| d.state == "queued" && which(&d.handle))
+        .filter_map(|d| {
+            let m = st.messages.get(&d.message_id)?;
+            Some((d.handle.clone(), queued_message(st, m)))
+        })
+        .collect()
+}
+
+fn add_note(st: &mut State, handle: &str, text: String) {
+    let id = st.notes.last().map_or(1, |n| n.id + 1);
+    st.notes.push(FakeNote {
+        id,
+        handle: handle.to_string(),
+        text,
+        delivered_at: None,
+    });
+}
+
+/// Closes the asks of `handle` whose time ran out unanswered (see `messaging::close_unanswered`).
+fn close_unanswered(st: &mut State, handle: &str, now: i64) {
+    let due: Vec<(i64, String, i64, bool)> = st
+        .messages
+        .values()
+        .filter(|m| {
+            m.sender == handle
+                && m.kind.stored() == "ask"
+                && m.reply_by
+                    .is_some_and(|b| b < now && b > now - CLOSE_ASKS_WITHIN)
+                && !st.messages.values().any(|a| a.answers == Some(m.id))
+                && !st.ask_closed.contains_key(&m.id)
+        })
+        .map(|m| {
+            let to = m
+                .to_handle
+                .clone()
+                .or(m.target.clone())
+                .unwrap_or("?".into());
+            let delivered = st
+                .deliveries
+                .iter()
+                .find(|d| d.message_id == m.id)
+                .is_some_and(|d| d.state == "delivered");
+            (m.id, to, m.reply_by.unwrap_or_default(), delivered)
+        })
+        .collect();
+    for (id, to, reply_by, delivered) in due {
+        st.ask_closed.insert(id, now);
+        add_note(st, handle, closed_ask_note(id, &to, reply_by, delivered));
+    }
+}
+
+/// Moves the deliveries `ids` of `handle` in state `from` (any, for `None`) to `to`.
+fn move_deliveries(
+    st: &mut State,
+    handle: &str,
+    ids: &[i64],
+    from: Option<&str>,
+    to: &'static str,
+    now: i64,
+) -> usize {
+    let mut moved = 0;
+    for id in ids {
+        for d in st.deliveries.iter_mut() {
+            if d.message_id == *id && d.handle == handle && from.is_none_or(|f| d.state == f) {
+                d.state = to;
+                match to {
+                    "handed" => d.handed_at = Some(now),
+                    _ => d.delivered_at = Some(now),
+                }
+                moved += 1;
+            }
+        }
+    }
+    moved
+}
+
+/// Adds topic `name` to `project` unless it is there.
+fn add_topic(st: &mut State, project: &str, name: &str, topic: FakeTopic) {
+    st.topics
+        .entry((project.to_string(), name.to_string()))
+        .or_insert(topic);
+}
+
+/// What the topic holds: its messages, the time of the last, and how many of agents
+/// came after `read`.
+fn topic_info(
+    st: &State,
+    project: &str,
+    name: &str,
+    about: Option<String>,
+    read: i64,
+) -> TopicInfo {
+    let messages: Vec<&FakeMessage> = st
+        .messages
+        .values()
+        .filter(|m| m.project == project && m.topic == name)
+        .collect();
+    TopicInfo {
+        name: name.to_string(),
+        about,
+        messages: messages.len() as i64,
+        last_at: messages.iter().map(|m| m.created_at).max(),
+        unread: messages
+            .iter()
+            .filter(|m| m.sender != OWNER && m.id > read)
+            .count() as i64,
+    }
+}
+
+/// A stored message as the page reads it.
+fn page_message(st: &State, m: &FakeMessage) -> Message {
+    let kind = Kind::parse(m.kind.stored()).unwrap_or(m.kind);
+    let delivery = st.deliveries.iter().find(|d| d.message_id == m.id);
+    Message {
+        id: m.id,
+        project: m.project.clone(),
+        topic: m.topic.clone(),
+        sender: m.sender.clone(),
+        sender_name: m.sender_name.clone(),
+        kind,
+        text: m.text.clone(),
+        created_at: m.created_at,
+        target: m.target.clone(),
+        ask: (kind == Kind::Ask).then(|| AskInfo {
+            delivery: delivery.map(|d| d.state.to_string()),
+            delivered_at: delivery.and_then(|d| d.delivered_at),
+            answered_at: st
+                .messages
+                .values()
+                .find(|a| a.answers == Some(m.id))
+                .map(|a| a.created_at),
+            reply_by: m.reply_by,
+        }),
+        answers: m.answers,
+        reply_to: m.reply_to,
+    }
+}
+
+/// A queued delivery of a message that nobody can read in time any more.
+fn too_late(st: &State, d: &FakeDelivery, now: i64) -> bool {
+    d.state == "queued"
+        && st
+            .messages
+            .get(&d.message_id)
+            .is_some_and(|m| m.reply_by.is_some_and(|b| b < now) || m.created_at < now - QUEUE_TTL)
+}
+
+/// Moves the queue of the sessions `which` picks on: lost handovers back, late
+/// messages out. Says how many deliveries changed.
+fn expire(st: &mut State, which: impl Fn(&str) -> bool, now: i64) -> usize {
+    let mut changed = 0;
+    for d in st.deliveries.iter_mut().filter(|d| which(&d.handle)) {
+        if d.state == "handed" && d.handed_at.is_some_and(|h| h <= now - HAND_LEASE) {
+            d.state = "queued";
+            d.handed_at = None;
+            changed += 1;
+        }
+    }
+    let late: Vec<usize> = (0..st.deliveries.len())
+        .filter(|&i| which(&st.deliveries[i].handle) && too_late(st, &st.deliveries[i], now))
+        .collect();
+    for i in &late {
+        st.deliveries[*i].state = "expired";
+    }
+    changed + late.len()
+}
+
+macro_rules! message_over_state {
+    ($ty:ty) => {
+        impl MessageStore for $ty {
+            fn ensure_project(&self, project: &str) -> Result<()> {
+                self.with(|st| {
+                    st.projects.insert(project.to_string());
+                    let system = |about: &str| FakeTopic {
+                        about: Some(about.to_string()),
+                        created_by: "system".into(),
+                        created_at: 0,
+                    };
+                    add_topic(
+                        st,
+                        project,
+                        GENERAL,
+                        system("Project-wide topic, open to everyone"),
+                    );
+                    add_topic(
+                        st,
+                        project,
+                        "events",
+                        system("Forge events: leases, red main, releases, daily summary"),
+                    );
+                });
+                Ok(())
+            }
+
+            fn topics(&self) -> Result<Vec<(String, TopicInfo)>> {
+                Ok(self.with(|st| {
+                    let mut out: Vec<(String, TopicInfo)> = st
+                        .topics
+                        .iter()
+                        .map(|((project, name), t)| {
+                            let read = st
+                                .owner_reads
+                                .get(&(project.clone(), name.clone()))
+                                .copied()
+                                .unwrap_or(0);
+                            (
+                                project.clone(),
+                                topic_info(st, project, name, t.about.clone(), read),
+                            )
+                        })
+                        .collect();
+                    out.sort_by(|(pa, a), (pb, b)| {
+                        (pa != "all", pa, a.name != GENERAL, &a.name).cmp(&(
+                            pb != "all",
+                            pb,
+                            b.name != GENERAL,
+                            &b.name,
+                        ))
+                    });
+                    out
+                }))
+            }
+
+            fn topic(&self, project: &str, name: &str) -> Result<Option<TopicInfo>> {
+                Ok(self.with(|st| {
+                    let t = st.topics.get(&(project.to_string(), name.to_string()))?;
+                    let mut info = topic_info(st, project, name, t.about.clone(), 0);
+                    info.unread = 0;
+                    Some(info)
+                }))
+            }
+
+            fn topic_facts(
+                &self,
+                project: &str,
+                name: &str,
+                created_by: &str,
+                since: i64,
+            ) -> Result<TopicFacts> {
+                Ok(self.with(|st| TopicFacts {
+                    project_exists: st.projects.contains(project),
+                    exists: st
+                        .topics
+                        .contains_key(&(project.to_string(), name.to_string())),
+                    created_lately: st
+                        .topics
+                        .values()
+                        .filter(|t| t.created_by == created_by && t.created_at > since)
+                        .count() as i64,
+                    in_project: st.topics.keys().filter(|(p, _)| p == project).count() as i64,
+                }))
+            }
+
+            fn add_topic(
+                &self,
+                project: &str,
+                name: &str,
+                about: Option<&str>,
+                created_by: &str,
+                now: i64,
+            ) -> Result<()> {
+                self.with(|st| {
+                    let topic = FakeTopic {
+                        about: about.map(str::to_string),
+                        created_by: created_by.to_string(),
+                        created_at: now,
+                    };
+                    add_topic(st, project, name, topic)
+                });
+                Ok(())
+            }
+
+            fn mark_read(&self, project: &str, topic: &str) -> Result<()> {
+                self.with(|st| {
+                    let last = st
+                        .messages
+                        .values()
+                        .filter(|m| m.project == project && m.topic == topic)
+                        .map(|m| m.id)
+                        .max()
+                        .unwrap_or(0);
+                    let read = st
+                        .owner_reads
+                        .entry((project.to_string(), topic.to_string()))
+                        .or_insert(last);
+                    *read = (*read).max(last);
+                });
+                Ok(())
+            }
+
+            fn add_message(&self, n: &NewRecord<'_>) -> Result<i64> {
+                Ok(self.with(|st| {
+                    let id = st.messages.keys().next_back().map_or(1, |id| id + 1);
+                    let own = |s: Option<&str>| s.map(str::to_string);
+                    st.messages.insert(
+                        id,
+                        FakeMessage {
+                            id,
+                            kind: n.kind,
+                            sender: n.sender.to_string(),
+                            sender_name: own(n.sender_name),
+                            project: n.project.to_string(),
+                            topic: n.topic.to_string(),
+                            text: n.text.to_string(),
+                            created_at: n.created_at,
+                            reply_by: n.reply_by,
+                            answers: n.answers,
+                            wait: n.wait,
+                            to_handle: own(n.to_handle),
+                            target: own(n.target),
+                            from_project: own(n.from_project),
+                            reply_to: n.reply_to,
+                        },
+                    );
+                    id
+                }))
+            }
+
+            fn message_place(&self, id: i64) -> Result<Option<(String, String)>> {
+                Ok(self.with(|st| {
+                    st.messages
+                        .get(&id)
+                        .map(|m| (m.project.clone(), m.topic.clone()))
+                }))
+            }
+
+            fn recent_messages(
+                &self,
+                project: &str,
+                topic: &str,
+                limit: usize,
+            ) -> Result<Vec<Message>> {
+                Ok(self.with(|st| {
+                    let found: Vec<&FakeMessage> = st
+                        .messages
+                        .values()
+                        .filter(|m| {
+                            m.project == project
+                                && m.topic == topic
+                                && !st.archived.contains(&m.reply_to.unwrap_or(m.id))
+                        })
+                        .collect();
+                    let skip = found.len().saturating_sub(limit);
+                    found[skip..].iter().map(|m| page_message(st, m)).collect()
+                }))
+            }
+
+            fn queue_message(&self, id: i64, handles: &[String]) -> Result<()> {
+                self.with(|st| {
+                    for handle in handles {
+                        let has = st
+                            .deliveries
+                            .iter()
+                            .any(|d| d.message_id == id && d.handle == *handle);
+                        if !has {
+                            st.deliveries.push(FakeDelivery {
+                                message_id: id,
+                                handle: handle.clone(),
+                                state: "queued",
+                                handed_at: None,
+                                delivered_at: None,
+                            });
+                        }
+                    }
+                });
+                Ok(())
+            }
+
+            fn queued(&self, handle: &str) -> Result<Vec<QueuedMessage>> {
+                Ok(self.with(|st| {
+                    let mut out: Vec<QueuedMessage> = queued_where(st, |h| h == handle)
+                        .into_iter()
+                        .map(|(_, m)| m)
+                        .collect();
+                    out.sort_by_key(|m| m.id);
+                    out
+                }))
+            }
+
+            fn queued_on(&self, machine: &str) -> Result<Vec<(String, QueuedMessage)>> {
+                Ok(self.with(|st| {
+                    let mut out = queued_where(st, |h| {
+                        st.sessions.get(h).is_some_and(|f| {
+                            f.session.machine == machine && f.session.left_at.is_none()
+                        })
+                    });
+                    out.sort_by(|a, b| (&a.0, a.1.id).cmp(&(&b.0, b.1.id)));
+                    out
+                }))
+            }
+
+            fn last_delivered(&self, handle: &str) -> Result<Option<i64>> {
+                Ok(self.with(|st| {
+                    st.deliveries
+                        .iter()
+                        .filter(|d| d.handle == handle)
+                        .filter_map(|d| d.delivered_at)
+                        .max()
+                }))
+            }
+
+            fn expire_queue(&self, handle: &str, now: i64) -> Result<()> {
+                self.with(|st| expire(st, |h| h == handle, now));
+                Ok(())
+            }
+
+            fn sweep_queue(&self, now: i64) -> Result<usize> {
+                Ok(self.with(|st| expire(st, |_| true, now)))
+            }
+
+            fn take_notes(&self, handle: &str, now: i64) -> Result<Vec<String>> {
+                Ok(self.with(|st| {
+                    close_unanswered(st, handle, now);
+                    st.notes
+                        .iter_mut()
+                        .filter(|n| n.handle == handle && n.delivered_at.is_none())
+                        .map(|n| {
+                            n.delivered_at = Some(now);
+                            n.text.clone()
+                        })
+                        .collect()
+                }))
+            }
+
+            fn leave_note(&self, handle: &str, text: &str, _now: i64) -> Result<()> {
+                self.with(|st| add_note(st, handle, text.to_string()));
+                Ok(())
+            }
+
+            fn mark_ask_told(&self, message_id: i64, now: i64) -> Result<()> {
+                self.with(|st| {
+                    st.ask_closed.entry(message_id).or_insert(now);
+                });
+                Ok(())
+            }
+
+            fn mark_delivered(&self, handle: &str, ids: &[i64], now: i64) -> Result<()> {
+                self.with(|st| move_deliveries(st, handle, ids, Some("queued"), "delivered", now));
+                Ok(())
+            }
+
+            fn hand_over(&self, handle: &str, ids: &[i64], now: i64) -> Result<()> {
+                self.with(|st| move_deliveries(st, handle, ids, None, "handed", now));
+                Ok(())
+            }
+
+            fn settle_handed(&self, handle: &str, ids: &[i64], now: i64) -> Result<usize> {
+                Ok(self
+                    .with(|st| move_deliveries(st, handle, ids, Some("handed"), "delivered", now)))
+            }
+        }
+    };
+}
+
+message_over_state!(Fake);
+message_over_state!(FakeTx);
+
+/// Seeding and reading the fake's messaging records past the trait, for the contract suite.
+#[cfg(test)]
+impl Fake {
+    pub(crate) fn seed_message(&self, m: FakeMessage) {
+        self.with(|st| st.messages.insert(m.id, m));
+    }
+
+    pub(crate) fn add_delivery(&self, message_id: i64, handle: &str) {
+        self.with(|st| {
+            st.deliveries.push(FakeDelivery {
+                message_id,
+                handle: handle.to_string(),
+                state: "queued",
+                handed_at: None,
+                delivered_at: None,
+            })
+        });
+    }
+
+    pub(crate) fn delivery(&self, message_id: i64, handle: &str) -> Option<FakeDelivery> {
+        self.with(|st| {
+            st.deliveries
+                .iter()
+                .find(|d| d.message_id == message_id && d.handle == handle)
+                .cloned()
+        })
+    }
+
+    /// The notes of `handle`, oldest first, with whether each was taken.
+    pub(crate) fn notes_of(&self, handle: &str) -> Vec<(String, bool)> {
+        self.with(|st| {
+            st.notes
+                .iter()
+                .filter(|n| n.handle == handle)
+                .map(|n| (n.text.clone(), n.delivered_at.is_some()))
+                .collect()
+        })
+    }
+
+    pub(crate) fn ask_told(&self, message_id: i64) -> bool {
+        self.with(|st| st.ask_closed.contains_key(&message_id))
+    }
+
+    /// Archives the thread that starts with message `root`.
+    pub(crate) fn archive_thread(&self, root: i64) {
+        self.with(|st| st.archived.insert(root));
+    }
+}

@@ -58,6 +58,7 @@ fn the_store_runs_atomic_over_sqlite() {
     assert_eq!(store.atomic(|_| Ok(1)).unwrap(), 1);
 }
 
+mod message;
+mod message_queue;
 mod registry;
 mod wake;
-mod wake_queue;

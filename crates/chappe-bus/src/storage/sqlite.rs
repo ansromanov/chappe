@@ -10,6 +10,7 @@ use rusqlite::Connection;
 use super::Tx;
 use crate::store::{Result, StoreError};
 
+pub(crate) mod message;
 pub(crate) mod registry;
 mod schema;
 mod wake;

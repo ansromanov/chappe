@@ -391,9 +391,6 @@ impl RegistryStore for Sqlite {
     fn end_session(&self, handle: &str, now: i64) -> Result<()> {
         Ok(end_session(&self.conn(), handle, now)?)
     }
-    fn ensure_project(&self, project: &str) -> Result<()> {
-        in_transaction(self, |c| crate::chat::ensure_project(c, project))
-    }
     fn stored_tokens(&self) -> Result<Vec<StoredToken>> {
         Ok(stored_tokens(&self.conn())?)
     }
@@ -463,9 +460,6 @@ impl RegistryStore for SqliteTx<'_> {
     }
     fn end_session(&self, handle: &str, now: i64) -> Result<()> {
         Ok(end_session(self.conn, handle, now)?)
-    }
-    fn ensure_project(&self, project: &str) -> Result<()> {
-        Ok(crate::chat::ensure_project(self.conn, project)?)
     }
     fn stored_tokens(&self) -> Result<Vec<StoredToken>> {
         Ok(stored_tokens(self.conn)?)

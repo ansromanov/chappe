@@ -6,16 +6,19 @@
 //! working on a part of the system makes a topic for it. A project appears
 //! when it is configured or when the first session registers in it.
 
-use rusqlite::{Connection, OptionalExtension, params};
-
-use crate::message::{GENERAL, Kind, clean_about, clean_text, clean_topic_name};
+#[cfg(test)]
+use crate::message::GENERAL;
+use crate::message::{Kind, clean_about, clean_text, clean_topic_name};
 use crate::registry::{Filter, State};
+use crate::storage::{NewRecord, TopicFacts, sqlite_message};
 use crate::store::{Result, Store, StoreError, now};
 
 /// Topics a session may create in a day (the owner is not limited).
 const TOPICS_PER_DAY: i64 = 3;
 /// Topics in one project.
 const TOPICS_PER_PROJECT: i64 = 50;
+/// The window [`TOPICS_PER_DAY`] counts in.
+const DAY: i64 = 86_400;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TopicInfo {
@@ -139,36 +142,57 @@ pub struct NewMessage<'a> {
     pub text: &'a str,
 }
 
-/// Makes sure the project and its `general` topic exist.
-pub(crate) fn ensure_project(conn: &Connection, project: &str) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT OR IGNORE INTO projects (name) VALUES (?1)",
-        [project],
-    )?;
-    conn.execute(
-        "INSERT OR IGNORE INTO topics (project, name, about, created_by, created_at)
-         VALUES (?1, ?2, 'Project-wide topic, open to everyone', 'system', 0)",
-        params![project, GENERAL],
-    )?;
-    conn.execute(
-        "INSERT OR IGNORE INTO topics (project, name, about, created_by, created_at)
-         VALUES (?1, 'events', 'Forge events: leases, red main, releases, daily summary', 'system', 0)",
-        [project],
-    )?;
+/// Why a topic may not be created, or `Ok` when it may. `by_owner`: the owner is not
+/// limited per day.
+pub(crate) fn topic_refusal(facts: &TopicFacts, by_owner: bool) -> Result<()> {
+    if !facts.project_exists {
+        return Err(StoreError::NoSuchProject);
+    }
+    if facts.exists {
+        return Err(StoreError::TopicExists);
+    }
+    if !by_owner && facts.created_lately >= TOPICS_PER_DAY {
+        return Err(StoreError::TopicLimit(
+            "no more than three new topics a day: use an existing one",
+        ));
+    }
+    if facts.in_project >= TOPICS_PER_PROJECT {
+        return Err(StoreError::TopicLimit("the project already has 50 topics"));
+    }
     Ok(())
+}
+
+/// The topics of [`MessageStore::topics`] grouped by project, with the live sessions of each.
+pub(crate) fn group_topics(
+    topics: Vec<(String, TopicInfo)>,
+    live_in: impl Fn(&str) -> i64,
+) -> Vec<ProjectNav> {
+    let mut nav: Vec<ProjectNav> = Vec::new();
+    for (project, topic) in topics {
+        match nav.last_mut() {
+            Some(last) if last.name == project => last.topics.push(topic),
+            _ => nav.push(ProjectNav {
+                live_sessions: live_in(&project),
+                name: project,
+                topics: vec![topic],
+            }),
+        }
+    }
+    nav
 }
 
 impl Store {
     pub fn ensure_project(&self, project: &str) -> Result<()> {
-        Ok(ensure_project(&self.conn(), project)?)
+        self.messages().ensure_project(project)
     }
 
     pub fn ensure_projects(&self, projects: &[String]) -> Result<()> {
-        let conn = self.conn();
-        for project in projects {
-            ensure_project(&conn, project)?;
-        }
-        Ok(())
+        self.atomic(|tx| {
+            for project in projects {
+                tx.ensure_project(project)?;
+            }
+            Ok(())
+        })
     }
 
     /// Projects and their topics for the sidebar: `all` first, then by name.
@@ -181,42 +205,8 @@ impl Store {
                 .filter(|s| s.project == project && s.state(now) != State::Gone)
                 .count() as i64
         };
-        let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT t.project, t.name, t.about, COUNT(m.id), MAX(m.created_at),
-                    COALESCE(SUM(m.sender != 'owner' AND m.id > COALESCE(r.last_id, 0)), 0)
-             FROM topics t
-             LEFT JOIN messages m ON m.project = t.project AND m.topic = t.name
-             LEFT JOIN owner_reads r ON r.project = t.project AND r.topic = t.name
-             GROUP BY t.project, t.name
-             ORDER BY t.project <> 'all', t.project, t.name <> 'general', t.name",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                TopicInfo {
-                    name: row.get(1)?,
-                    about: row.get(2)?,
-                    messages: row.get(3)?,
-                    last_at: row.get(4)?,
-                    unread: row.get(5)?,
-                },
-            ))
-        })?;
-        let mut nav: Vec<ProjectNav> = Vec::new();
-        for row in rows {
-            let (project, topic) = row?;
-            match nav.last_mut() {
-                Some(last) if last.name == project => last.topics.push(topic),
-                _ => nav.push(ProjectNav {
-                    live_sessions: live_in(&project),
-                    name: project,
-                    topics: vec![topic],
-                }),
-            }
-        }
         Ok(Nav {
-            projects: nav,
+            projects: group_topics(self.messages().topics()?, live_in),
             unseen,
             now,
             quiet_after_secs: self.quiet_after_secs(),
@@ -225,35 +215,11 @@ impl Store {
 
     /// The owner has seen the topic up to its last message.
     pub fn mark_read(&self, project: &str, topic: &str) -> Result<()> {
-        self.conn().execute(
-            "INSERT INTO owner_reads (project, topic, last_id)
-             SELECT ?1, ?2, COALESCE(MAX(id), 0) FROM messages WHERE project = ?1 AND topic = ?2
-             ON CONFLICT (project, topic) DO UPDATE SET last_id = MAX(last_id, excluded.last_id)",
-            params![project, topic],
-        )?;
-        Ok(())
+        self.messages().mark_read(project, topic)
     }
 
     pub fn topic(&self, project: &str, topic: &str) -> Result<Option<TopicInfo>> {
-        let conn = self.conn();
-        let found = conn
-            .query_row(
-                "SELECT t.name, t.about, COUNT(m.id), MAX(m.created_at)
-                 FROM topics t LEFT JOIN messages m ON m.project = t.project AND m.topic = t.name
-                 WHERE t.project = ?1 AND t.name = ?2 GROUP BY t.name",
-                params![project, topic],
-                |row| {
-                    Ok(TopicInfo {
-                        name: row.get(0)?,
-                        about: row.get(1)?,
-                        messages: row.get(2)?,
-                        last_at: row.get(3)?,
-                        unread: 0,
-                    })
-                },
-            )
-            .optional()?;
-        Ok(found)
+        self.messages().topic(project, topic)
     }
 
     /// Creates a topic. `created_by` is a session handle or `owner`; sessions
@@ -268,51 +234,11 @@ impl Store {
     ) -> Result<TopicInfo> {
         let name = clean_topic_name(name)?;
         let about = clean_about(about)?;
-        let conn = self.conn();
-        let project_exists = conn
-            .query_row("SELECT 1 FROM projects WHERE name = ?1", [project], |_| {
-                Ok(())
-            })
-            .optional()?
-            .is_some();
-        if !project_exists {
-            return Err(StoreError::NoSuchProject);
-        }
-        let exists = conn
-            .query_row(
-                "SELECT 1 FROM topics WHERE project = ?1 AND name = ?2",
-                params![project, name],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if exists {
-            return Err(StoreError::TopicExists);
-        }
-        if created_by != crate::message::OWNER {
-            let lately: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM topics WHERE created_by = ?1 AND created_at > ?2",
-                params![created_by, now - 86_400],
-                |r| r.get(0),
-            )?;
-            if lately >= TOPICS_PER_DAY {
-                return Err(StoreError::TopicLimit(
-                    "no more than three new topics a day: use an existing one",
-                ));
-            }
-        }
-        let in_project: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM topics WHERE project = ?1",
-            [project],
-            |r| r.get(0),
-        )?;
-        if in_project >= TOPICS_PER_PROJECT {
-            return Err(StoreError::TopicLimit("the project already has 50 topics"));
-        }
-        conn.execute(
-            "INSERT INTO topics (project, name, about, created_by, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![project, name, about, created_by, now],
-        )?;
+        self.atomic(|tx| {
+            let facts = tx.topic_facts(project, &name, created_by, now - DAY)?;
+            topic_refusal(&facts, created_by == crate::message::OWNER)?;
+            tx.add_topic(project, &name, about.as_deref(), created_by, now)
+        })?;
         Ok(TopicInfo {
             name,
             about,
@@ -326,32 +252,21 @@ impl Store {
     pub fn add_message(&self, new: &NewMessage<'_>) -> Result<Message> {
         let text = clean_text(new.text)?;
         let created_at = now();
-        let conn = self.conn();
-        let topic_exists = conn
-            .query_row(
-                "SELECT 1 FROM topics WHERE project = ?1 AND name = ?2",
-                params![new.project, new.topic],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if !topic_exists {
-            return Err(StoreError::NoSuchTopic);
-        }
-        conn.execute(
-            "INSERT INTO messages (project, topic, sender, kind, text, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
+        let id = self.atomic(|tx| {
+            if tx.topic(new.project, new.topic)?.is_none() {
+                return Err(StoreError::NoSuchTopic);
+            }
+            tx.add_message(&NewRecord::plain(
                 new.project,
                 new.topic,
                 new.sender,
-                new.kind.stored(),
-                text,
-                created_at
-            ],
-        )?;
+                new.kind,
+                &text,
+                created_at,
+            ))
+        })?;
         Ok(Message {
-            id: conn.last_insert_rowid(),
+            id,
             project: new.project.to_string(),
             topic: new.topic.to_string(),
             sender: new.sender.to_string(),
@@ -368,14 +283,7 @@ impl Store {
 
     /// The project and topic a message was written in.
     pub fn message_place(&self, id: i64) -> Result<Option<(String, String)>> {
-        Ok(self
-            .conn()
-            .query_row(
-                "SELECT project, topic FROM messages WHERE id = ?1",
-                [id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?)
+        self.messages().message_place(id)
     }
 
     /// The last `limit` messages of a topic, oldest first.
@@ -385,64 +293,24 @@ impl Store {
         topic: &str,
         limit: usize,
     ) -> Result<Vec<Message>> {
-        self.messages_where(
-            "project = ?1 AND topic = ?2
-             AND COALESCE(reply_to, id) NOT IN (SELECT root_id FROM threads WHERE state = 'archived')",
-            &[&project, &topic],
-            limit,
-        )
+        self.messages().recent_messages(project, topic, limit)
     }
 
     /// The last `limit` messages that match `cond` (SQL on `messages`, with `?1...` for `args`),
-    /// oldest first.
+    /// oldest first. Transitional: direct messages and threads get their own
+    /// [`MessageStore`] methods when they move.
     pub(crate) fn messages_where(
         &self,
         cond: &str,
         args: &[&dyn rusqlite::ToSql],
         limit: usize,
     ) -> Result<Vec<Message>> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare(&format!(
-            "SELECT id, project, topic, sender, kind, text, created_at, target, sender_name,
-                    (SELECT d.state FROM deliveries d WHERE d.message_id = x.id LIMIT 1),
-                    (SELECT d.delivered_at FROM deliveries d WHERE d.message_id = x.id LIMIT 1),
-                    (SELECT a.created_at FROM messages a WHERE a.answers = x.id LIMIT 1),
-                    reply_by, answers, reply_to
-             FROM (
-                 SELECT * FROM messages WHERE {cond} ORDER BY id DESC LIMIT {limit}
-             ) x ORDER BY id"
-        ))?;
-        let rows = stmt.query_map(args, |row| {
-            let kind: String = row.get(4)?;
-            Ok(Message {
-                id: row.get(0)?,
-                project: row.get(1)?,
-                topic: row.get(2)?,
-                sender: row.get(3)?,
-                kind: Kind::parse(&kind).ok_or(rusqlite::Error::InvalidColumnType(
-                    4,
-                    "kind".into(),
-                    rusqlite::types::Type::Text,
-                ))?,
-                text: row.get(5)?,
-                created_at: row.get(6)?,
-                target: row.get(7)?,
-                sender_name: row.get(8)?,
-                ask: (kind == "ask")
-                    .then(|| -> rusqlite::Result<AskInfo> {
-                        Ok(AskInfo {
-                            delivery: row.get(9)?,
-                            delivered_at: row.get(10)?,
-                            answered_at: row.get(11)?,
-                            reply_by: row.get(12)?,
-                        })
-                    })
-                    .transpose()?,
-                answers: row.get(13)?,
-                reply_to: row.get(14)?,
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        Ok(sqlite_message::messages_where(
+            &self.conn(),
+            cond,
+            args,
+            limit,
+        )?)
     }
 
     /// An owner's announcement in the general topic, for tests of other modules.
@@ -768,5 +636,70 @@ mod tests {
         s.mark_read("demo", "general").unwrap();
         assert_eq!(unread(&s, "demo", "audio"), 1);
         assert_eq!(unread(&s, "demo", "general"), 0);
+    }
+
+    fn facts(project_exists: bool, exists: bool, lately: i64, in_project: i64) -> TopicFacts {
+        TopicFacts {
+            project_exists,
+            exists,
+            created_lately: lately,
+            in_project,
+        }
+    }
+
+    #[test]
+    fn topic_refusal_names_the_first_rule_broken() {
+        assert!(topic_refusal(&facts(true, false, 2, 49), false).is_ok());
+        assert!(matches!(
+            topic_refusal(&facts(false, true, 9, 99), false),
+            Err(StoreError::NoSuchProject)
+        ));
+        assert!(matches!(
+            topic_refusal(&facts(true, true, 9, 99), false),
+            Err(StoreError::TopicExists)
+        ));
+        assert!(matches!(
+            topic_refusal(&facts(true, false, 3, 99), false),
+            Err(StoreError::TopicLimit(why)) if why.contains("three")
+        ));
+        assert!(matches!(
+            topic_refusal(&facts(true, false, 3, 50), true),
+            Err(StoreError::TopicLimit(why)) if why.contains("50")
+        ));
+        assert!(
+            topic_refusal(&facts(true, false, 30, 10), true).is_ok(),
+            "the owner has no daily limit"
+        );
+    }
+
+    #[test]
+    fn group_topics_keeps_the_order_and_counts_sessions_per_project() {
+        let topic = |name: &str| TopicInfo {
+            name: name.into(),
+            about: None,
+            messages: 0,
+            last_at: None,
+            unread: 0,
+        };
+        let rows = vec![
+            ("all".to_string(), topic("general")),
+            ("demo".to_string(), topic("general")),
+            ("demo".to_string(), topic("audio")),
+        ];
+        let nav = group_topics(rows, |p| if p == "demo" { 2 } else { 0 });
+        let got: Vec<(&str, Vec<&str>, i64)> = nav
+            .iter()
+            .map(|p| {
+                let topics = p.topics.iter().map(|t| t.name.as_str()).collect();
+                (p.name.as_str(), topics, p.live_sessions)
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("all", vec!["general"], 0),
+                ("demo", vec!["general", "audio"], 2)
+            ]
+        );
     }
 }
