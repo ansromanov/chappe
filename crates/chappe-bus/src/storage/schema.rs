@@ -432,6 +432,43 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     );
 ",
     },
+    Migration {
+        sqlite: "
+    -- The task board (ADR 0002): a cache of the facts of issues and pull requests that signed
+    -- webhooks carried, never a record of chappe's own. Lists are one name per line; `closes`
+    -- is the issue numbers a pull request closes, comma-separated.
+    CREATE TABLE tasks (
+        forge TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('issue', 'pull')),
+        title TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('open', 'closed', 'merged')),
+        assignees TEXT NOT NULL,
+        labels TEXT NOT NULL,
+        closes TEXT NOT NULL,
+        first_seen INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (forge, repo, number, kind)
+    ) STRICT;
+",
+        postgres: "
+    CREATE TABLE tasks (
+        forge TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        number BIGINT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('issue', 'pull')),
+        title TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('open', 'closed', 'merged')),
+        assignees TEXT NOT NULL,
+        labels TEXT NOT NULL,
+        closes TEXT NOT NULL,
+        first_seen BIGINT NOT NULL,
+        updated_at BIGINT NOT NULL,
+        PRIMARY KEY (forge, repo, number, kind)
+    );
+",
+    },
 ];
 
 /// The index of the first step whose PostgreSQL side is not [`BEFORE_POSTGRES`].

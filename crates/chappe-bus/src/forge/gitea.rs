@@ -4,6 +4,7 @@ use axum::http::HeaderMap;
 use serde_json::Value;
 
 use super::{Delivery, Forge, ForgeEvent, header, hubstyle, signature_matches};
+use crate::tasks::facts::TaskChange;
 
 pub struct Gitea;
 
@@ -30,6 +31,10 @@ impl Forge for Gitea {
 
     fn parse(&self, event: &str, payload: &Value) -> Option<ForgeEvent> {
         hubstyle::parse(event, payload)
+    }
+
+    fn task(&self, event: &str, payload: &Value) -> Option<TaskChange> {
+        hubstyle::task(self.name(), event, payload)
     }
 }
 

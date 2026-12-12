@@ -1,0 +1,21 @@
+{
+  "action": "closed",
+  "number": 21,
+  "issue": {
+    "id": 105,
+    "html_url": "https://git.example.com/acme/web/issues/21",
+    "number": 21,
+    "user": {"id": 1, "login": "alice", "username": "alice"},
+    "title": "Login page breaks on narrow screens",
+    "body": "Steps to reproduce: …",
+    "labels": [],
+    "assignee": null,
+    "assignees": null,
+    "state": "closed",
+    "closed_at": "2026-12-02T09:00:00+01:00",
+    "pull_request": null
+  },
+  "repository": {"id": 7, "name": "web", "full_name": "acme/web", "default_branch": "main"},
+  "sender": {"id": 2, "login": "bob", "username": "bob"},
+  "commit_id": ""
+}

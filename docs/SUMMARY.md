@@ -15,6 +15,7 @@
 - [Metrics and the Grafana dashboard](metrics.md)
 - [The stats page](stats.md)
 - [The Hosts page](hosts.md)
+- [The task board](tasks.md)
 - [The host daemon](host.md)
   - [Live test on Windows](host-windows-live-test.md)
 - [Waking idle sessions](waking.md)

@@ -19,6 +19,7 @@ mod message;
 mod notification;
 pub(crate) mod registry;
 mod stats;
+mod task;
 mod wake;
 
 pub struct Sqlite {

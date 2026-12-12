@@ -4,6 +4,9 @@
 use serde_json::Value;
 
 use super::{Comment, CommentAction, ForgeEvent, Merged, Release, Run, RunOutcome};
+use crate::tasks::facts::{
+    ForgeState, MAX_TITLE_CHARS, TaskChange, TaskFact, TaskKind, closes, names, short,
+};
 
 fn text<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
     let mut cur = v;
@@ -95,3 +98,65 @@ fn run(payload: &Value, repo: String) -> Option<ForgeEvent> {
         url: run["html_url"].as_str().unwrap_or("").to_string(),
     }))
 }
+
+/// The facts of a task an `issues` or `pull_request` event carries (ADR 0002). Every action
+/// carries the whole issue or pull request, so each is read the same way, except that a
+/// deleted or transferred one is gone. Gitea names its assignment, label and milestone events
+/// apart (`issue_assign`, `pull_request_label`, ...); they carry the same object.
+pub(super) fn task(forge: &str, event: &str, payload: &Value) -> Option<TaskChange> {
+    let repo = text(payload, &["repository", "full_name"])?.to_string();
+    let (kind, item) = match event {
+        "issues" | "issue_assign" | "issue_label" | "issue_milestone" => {
+            (TaskKind::Issue, &payload["issue"])
+        }
+        "pull_request"
+        | "pull_request_assign"
+        | "pull_request_label"
+        | "pull_request_milestone" => (TaskKind::Pull, &payload["pull_request"]),
+        _ => return None,
+    };
+    // Gitea's issue of a pull request: its `pull_request` events carry it.
+    if kind == TaskKind::Issue && item["pull_request"].is_object() {
+        return None;
+    }
+    let number = item["number"].as_i64().filter(|n| *n > 0)?;
+    if matches!(payload["action"].as_str(), Some("deleted" | "transferred")) {
+        return Some(TaskChange::Gone {
+            forge: forge.to_string(),
+            repo,
+            number,
+            kind,
+        });
+    }
+    let state = match item["state"].as_str()? {
+        "open" => ForgeState::Open,
+        "closed" if kind == TaskKind::Pull && item["merged"].as_bool() == Some(true) => {
+            ForgeState::Merged
+        }
+        "closed" => ForgeState::Closed,
+        _ => return None,
+    };
+    let title = item["title"].as_str().unwrap_or("");
+    let list = |key: &str, field: &str| -> Vec<String> {
+        let items = item[key].as_array().map(Vec::as_slice).unwrap_or_default();
+        names(items.iter().filter_map(|v| v[field].as_str()))
+    };
+    let closes = match kind {
+        TaskKind::Pull => closes(&format!("{title}\n{}", item["body"].as_str().unwrap_or(""))),
+        TaskKind::Issue => vec![],
+    };
+    Some(TaskChange::Seen(TaskFact {
+        forge: forge.to_string(),
+        repo,
+        number,
+        kind,
+        title: short(title, MAX_TITLE_CHARS),
+        state,
+        assignees: list("assignees", "login"),
+        labels: list("labels", "name"),
+        closes,
+    }))
+}
+
+#[cfg(test)]
+mod tests;

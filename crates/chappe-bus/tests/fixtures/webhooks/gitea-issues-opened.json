@@ -1,0 +1,39 @@
+{
+  "action": "opened",
+  "number": 21,
+  "issue": {
+    "id": 105,
+    "url": "https://git.example.com/api/v1/repos/acme/web/issues/21",
+    "html_url": "https://git.example.com/acme/web/issues/21",
+    "number": 21,
+    "user": {"id": 1, "login": "alice", "username": "alice"},
+    "title": "Login page\tbreaks on   narrow screens",
+    "body": "Steps to reproduce: …",
+    "labels": [{"id": 3, "name": "kind/bug", "color": "ee0701", "description": ""}],
+    "milestone": null,
+    "assignee": {"id": 2, "login": "bob", "username": "bob"},
+    "assignees": [
+      {"id": 2, "login": "bob", "username": "bob"},
+      {"id": 4, "login": "carol", "username": "carol"}
+    ],
+    "state": "open",
+    "is_locked": false,
+    "comments": 0,
+    "created_at": "2026-12-01T10:00:00+01:00",
+    "updated_at": "2026-12-01T10:00:00+01:00",
+    "closed_at": null,
+    "pull_request": null,
+    "repository": {"id": 7, "name": "web", "owner": "acme", "full_name": "acme/web"}
+  },
+  "repository": {
+    "id": 7,
+    "owner": {"id": 3, "login": "acme", "username": "acme"},
+    "name": "web",
+    "full_name": "acme/web",
+    "private": true,
+    "html_url": "https://git.example.com/acme/web",
+    "default_branch": "main"
+  },
+  "sender": {"id": 1, "login": "alice", "username": "alice"},
+  "commit_id": ""
+}

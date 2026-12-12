@@ -21,7 +21,7 @@ use crate::config::Database;
 use crate::storage::MIGRATIONS;
 use crate::storage::{
     Engine, ForgeStore, HostStore, MessageStore, Postgres, RegistryStore, Sqlite, StoredToken,
-    WakeStore,
+    TaskStore, WakeStore,
 };
 pub use crate::storage::{Result, StoreError};
 
@@ -157,6 +157,12 @@ impl Store {
     /// Host reports and the facts of the Hosts page, each call its own transaction. Like
     /// `registry`, calling it inside `atomic` deadlocks; use the `Tx` the closure gets.
     pub(crate) fn host_area(&self) -> &dyn HostStore {
+        self.db.areas()
+    }
+
+    /// The task cache (ADR 0002), each call its own transaction. Like `registry`, calling it
+    /// inside `atomic` deadlocks; use the `Tx` the closure gets.
+    pub(crate) fn task_area(&self) -> &dyn TaskStore {
         self.db.areas()
     }
 

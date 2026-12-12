@@ -566,9 +566,11 @@ fn the_board_names_the_issue_of_a_session_from_its_claim_in_the_forge() {
         repo: "acme/core".into(),
         issue: 618,
         title: "board <itself>".into(),
+        agent: None,
         worktree: Some("/w/claims".into()),
         branch: Some(branch.into()),
         merged,
+        at: 0,
     };
     let mut by_branch = session("dev-1", "core", 0);
     by_branch.issue = None;
@@ -952,9 +954,11 @@ fn the_page_of_a_session_is_its_card() {
         repo: "acme/demo".into(),
         issue: 7,
         title: "Parser <fails>".into(),
+        agent: None,
         worktree: None,
         branch: Some("feat/x".into()),
         merged: true,
+        at: 0,
     }];
     let out = dm_page(
         &nav(),

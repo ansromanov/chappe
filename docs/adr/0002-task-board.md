@@ -1,6 +1,6 @@
 # ADR 0002: The task board
 
-Status: on hold (2026-12): a task board inside chappe would compete with the issues of the forge as the record of work, so no code will be written until that is decided. Issue: [#99](https://github.com/ansromanov/chappe/issues/99).
+Status: accepted (2026-12). Issue: [#99](https://github.com/ansromanov/chappe/issues/99).
 
 ## Context
 
@@ -10,6 +10,24 @@ issue", and the webhook receivers turn pull requests, releases and workflow runs
 cannot see, in one place, *which tasks of a project are open, who took each and where each stands*.
 Other agent-chat tools have a task board of their own; that makes a second source of truth, and the
 two drift apart.
+
+## Decision (2026-12)
+
+The owner decided the question that kept this on hold: the board is a **read-only view** built from
+the forge's issues and pull requests (GitHub first, Gitea second, both must work; GitLab keeps what
+it has) and chappe's claims. "chappe stores no task records of its own" is read this way:
+
+- the table `tasks` below is a **cache of facts carried by signed webhooks** (`issues` and
+  `pull_request` events) and nothing else writes it: no outbound call, no forge token, no new
+  secret. Dropping it loses nothing that the next events do not bring back;
+- chappe keeps **no status of its own**: what the page shows (open, claimed, in review, stale,
+  recently closed) is computed when the page is drawn, by a pure function of the forge's facts,
+  the claims and the liveness of the sessions; it is never stored;
+- **nothing is written back**: chappe never creates, closes, assigns or relabels an issue, and an
+  agent cannot put a task on the board except through the forge.
+
+The rest of this record is the design as proposed, with the changes noted under
+[Implementation notes](#implementation-notes).
 
 ## Rules that do not change
 
@@ -76,6 +94,37 @@ for more than a day on a silent session is shown as stale on the board only.
 - "Done when" of #99 (the page shows tasks and owners for a GitHub and a Gitea repository) needs the
   receivers of both forges to deliver the same two events; the tests build both from recorded
   payloads.
+
+## Threats
+
+- **Who can reach it.** The receivers (`/hooks/github`, `/hooks/gitea`) are the only paths the
+  ingress routes around the sign-on, and they already exist: the board adds no route that takes
+  input. Anyone on the network can send them a request.
+- **What they check.** A delivery is read only when its HMAC-SHA256 (`X-Hub-Signature-256` for
+  GitHub, `X-Gitea-Signature` for Gitea) matches the body under the shared secret, compared in
+  constant time; otherwise it is refused before its body is parsed, and no row is written. The
+  body is limited to 2 MiB, so a large request cannot exhaust memory. The delivery id is noted in
+  the same transaction as the row: a replayed delivery changes nothing.
+- **What a forged or replayed event could do**, if the secret leaked: show a wrong task, title,
+  assignee or state on the owner's page, until the next real event of that issue. It cannot act:
+  the table is read by the page and `/tasks.json` only, never by a decision; nothing is written to
+  the forge, no message reaches a topic or an agent, and no session is woken. Titles, labels and
+  names are bounded in length and count, and escaped on the page.
+- **The secret** is the one the receivers already read (`CHAPPE_WEBHOOK_SECRET` or
+  `CHAPPE_WEBHOOK_SECRET_FILE`); it is never logged. Without it the receivers are off, and the
+  board is empty and says how to set the webhook up. There is no polling fallback.
+
+## Implementation notes
+
+- The columns differ from the sketch above: there is no `url` (the page builds links from
+  `CHAPPE_FORGE_URL`, as the rest of the page does), a pull request keeps the numbers of the issues
+  it closes (`closes`, read from its title and description; the description itself is not kept),
+  and `first_seen` dates "seen since" on the page. A row's `updated_at` is when its last event
+  arrived.
+- The owner of a task is the session whose branch or worktree matches the claim of the issue, as
+  the board already matches them; else the agent the claim names; else the forge's assignees.
+- Closed issues and pull requests are forgotten a week after their last event; open ones stay
+  until an event closes or deletes them.
 
 ## Alternatives rejected
 

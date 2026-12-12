@@ -25,5 +25,6 @@ pub mod session_label;
 pub mod stats;
 pub mod storage;
 pub mod store;
+pub mod tasks;
 pub mod wakes;
 pub mod web;

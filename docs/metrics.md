@@ -60,7 +60,7 @@ Notes on reading some of them:
 | `chappe_approvals` | gauge | `state` | Approval requests, by state (pending, approved, denied, expired). |
 | `chappe_database_size_bytes` | gauge | – | Size of the database in bytes. |
 | `chappe_database_schema_version` | gauge | – | The schema version of the database. |
-| `chappe_webhooks_total` | counter | `forge`, `event`, `outcome` | Forge webhooks by forge, event (comment, merged, release, run, other, unknown) and outcome (accepted, ignored, bad_signature, bad_request, error). |
+| `chappe_webhooks_total` | counter | `forge`, `event`, `outcome` | Forge webhooks by forge, event (comment, merged, release, run, task, other, unknown) and outcome (accepted, ignored, bad_signature, bad_request, error). |
 | `chappe_wake_outcomes_total` | counter | `outcome` | Reported outcomes of wake requests (woken, deferred, failed, unsupported). |
 | `chappe_collision_notes_total` | counter | – | Collisions told to a pair of sessions (two notes each). |
 | `chappe_http_requests_total` | counter | `route`, `status` | HTTP requests by route (the route pattern, not the path) and status. |

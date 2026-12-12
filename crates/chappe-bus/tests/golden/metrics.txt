@@ -72,4 +72,4 @@ chappe_sessions{state="idle",tool="codex"} 1
 chappe_database_size_bytes <size>
 # HELP chappe_database_schema_version The schema version of the database.
 # TYPE chappe_database_schema_version gauge
-chappe_database_schema_version 24
+chappe_database_schema_version 25

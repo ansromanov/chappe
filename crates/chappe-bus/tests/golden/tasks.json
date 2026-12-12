@@ -1,0 +1,130 @@
+{
+  "now": 1800000000,
+  "receiving": true,
+  "seen_since": 1799740800,
+  "projects": [
+    {
+      "project": "app",
+      "tasks": [
+        {
+          "forge": "github",
+          "repo": "acme/app",
+          "number": 8,
+          "title": "Retry the upload",
+          "state": "stale",
+          "owner": {
+            "kind": "claim",
+            "name": "codex@host-b"
+          },
+          "assignees": [],
+          "labels": [],
+          "pulls": [],
+          "updated_at": 1799748000
+        },
+        {
+          "forge": "github",
+          "repo": "acme/app",
+          "number": 7,
+          "title": "Add <b>dark</b> mode & more",
+          "state": "claimed",
+          "owner": {
+            "kind": "session",
+            "name": "dev-<id>"
+          },
+          "assignees": [],
+          "labels": [],
+          "pulls": [],
+          "updated_at": 1799744400
+        },
+        {
+          "forge": "github",
+          "repo": "acme/app",
+          "number": 1347,
+          "title": "Found a bug",
+          "state": "in_review",
+          "owner": {
+            "kind": "assignee",
+            "name": "bob"
+          },
+          "assignees": [
+            "bob"
+          ],
+          "labels": [
+            "bug",
+            "good first issue"
+          ],
+          "pulls": [
+            1348
+          ],
+          "updated_at": 1799740800
+        },
+        {
+          "forge": "github",
+          "repo": "acme/app",
+          "number": 9,
+          "title": "Write the guide",
+          "state": "open",
+          "owner": {
+            "kind": "assignee",
+            "name": "carol"
+          },
+          "assignees": [
+            "carol"
+          ],
+          "labels": [],
+          "pulls": [],
+          "updated_at": 1799913600
+        },
+        {
+          "forge": "github",
+          "repo": "acme/app",
+          "number": 5,
+          "title": "Old crash",
+          "state": "closed",
+          "owner": null,
+          "assignees": [],
+          "labels": [],
+          "pulls": [],
+          "updated_at": 1799996400
+        }
+      ]
+    },
+    {
+      "project": "web",
+      "tasks": [
+        {
+          "forge": "gitea",
+          "repo": "acme/web",
+          "number": 21,
+          "title": "Login page breaks on narrow screens",
+          "state": "claimed",
+          "owner": {
+            "kind": "claim",
+            "name": "claude@host-b"
+          },
+          "assignees": [
+            "bob",
+            "carol"
+          ],
+          "labels": [
+            "kind/bug"
+          ],
+          "pulls": [],
+          "updated_at": 1799913600
+        },
+        {
+          "forge": "gitea",
+          "repo": "acme/web",
+          "number": 30,
+          "title": "Tidy the footer",
+          "state": "open",
+          "owner": null,
+          "assignees": [],
+          "labels": [],
+          "pulls": [],
+          "updated_at": 1799982000
+        }
+      ]
+    }
+  ]
+}

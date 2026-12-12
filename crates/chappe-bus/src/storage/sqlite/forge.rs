@@ -202,7 +202,7 @@ fn leases_in_force(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Lease>> 
 
 fn open_claims(conn: &Connection) -> rusqlite::Result<Vec<Claim>> {
     let mut stmt = conn.prepare(
-        "SELECT repo, issue, title, worktree, branch, state = 'merged' FROM claims
+        "SELECT repo, issue, title, worktree, branch, state = 'merged', agent, at FROM claims
          WHERE state IN ('claimed', 'merged') ORDER BY at, comment_id",
     )?;
     stmt.query_map([], |r| {
@@ -210,9 +210,11 @@ fn open_claims(conn: &Connection) -> rusqlite::Result<Vec<Claim>> {
             repo: r.get(0)?,
             issue: r.get(1)?,
             title: r.get(2)?,
+            agent: r.get(6)?,
             worktree: r.get(3)?,
             branch: r.get(4)?,
             merged: r.get(5)?,
+            at: r.get(7)?,
         })
     })?
     .collect()

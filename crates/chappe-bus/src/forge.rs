@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use crate::message::{FORGE, Kind, day_of, format_date};
 use crate::storage::{DueDigest, ForgeActivity, ForgeHorizon, NewLease, NewRecord, Tx};
 use crate::store::{Result, Store};
+use crate::tasks::facts::TaskChange;
 
 mod lease;
 pub use lease::*;
@@ -58,6 +59,11 @@ pub trait Forge: Sync {
     fn delivery(&self, headers: &HeaderMap) -> Option<Delivery>;
     /// The event in the terms of the service; `None` for what the service does not use.
     fn parse(&self, event: &str, payload: &Value) -> Option<ForgeEvent>;
+    /// The facts of a task an `issues` or `pull_request` event carries, for the task board
+    /// (ADR 0002); `None` for other events, and for a forge that does not feed the board.
+    fn task(&self, _event: &str, _payload: &Value) -> Option<TaskChange> {
+        None
+    }
 }
 
 /// Which delivery of which event a webhook is.
@@ -292,9 +298,25 @@ impl Store {
         event: Option<&ForgeEvent>,
         now: i64,
     ) -> Result<Refresh> {
+        self.forge_delivery(delivery, event, None, now)
+    }
+
+    /// Takes a delivery of a forge: its event, and the facts of a task it carries for the
+    /// task board (ADR 0002). Only a receiver that checked the signature calls it. A delivery
+    /// seen before changes nothing, the task cache included.
+    pub fn forge_delivery(
+        &self,
+        delivery: &str,
+        event: Option<&ForgeEvent>,
+        task: Option<&TaskChange>,
+        now: i64,
+    ) -> Result<Refresh> {
         self.atomic(|tx| {
             tx.forget_forge_before(&horizon(now))?;
             let fresh = tx.note_delivery(delivery, now)?;
+            if fresh && let Some(task) = task {
+                crate::tasks::keep(&*tx, task, now)?;
+            }
             let Some((event, project)) = to_handle(fresh, event) else {
                 return Ok(vec![]);
             };

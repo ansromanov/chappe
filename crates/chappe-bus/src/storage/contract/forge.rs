@@ -113,9 +113,12 @@ fn held(branch: &str, merged: bool) -> Claim {
         repo: REPO.into(),
         issue: 9,
         title: "Fix the thing".into(),
+        // Both checks look at the claim of comment 12, by codex@b at T0.
+        agent: Some("codex@b".into()),
         worktree: Some("/w/x".into()),
         branch: Some(branch.into()),
         merged,
+        at: T0,
     }
 }
 

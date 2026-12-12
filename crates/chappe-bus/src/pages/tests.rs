@@ -661,3 +661,42 @@ async fn the_hosts_page_shows_each_machine_its_health_and_reasons_escaped_and_no
     assert_eq!(view["hosts"][2]["daemon"]["status"], "online");
     assert!(!json.contains(TOKEN_HOST));
 }
+
+#[tokio::test]
+async fn the_task_board_shows_issues_from_webhooks_per_project_and_as_json() {
+    use crate::forge::{Forge, GitHub};
+    let (app, state) = app();
+    let (_, _, empty) = call(&app, get_req("/tasks")).await;
+    assert!(
+        empty.contains(r#"href="/tasks""#),
+        "the sidebar links the page"
+    );
+    assert!(empty.contains("The webhook receivers are off"), "{empty}");
+    let payload: serde_json::Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/webhooks/github-issues-opened.json"
+    ))
+    .unwrap();
+    let task = GitHub.task("issues", &payload);
+    state
+        .store
+        .forge_delivery("d-1", None, task.as_ref(), crate::store::now())
+        .unwrap();
+    for path in ["/tasks", "/tasks/app"] {
+        let (status, _, page) = call(&app, get_req(path)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            page.contains("Found a bug") && page.contains("bob (assigned)"),
+            "{page}"
+        );
+    }
+    let (_, _, other) = call(&app, get_req("/tasks/web")).await;
+    assert!(!other.contains("Found a bug"), "{other}");
+    let (status, headers, json) = call(&app, get_req("/tasks.json")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "application/json");
+    let view: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(view["projects"][0]["project"], "app");
+    assert_eq!(view["projects"][0]["tasks"][0]["number"], 1347);
+    assert_eq!(view["projects"][0]["tasks"][0]["state"], "open");
+    assert_eq!(view["receiving"], false);
+}

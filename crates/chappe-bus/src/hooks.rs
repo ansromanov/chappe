@@ -77,15 +77,29 @@ async fn receive(
         return StatusCode::BAD_REQUEST;
     };
     let event = forge.parse(&delivery.event, &payload);
+    // The facts of an issue or a pull request for the task board (ADR 0002): read only here,
+    // after the signature was checked.
+    let task = forge.task(&delivery.event, &payload);
     // The kind of event we read, never the forge's own name for it: that is not ours to bound.
-    let kind = event.as_ref().map_or("other", |e| e.kind());
-    match state.store.forge_event(&delivery.id, event.as_ref(), now()) {
+    let kind = match (&event, &task) {
+        (Some(e), _) => e.kind(),
+        (None, Some(_)) => "task",
+        (None, None) => "other",
+    };
+    let repo = event
+        .as_ref()
+        .map(|e| e.repo())
+        .or(task.as_ref().map(|t| t.repo()))
+        .unwrap_or("?");
+    match state
+        .store
+        .forge_delivery(&delivery.id, event.as_ref(), task.as_ref(), now())
+    {
         Ok(refresh) => {
-            let repo = event.as_ref().map_or("?", |e| e.repo());
             count(
                 kind,
                 repo,
-                if event.is_some() {
+                if event.is_some() || task.is_some() {
                     "accepted"
                 } else {
                     "ignored"
@@ -104,7 +118,7 @@ async fn receive(
             StatusCode::OK
         }
         Err(e) => {
-            count(kind, event.as_ref().map_or("?", |e| e.repo()), "error");
+            count(kind, repo, "error");
             eprintln!(
                 "chappe-bus: webhook {} {}: {e}",
                 forge.name(),

@@ -33,6 +33,9 @@ pub fn routes() -> Router<Shared> {
         .route("/stats", get(stats))
         .route("/hosts", get(hosts))
         .route("/hosts.json", get(hosts_json))
+        .route("/tasks", get(tasks))
+        .route("/tasks.json", get(tasks_json))
+        .route("/tasks/{project}", get(project_tasks))
         .route("/p/{project}", get(project_home))
         .route("/p/{project}/people", get(people))
         .route("/p/{project}/topics", post(create_topic))
@@ -433,6 +436,35 @@ async fn hosts(State(state): State<Shared>) -> Response {
 /// which the ingress routes around it.
 async fn hosts_json(State(state): State<Shared>) -> Response {
     match state.store.hosts(now()) {
+        Ok(view) => axum::Json(view).into_response(),
+        Err(e) => server_error(e),
+    }
+}
+
+/// The task board (ADR 0002): read-only, from signed webhooks and claims.
+async fn tasks(State(state): State<Shared>) -> Response {
+    tasks_html(&state, None)
+}
+
+async fn project_tasks(State(state): State<Shared>, Path(project): Path<String>) -> Response {
+    tasks_html(&state, Some(&project))
+}
+
+fn tasks_html(state: &Shared, project: Option<&str>) -> Response {
+    let receiving = state.webhook_secret.is_some();
+    match (
+        state.store.task_board(now(), receiving, project),
+        state.store.nav(),
+    ) {
+        (Ok(view), Ok(nav)) => Html(html::tasks_page(&nav, &view, project)).into_response(),
+        (Err(e), _) | (_, Err(e)) => server_error(e),
+    }
+}
+
+/// The data of the task board as JSON for the owner: under the sign-on, like `/hosts.json`.
+async fn tasks_json(State(state): State<Shared>) -> Response {
+    let receiving = state.webhook_secret.is_some();
+    match state.store.task_board(now(), receiving, None) {
         Ok(view) => axum::Json(view).into_response(),
         Err(e) => server_error(e),
     }
