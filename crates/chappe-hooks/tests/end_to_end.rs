@@ -1245,6 +1245,7 @@ fn the_template_of_the_antigravity_hooks_runs_the_command_that_exists() {
 
 /// A repository on `main` with a worktree on `feat/x` and one on `feat/y`, in a temporary
 /// directory; none when git is not there.
+#[cfg(unix)]
 fn repo_with_worktrees(name: &str) -> Option<(String, String, String)> {
     let dir = std::env::temp_dir().join(format!("chappe-e2e-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
