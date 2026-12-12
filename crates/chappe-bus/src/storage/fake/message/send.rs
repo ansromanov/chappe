@@ -248,7 +248,10 @@ pub(super) fn thread_state(st: &State, root: i64) -> ThreadState {
 }
 
 pub(super) fn thread_messages(st: &State, root: i64, limit: usize) -> Vec<Message> {
-    last_where(st, limit, |m| m.id == root || m.reply_to == Some(root))
+    // The root has the lowest id: keep it and the newest `limit - 1` replies.
+    let mut found = last_where(st, limit.saturating_sub(1), |m| m.reply_to == Some(root));
+    found.splice(0..0, last_where(st, limit.min(1), |m| m.id == root));
+    found
 }
 
 pub(super) fn set_thread_state(st: &mut State, root: i64, state: ThreadState) {

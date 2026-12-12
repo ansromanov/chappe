@@ -77,6 +77,22 @@ contract_tests! {
         });
     }
 
+    a_thread_longer_than_the_limit_keeps_its_root_and_the_newest_replies => |s| {
+        s.queue_ways(projects, |_, m| {
+            let root = add(m, rec("audio-1", Kind::Owner, "help", T0));
+            let replies: Vec<i64> = (1..=5)
+                .map(|i| add(m, NewRecord { reply_to: Some(root), ..between(OWNER, "audio-1", Kind::Announce, "ok", T0 + i) }))
+                .collect();
+            add(m, rec("kernel-1", Kind::Announce, "x", T0 + 9));
+            assert_eq!(
+                ids(m.thread_messages(root, 3).unwrap()),
+                [root, replies[3], replies[4]],
+                "the root first, then the newest replies"
+            );
+            assert_eq!(ids(m.thread_messages(root, 6).unwrap()).len(), 6);
+        });
+    }
+
     dm_messages_are_between_the_owner_and_one_session => |s| {
         s.queue_ways(projects, |_, m| {
             let to_owner = add(m, NewRecord { target: Some(OWNER), ..rec("audio-1", Kind::Owner, "help", T0) });
@@ -98,7 +114,7 @@ contract_tests! {
             assert_eq!(m.thread_root(root).unwrap(), Some(root));
             assert_eq!(m.thread_root(other + 1).unwrap(), None);
             assert_eq!(ids(m.thread_messages(root, 10).unwrap()), [root, reply]);
-            assert_eq!(ids(m.thread_messages(root, 1).unwrap()), [reply]);
+            assert_eq!(ids(m.thread_messages(root, 1).unwrap()), [root], "the root first");
             assert_eq!(ids(m.thread_messages(other, 10).unwrap()), [other]);
             assert_eq!(m.thread_state(root).unwrap(), ThreadState::Open);
             m.set_thread_state(root, ThreadState::Closed, T0 + 5).unwrap();
