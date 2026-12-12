@@ -1,18 +1,21 @@
-//! The PostgreSQL backend (#126): the connection, the single-instance lock, the schema and
-//! its migrations, and every area trait. What is still missing (TLS, reconnecting, moving
-//! data over from SQLite) is listed in ADR 0004; nothing falls back to SQLite.
+//! The PostgreSQL backend (#126): the connection (TLS in `tls`, reconnecting in `session`),
+//! the single-instance lock, the schema and its migrations, and every area trait. What is
+//! still missing (moving data over from SQLite) is listed in ADR 0004; nothing falls back to
+//! SQLite.
 //!
 //! The synchronous `postgres` client runs its own Tokio runtime and panics when it is called
 //! from inside another one, which is where the service's handlers run. So the client lives
 //! on a thread of its own, and the store sends it jobs and waits for the answer: still one
-//! connection behind one mutex, as with SQLite (ADR 0004, decisions 4 and 11).
+//! connection behind one mutex, as with SQLite (ADR 0004, decisions 4 and 11). A job that
+//! panics fails its own call; the thread and the connection live on.
 
+use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
-use postgres::{Client, NoTls};
+use postgres::Client;
 
 use super::Tx;
 use super::schema::MIGRATIONS;
@@ -20,6 +23,8 @@ use crate::store::{Result, StoreError};
 
 mod connect;
 pub(crate) use connect::describe;
+mod session;
+mod tls;
 
 mod activity;
 mod approval;
@@ -43,12 +48,14 @@ const SCHEMA_VERSION_TABLE: &str = "
     INSERT INTO schema_version (version) VALUES (0) ON CONFLICT DO NOTHING;
 ";
 
-/// Work for the connection thread.
-type Job = Box<dyn FnOnce(&mut Client) + Send>;
+/// Work for the connection thread: given the connection and its generation (or why there is
+/// none), it answers its caller and says whether it found the connection lost.
+type Job = Box<dyn FnOnce(Result<(&mut Client, u64)>) -> bool + Send>;
 
-/// The way to the connection thread.
+/// The way to the connection thread: each job with the generation of the connection it must
+/// run on (that of its transaction), if any.
 struct Conn {
-    jobs: Sender<Job>,
+    jobs: Sender<(Option<u64>, Job)>,
 }
 
 impl Conn {
@@ -57,13 +64,36 @@ impl Conn {
         &self,
         f: impl FnOnce(&mut Client) -> Result<R> + Send + 'static,
     ) -> Result<R> {
+        self.run(None, f).map(|(out, _)| out)
+    }
+
+    /// Runs `f` on the connection of generation `pin` (any, a new one if need be, for
+    /// `None`), and says which generation it ran on.
+    fn run<R: Send + 'static>(
+        &self,
+        pin: Option<u64>,
+        f: impl FnOnce(&mut Client) -> Result<R> + Send + 'static,
+    ) -> Result<(R, u64)> {
         let (tx, rx) = mpsc::sync_channel(1);
         let job: Job = Box::new(move |client| {
-            let _ = tx.send(f(client));
+            let out = client.and_then(|(c, generation)| guarded(|| f(c)).map(|r| (r, generation)));
+            let lost = matches!(&out, Err(e) if session::is_lost(e));
+            let _ = tx.send(out);
+            lost
         });
-        self.jobs.send(job).map_err(|_| gone())?;
+        self.jobs.send((pin, job)).map_err(|_| gone())?;
         rx.recv().map_err(|_| gone())?
     }
+}
+
+/// `f`, with a panic turned into the error of this call. The panic's message goes to the
+/// log through the panic hook, not into the error, which may be shown.
+fn guarded<R>(f: impl FnOnce() -> Result<R>) -> Result<R> {
+    panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| {
+        Err(StoreError::PostgresConnect(
+            "a database job panicked (a bug; the log has the message); this call failed".into(),
+        ))
+    })
 }
 
 fn gone() -> StoreError {
@@ -79,6 +109,8 @@ pub struct Postgres {
 /// dropped without a commit (an error or a panic in the closure).
 pub struct PostgresTx<'a> {
     conn: &'a Conn,
+    /// The connection the transaction began on: its jobs run there or fail.
+    generation: u64,
     open: bool,
 }
 
@@ -116,7 +148,7 @@ impl OnClient for Postgres {
     ) -> Result<R> {
         self.conn().call(move |c| {
             c.batch_execute("BEGIN")?;
-            match f(c) {
+            match guarded(|| f(c)) {
                 Ok(out) => {
                     c.batch_execute("COMMIT")?;
                     Ok(out)
@@ -137,13 +169,13 @@ impl OnClient for PostgresTx<'_> {
         &self,
         f: impl FnOnce(&mut Client) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        self.conn.call(f)
+        self.conn.run(Some(self.generation), f).map(|(out, _)| out)
     }
     fn in_tx<R: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Client) -> Result<R> + Send + 'static,
     ) -> Result<R> {
-        self.conn.call(f)
+        self.on(f)
     }
 }
 
@@ -171,27 +203,43 @@ impl Postgres {
         let env = |k: &str| std::env::var(k).ok();
         let secrets = connect::secrets(url, &env);
         let config = connect::settings(url, env).map_err(StoreError::PostgresConnect)?;
-        Postgres::open_with(config, secrets)
+        let tls = connect::tls(url, env).map_err(StoreError::PostgresConnect)?;
+        Postgres::open_with(config, tls, secrets)
     }
 
     /// Like [`Postgres::open`], from settings already made; `secrets` are the values to keep
     /// out of the error text.
-    pub(crate) fn open_with(config: postgres::Config, secrets: Vec<String>) -> Result<Postgres> {
-        let (jobs, queue) = mpsc::channel::<Job>();
+    pub(crate) fn open_with(
+        config: postgres::Config,
+        tls: connect::Tls,
+        secrets: Vec<String>,
+    ) -> Result<Postgres> {
+        let connector = tls::connector(&tls).map_err(StoreError::PostgresConnect)?;
+        let target = session::Target {
+            config,
+            connector,
+            secrets,
+        };
+        let (jobs, queue) = mpsc::channel::<(Option<u64>, Job)>();
         let (ready, connected) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
             .name("chappe-postgres".into())
             .spawn(move || {
-                let mut client = match config.connect(NoTls) {
-                    Ok(client) => client,
+                let mut session = match session::Session::open(target) {
+                    Ok(session) => session,
                     Err(e) => {
-                        let _ = ready.send(Err(connect::scrub(&e.to_string(), &secrets)));
+                        let _ = ready.send(Err(e));
                         return;
                     }
                 };
                 let _ = ready.send(Ok(()));
-                for job in queue {
-                    job(&mut client);
+                for (pin, job) in queue {
+                    let client = session.client(pin);
+                    // A job answers even when its work panics (`guarded`); one that panics
+                    // anyway leaves the connection in doubt, so it is dropped.
+                    let lost =
+                        panic::catch_unwind(AssertUnwindSafe(|| job(client))).unwrap_or(true);
+                    session.after(lost);
                 }
             })
             .map_err(|e| StoreError::PostgresConnect(format!("no connection thread: {e}")))?;
@@ -200,17 +248,10 @@ impl Postgres {
             worker: Some(worker),
         };
         match connected.recv() {
-            Ok(Ok(())) => {}
-            Ok(Err(why)) => {
-                return Err(StoreError::PostgresConnect(format!(
-                    "cannot connect: {why}"
-                )));
-            }
-            Err(_) => return Err(gone()),
+            Ok(Ok(())) => Ok(pg),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err(gone()),
         }
-        pg.conn().call(lock)?;
-        pg.conn().call(migrate)?;
-        Ok(pg)
     }
 
     /// The connection, under the mutex.
@@ -223,14 +264,16 @@ impl Postgres {
     /// The connection mutex is held meanwhile, so `f` must use only the `Tx` it is given.
     pub fn atomic<R>(&self, f: impl FnOnce(&mut dyn Tx) -> Result<R>) -> Result<R> {
         let conn = self.conn();
-        conn.call(|c| Ok(c.batch_execute("BEGIN")?))?;
+        let ((), generation) = conn.run(None, |c| Ok(c.batch_execute("BEGIN")?))?;
         let mut tx = PostgresTx {
             conn: &conn,
+            generation,
             open: true,
         };
         let out = f(&mut tx)?;
         tx.open = false;
-        conn.call(|c| Ok(c.batch_execute("COMMIT")?))?;
+        // On another connection than the one of BEGIN, COMMIT fails: the work is gone.
+        conn.run(Some(generation), |c| Ok(c.batch_execute("COMMIT")?))?;
         Ok(out)
     }
 
@@ -259,7 +302,9 @@ impl Drop for PostgresTx<'_> {
     fn drop(&mut self) {
         if self.open {
             // Best effort: if the connection is gone, so is the transaction.
-            let _ = self.conn.call(|c| Ok(c.batch_execute("ROLLBACK")?));
+            let _ = self
+                .conn
+                .run(Some(self.generation), |c| Ok(c.batch_execute("ROLLBACK")?));
         }
     }
 }

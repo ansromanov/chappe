@@ -5,7 +5,9 @@ use super::connect::{describe, scrub, secrets, settings};
 use super::*;
 use postgres::config::{Host, SslMode};
 
+mod reconnect;
 pub(crate) mod server;
+mod tls;
 
 /// A made-up password, put together at run time so that no URL with a password sits in the
 /// source.
@@ -81,28 +83,124 @@ fn a_bad_pgport_is_refused() {
 }
 
 #[test]
-fn tls_is_refused_until_it_is_supported() {
-    for (url, vars) in [
-        (
-            "postgres://db.example/bus?sslmode=require",
-            no_env as fn(&str) -> _,
-        ),
-        ("postgres://db.example/bus", |k: &str| {
-            (k == "PGSSLMODE").then(|| "require".to_string())
-        }),
+fn every_sslmode_is_read_from_the_url_or_pgsslmode() {
+    use connect::{Mode, Verify, tls};
+    for (name, mode, wire) in [
+        ("disable", Mode::Disable, SslMode::Disable),
+        ("prefer", Mode::Prefer, SslMode::Prefer),
+        ("require", Mode::Require, SslMode::Require),
+        ("verify-ca", Mode::VerifyCa, SslMode::Require),
+        ("verify-full", Mode::VerifyFull, SslMode::Require),
     ] {
-        let err = settings(url, vars).unwrap_err();
-        assert!(err.contains("sslmode") && err.contains("#126"), "{err}");
+        let url = format!("postgres://db.example/bus?sslmode={name}");
+        assert_eq!(tls(&url, no_env).unwrap().mode, mode, "{name}");
+        let c = settings(&url, no_env).unwrap();
+        assert_eq!(c.get_ssl_mode(), wire, "{name}");
+        assert_eq!(c.get_dbname(), Some("bus"));
+        let vars = move |k: &str| (k == "PGSSLMODE").then(|| name.to_string());
+        assert_eq!(tls("postgres://db.example/bus", vars).unwrap().mode, mode);
+        let keywords = format!("host=db.example dbname=bus sslmode={name}");
+        assert_eq!(tls(&keywords, no_env).unwrap().mode, mode);
+        assert_eq!(settings(&keywords, no_env).unwrap().get_ssl_mode(), wire);
     }
-    let c = settings("postgres://db.example/bus?sslmode=disable", no_env).unwrap();
-    assert_eq!(c.get_ssl_mode(), SslMode::Disable);
-    assert!(
-        settings(
-            "postgres://db.example/bus",
-            env(&[("PGSSLMODE", "verify-full")])
-        )
-        .is_err()
+    let plain = tls("postgres://db.example/bus", no_env).unwrap();
+    assert_eq!(plain.mode, Mode::Prefer, "libpq's default");
+    assert_eq!(plain.verify(), Verify::Nothing);
+    let url_wins = tls(
+        "postgres://db.example/bus?sslmode=disable",
+        env(&[("PGSSLMODE", "require")]),
+    )
+    .unwrap();
+    assert_eq!(url_wins.mode, Mode::Disable);
+    for bad in [
+        "postgres://db.example/bus?sslmode=allow",
+        "sslmode=sometimes",
+    ] {
+        let err = settings(bad, no_env).unwrap_err();
+        assert!(err.contains("sslmode"), "{err}");
+    }
+    let err = settings("postgres://db.example/bus", env(&[("PGSSLMODE", "on")])).unwrap_err();
+    assert!(err.contains("PGSSLMODE"), "{err}");
+}
+
+#[test]
+fn the_root_certificate_comes_from_the_url_or_pgsslrootcert() {
+    use connect::{Mode, Verify, tls};
+    use std::path::Path;
+    let url = "postgres://db.example/bus?sslrootcert=%2Fetc%2Fca%20dir%2Froot.crt&sslmode=require";
+    let t = tls(url, no_env).unwrap();
+    assert_eq!(
+        t.root_cert.as_deref(),
+        Some(Path::new("/etc/ca dir/root.crt"))
     );
+    assert_eq!(
+        t.verify(),
+        Verify::Chain,
+        "require with a root file is verify-ca, as in libpq"
+    );
+    let c = settings(url, no_env).unwrap();
+    assert_eq!(
+        c.get_dbname(),
+        Some("bus"),
+        "the parameter is not passed on"
+    );
+
+    let vars = env(&[
+        ("PGSSLROOTCERT", "/from/env.crt"),
+        ("PGSSLMODE", "verify-full"),
+    ]);
+    let t = tls("postgres://db.example/bus", vars).unwrap();
+    assert_eq!(t.root_cert.as_deref(), Some(Path::new("/from/env.crt")));
+    assert_eq!((t.mode, t.verify()), (Mode::VerifyFull, Verify::Full));
+
+    let keywords = "host=db.example sslrootcert=/k/root.crt sslmode=verify-ca dbname=bus";
+    let t = tls(keywords, no_env).unwrap();
+    assert_eq!(t.root_cert.as_deref(), Some(Path::new("/k/root.crt")));
+    assert_eq!(t.verify(), Verify::Chain);
+    assert_eq!(
+        settings(keywords, no_env).unwrap().get_dbname(),
+        Some("bus")
+    );
+
+    let prefer = tls("postgres://db.example/bus?sslrootcert=/r.crt", no_env).unwrap();
+    assert_eq!(prefer.verify(), Verify::Nothing, "prefer never verifies");
+    let ca = tls("postgres://db.example/bus?sslmode=verify-ca", no_env).unwrap();
+    assert_eq!(ca.verify(), Verify::Chain);
+}
+
+#[test]
+fn reconnecting_backs_off_to_a_cap() {
+    use std::time::Duration;
+    let waits: Vec<Duration> = (1..=8).map(session::backoff).collect();
+    let ms = |n| Duration::from_millis(n);
+    assert_eq!(
+        waits,
+        [
+            ms(0),
+            ms(500),
+            ms(1_000),
+            ms(2_000),
+            ms(4_000),
+            ms(5_000),
+            ms(5_000),
+            ms(5_000)
+        ]
+    );
+    assert_eq!(session::backoff(u32::MAX), ms(5_000));
+}
+
+#[test]
+fn a_dead_peer_is_noticed_in_about_a_minute_unless_the_url_says_otherwise() {
+    let c = settings("postgres://db.example/bus", no_env).unwrap();
+    assert_eq!(c.get_tcp_user_timeout(), Some(&connect::DEAD_PEER_AFTER));
+    assert!(c.get_keepalives_idle() < std::time::Duration::from_secs(120));
+    let url = "postgres://db.example/bus?tcp_user_timeout=7&keepalives_idle=9";
+    let c = settings(url, no_env).unwrap();
+    assert_eq!(
+        c.get_tcp_user_timeout(),
+        Some(&std::time::Duration::from_millis(7))
+    );
+    assert_eq!(c.get_keepalives_idle(), std::time::Duration::from_secs(9));
 }
 
 #[test]

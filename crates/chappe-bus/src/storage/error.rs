@@ -10,7 +10,8 @@ pub enum StoreError {
     Sqlite(rusqlite::Error),
     /// An error of a statement on PostgreSQL.
     Postgres(postgres::Error),
-    /// PostgreSQL could not be reached or set up. The text never holds the URL or the
+    /// PostgreSQL could not be reached or set up, the connection was lost under an open
+    /// transaction, or a job on the connection panicked. The text never holds the URL or the
     /// password.
     PostgresConnect(String),
     /// Another chappe-bus holds the PostgreSQL database (its advisory lock).
