@@ -179,3 +179,16 @@ mod decide {
         assert_eq!(err, "the thread of #3 is archived: open it to reply");
     }
 }
+
+#[test]
+fn a_thread_with_more_replies_than_the_limit_still_opens_at_its_root() {
+    let s = store();
+    let a = session(&s);
+    let root = say(&s, &a, "the driver is ready");
+    for i in 0..505 {
+        s.owner_reply(root, "again", T0 + 1 + i).unwrap();
+    }
+    let t = s.thread(root).unwrap().unwrap();
+    assert_eq!(t.root.id, root);
+    assert_eq!(t.replies.len(), 499);
+}

@@ -254,7 +254,16 @@ pub(super) fn thread_messages(
     root: i64,
     limit: usize,
 ) -> rusqlite::Result<Vec<Message>> {
-    messages_where(conn, "id = ?1 OR reply_to = ?1", &[&root], limit)
+    // The root has the lowest id: keep it and the newest `limit - 1` replies.
+    let replies = limit.saturating_sub(1);
+    messages_where(
+        conn,
+        &format!(
+            "id = ?1 OR id IN (SELECT id FROM messages WHERE reply_to = ?1 ORDER BY id DESC LIMIT {replies})"
+        ),
+        &[&root],
+        limit,
+    )
 }
 
 pub(super) fn set_thread_state(
