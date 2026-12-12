@@ -3,11 +3,10 @@
 //! record of each session and shows it on the board and in `chappe who`. Nothing here is a
 //! chat feed, and no output of a command is ever sent.
 
-use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 
 use crate::message::looks_like_secret;
-use crate::registry::{Result, SessionError, owned};
+use crate::registry::{Result, SessionError, owned_in};
 use crate::store::Agent;
 use crate::store::Store;
 
@@ -167,6 +166,34 @@ fn merge(old: &[String], new: Vec<String>) -> Vec<String> {
     all
 }
 
+/// The record a session's report leaves at `now`, after `before`, and whether the tool, the
+/// command or the paths changed (the time alone is not a change). A new turn forgets the
+/// paths of the last one; a report without a repository or a root keeps the known one.
+pub(crate) fn next_record(
+    before: Option<&Activity>,
+    cleaned: Cleaned,
+    turn_start: bool,
+    now: i64,
+) -> (Activity, bool) {
+    let old = if turn_start {
+        Vec::new()
+    } else {
+        before.map(|a| a.files.clone()).unwrap_or_default()
+    };
+    let files = merge(&old, cleaned.files);
+    let changed = before
+        .is_none_or(|a| a.tool != cleaned.tool || a.command != cleaned.command || a.files != files);
+    let record = Activity {
+        tool: cleaned.tool,
+        command: cleaned.command,
+        files,
+        repo: cleaned.repo.or_else(|| before.and_then(|a| a.repo.clone())),
+        root: cleaned.root.or_else(|| before.and_then(|a| a.root.clone())),
+        at: now,
+    };
+    (record, changed)
+}
+
 impl Store {
     /// Records what the session did, as its hook reports it. Says whether the tool, the
     /// command or the paths changed (the time alone is not a change).
@@ -179,42 +206,20 @@ impl Store {
     ) -> Result<bool> {
         let turn_start = update.turn_start;
         let cleaned = clean(update)?;
-        let conn = self.conn();
-        let session = owned(&conn, agent, handle)?;
-        if session.ended(now) {
-            return Err(SessionError::Gone);
-        }
-        let before = session.activity;
-        let old = if turn_start {
-            Vec::new()
-        } else {
-            before.as_ref().map(|a| a.files.clone()).unwrap_or_default()
-        };
-        let new_files = cleaned.files.clone();
-        let files = merge(&old, cleaned.files);
-        let changed = before.as_ref().is_none_or(|a| {
-            a.tool != cleaned.tool || a.command != cleaned.command || a.files != files
-        });
-        let repo = cleaned
-            .repo
-            .or_else(|| before.as_ref().and_then(|a| a.repo.clone()));
-        let root = cleaned
-            .root
-            .or_else(|| before.as_ref().and_then(|a| a.root.clone()));
-        conn.execute(
-            "UPDATE sessions SET activity_tool = ?2, activity_command = ?3, activity_files = ?4,
-                                 activity_at = ?5, activity_repo = ?6, activity_root = ?7 WHERE handle = ?1",
-            params![
-                handle,
-                cleaned.tool,
-                cleaned.command,
-                files.join("\n"),
-                now,
-                repo,
-                root
-            ],
-        )?;
-        for _ in 0..crate::collision::tell(&conn, &session.handle, &new_files, now)? {
+        let (changed, told) = self.atomically(|tx| {
+            let session = match owned_in(tx, agent, handle)? {
+                Ok(s) if s.ended(now) => return Ok(Err(SessionError::Gone)),
+                Ok(s) => s,
+                Err(e) => return Ok(Err(e)),
+            };
+            let new_files = cleaned.files.clone();
+            let (record, changed) =
+                next_record(session.activity.as_ref(), cleaned, turn_start, now);
+            tx.set_activity(handle, &record)?;
+            let told = crate::collision::tell_in(tx, &session, &new_files, now)?;
+            Ok(Ok((changed, told)))
+        })?;
+        for _ in 0..told {
             self.metrics().inc("chappe_collision_notes_total", &[]);
         }
         Ok(changed)
@@ -222,27 +227,7 @@ impl Store {
 
     /// The latest record of a session, if it ever reported one.
     pub fn activity(&self, handle: &str) -> Result<Option<Activity>> {
-        let conn = self.conn();
-        let row = conn
-            .query_row(
-                "SELECT activity_tool, activity_command, activity_files, activity_at, activity_repo, activity_root
-                 FROM sessions WHERE handle = ?1",
-                params![handle],
-                |r| {
-                    Ok((
-                        r.get::<_, Option<String>>(0)?,
-                        r.get::<_, Option<String>>(1)?,
-                        r.get::<_, Option<String>>(2)?,
-                        r.get::<_, Option<i64>>(3)?,
-                        r.get::<_, Option<String>>(4)?,
-                        r.get::<_, Option<String>>(5)?,
-                    ))
-                },
-            )
-            .optional()?;
-        Ok(row.and_then(|(tool, command, files, at, repo, root)| {
-            from_columns(tool, command, files, at, repo, root)
-        }))
+        Ok(self.registry().session(handle)?.and_then(|s| s.activity))
     }
 }
 

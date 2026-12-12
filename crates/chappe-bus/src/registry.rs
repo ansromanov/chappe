@@ -513,15 +513,10 @@ pub(crate) fn live_sessions(
     Ok(sessions)
 }
 
-/// Transitional: removed when the caller moves behind its storage trait.
+/// One session read on a connection, for the existing tests that call it.
+#[cfg(test)]
 pub(crate) fn load(conn: &rusqlite::Connection, handle: &str) -> rusqlite::Result<Option<Session>> {
     sqlite_registry::session(conn, handle)
-}
-
-/// The session, if it exists and belongs to `agent`.
-/// Transitional: removed when the caller moves behind its storage trait.
-pub(crate) fn owned(conn: &rusqlite::Connection, agent: &Agent, handle: &str) -> Result<Session> {
-    check_owner(load(conn, handle)?, agent)
 }
 
 #[cfg(test)]

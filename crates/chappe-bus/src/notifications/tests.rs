@@ -247,3 +247,115 @@ mod approvals {
         assert!(keys(&s, T0 + 4 + 3600).is_empty());
     }
 }
+
+// The pure decision: which conditions are listed, and how.
+
+mod decide {
+    use super::*;
+    use crate::messaging::{Approval, ApprovalState};
+    use crate::storage::{ClosedAsk, OwnerQuestion, SilentHost, TopicMark};
+
+    fn mark(topic: &str, owner_last: i64, last_at: Option<i64>) -> TopicMark {
+        TopicMark {
+            project: "demo".into(),
+            topic: topic.into(),
+            owner_last,
+            last_at,
+        }
+    }
+
+    fn approval(id: i64, expires_at: i64) -> Approval {
+        Approval {
+            id,
+            handle: "audio-1".into(),
+            project: "demo".into(),
+            action: "merge".into(),
+            target: "o/r#7".into(),
+            head: None,
+            state: ApprovalState::Pending,
+            created_at: T0 + 4,
+            expires_at,
+        }
+    }
+
+    fn facts() -> Facts {
+        Facts {
+            questions: vec![OwnerQuestion {
+                id: 3,
+                project: "demo".into(),
+                topic: "general".into(),
+                who: "Graphics".into(),
+                text: format!("{}\nsecond line", "q".repeat(130)),
+                at: T0 + 1,
+            }],
+            topics: vec![
+                (mark("general", 2, Some(T0 + 2)), MAX_AGENT_RUN),
+                (mark("quiet", 0, None), MAX_AGENT_RUN - 1),
+                (mark("empty", 0, None), MAX_AGENT_RUN),
+            ],
+            closed: vec![ClosedAsk {
+                id: 5,
+                from: "audio-1".into(),
+                to: "?".into(),
+                at: T0 + 3,
+            }],
+            silent_hosts: vec![SilentHost {
+                machine: "host-a".into(),
+                last_poll: T0,
+            }],
+            pending: vec![approval(7, T0 + 100), approval(8, T0 + 10)],
+        }
+    }
+
+    #[test]
+    fn each_condition_has_its_key_text_and_link_newest_first() {
+        let n = notifications_of(facts(), &HashSet::new(), T0 + 10);
+        let keys: Vec<&str> = n.iter().map(|n| n.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "paused:demo/empty:0",
+                "approve:7",
+                "closed:5",
+                "paused:demo/general:2",
+                "owner:3",
+                "host:host-a:1800000000",
+            ],
+            "newest first; a paused topic without messages dated now; not a topic under the \
+             guard's limit nor a request whose time is up"
+        );
+        let owner = n.iter().find(|n| n.key == "owner:3").unwrap();
+        assert_eq!(
+            owner.text,
+            format!("Graphics asks you in demo/general: {}", "q".repeat(120))
+        );
+        assert_eq!(owner.link, "/m/3");
+        let closed = n.iter().find(|n| n.key == "closed:5").unwrap();
+        assert_eq!(
+            closed.text,
+            "Request #5 of audio-1 to ? was closed without an answer"
+        );
+        let approve = n.iter().find(|n| n.key == "approve:7").unwrap();
+        assert_eq!(
+            (approve.text.as_str(), approve.link.as_str()),
+            ("audio-1 asks you to approve: merge o/r#7", "/t/7")
+        );
+        let paused = n.iter().find(|n| n.key == "paused:demo/general:2").unwrap();
+        assert_eq!(paused.link, "/p/demo/general");
+        assert!(n.iter().all(|n| !n.seen));
+    }
+
+    #[test]
+    fn an_item_whose_key_was_seen_is_seen() {
+        let seen: HashSet<String> = ["closed:5".to_string()].into();
+        let n = notifications_of(facts(), &seen, T0 + 10);
+        assert_eq!(
+            n.iter()
+                .filter(|n| n.seen)
+                .map(|n| n.key.as_str())
+                .collect::<Vec<_>>(),
+            ["closed:5"]
+        );
+        assert!(notifications_of(Facts::default(), &seen, T0).is_empty());
+    }
+}
