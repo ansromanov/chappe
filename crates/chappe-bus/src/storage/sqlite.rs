@@ -12,7 +12,8 @@ use crate::store::{Result, StoreError};
 
 mod activity;
 pub(crate) mod approval;
-pub(crate) mod message;
+mod forge;
+mod message;
 mod notification;
 pub(crate) mod registry;
 mod schema;

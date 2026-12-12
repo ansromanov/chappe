@@ -13,6 +13,7 @@ use crate::store::Result;
 
 mod activity;
 mod approval;
+mod forge;
 mod message;
 mod notification;
 mod registry;
@@ -48,6 +49,7 @@ struct State {
     owner_seen: BTreeMap<String, i64>,
     /// When a pair was told about a path: by repository, path and the pair in order.
     collisions: BTreeMap<(String, String, String, String), i64>,
+    forge: forge::ForgeState,
 }
 
 /// A stored session and what the stored row has beyond [`Session`].

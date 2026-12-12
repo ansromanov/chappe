@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
 use super::*;
+use crate::storage::LeaseFacts;
 
 /// 2026-11-13 08:29 UTC.
 const T0: i64 = 1_794_558_540;
@@ -324,7 +325,7 @@ fn merged_pull_requests_and_claims_are_counted_not_posted_and_summed_up_once_a_d
     assert!(lines(&s, "core").is_empty(), "nothing is posted one by one");
 
     // The board counts them.
-    let counts = crate::forge::activity_counts(&s.conn(), day + 700).unwrap();
+    let counts = s.forge().activity_counts(day + 700 - DAY).unwrap();
     assert_eq!(counts["core"].0, 2);
 
     // Not before the day is over.
@@ -680,4 +681,287 @@ fn a_year_with_many_digits_is_not_a_time() {
     assert_eq!(parse_utc("99999999999999999999-01-01 00:00"), None);
     assert_eq!(parse_utc("10000-01-01 00:00"), None);
     assert!(parse_utc("9999-12-31 23:59 UTC").is_some());
+}
+
+// ------------------------------------------------- decisions, without a database
+
+fn a_comment(action: CommentAction, body: &str) -> Comment {
+    Comment {
+        repo: "acme/demo".into(),
+        issue: 480,
+        title: "Resource: laptop".into(),
+        comment_id: 7,
+        action,
+        body: body.into(),
+    }
+}
+
+fn a_run(workflow: &str, outcome: RunOutcome, branch: &str) -> Run {
+    Run {
+        repo: "acme/demo".into(),
+        branch: branch.into(),
+        default_branch: "main".into(),
+        outcome,
+        workflow: workflow.into(),
+        title: Some("CI".into()),
+        url: "https://example.org/run/1".into(),
+    }
+}
+
+#[test]
+fn only_a_new_delivery_of_a_used_event_with_a_project_is_handled() {
+    let event = ForgeEvent::Release(Release {
+        repo: "acme/Demo".into(),
+        tag: "v1".into(),
+        url: "u".into(),
+    });
+    let (got, project) = to_handle(true, Some(&event)).unwrap();
+    assert_eq!((got, project.as_str()), (&event, "demo"));
+    assert!(to_handle(false, Some(&event)).is_none(), "seen before");
+    assert!(to_handle(true, None).is_none(), "not used");
+    let nameless = ForgeEvent::Merged(Merged {
+        repo: "acme/---".into(),
+        number: None,
+        branch: None,
+    });
+    assert!(to_handle(true, Some(&nameless)).is_none(), "no project");
+}
+
+#[test]
+fn the_horizon_keeps_each_ledger_for_its_own_time() {
+    let h = horizon(T0);
+    assert_eq!(h.deliveries, T0 - KEEP_DELIVERIES_SECS);
+    assert_eq!(h.leases, T0 - KEEP_LEASES_SECS);
+    assert_eq!(h.activity, T0 - KEEP_ACTIVITY_SECS);
+}
+
+#[test]
+fn a_lease_holds_until_its_until_or_two_hours_from_its_start() {
+    let mut record = parse_lease(EXCLUSIVE).unwrap();
+    assert_eq!(lease_until(&record, 0), record.until.unwrap());
+    record.until = None;
+    assert_eq!(
+        lease_until(&record, 0),
+        record.starts.unwrap() + DEFAULT_LEASE_SECS
+    );
+    record.starts = None;
+    assert_eq!(lease_until(&record, T0), T0 + DEFAULT_LEASE_SECS);
+}
+
+#[test]
+fn a_lease_notice_is_written_once_and_a_change_goes_to_all() {
+    let c = a_comment(CommentAction::Created, EXCLUSIVE);
+    let r = parse_lease(EXCLUSIVE).unwrap();
+    let fresh = LeaseFacts::default();
+    let (text, to_all) = lease_notice(&c, &r, T0 + 3600, &fresh).unwrap();
+    assert!(text.starts_with("Lease taken: Resource: laptop (acme/demo#480). claude@host-a is changing the resource: install the package and reboot. Until 09:29 UTC."), "{text}");
+    assert!(to_all);
+    let seen = LeaseFacts {
+        seen: true,
+        before: None,
+    };
+    assert!(
+        lease_notice(&c, &r, T0, &seen).is_none(),
+        "an edit is not announced"
+    );
+
+    let using = LeaseRecord {
+        kind: LeaseKind::Using,
+        action: None,
+        ..r.clone()
+    };
+    let (text, to_all) = lease_notice(&c, &using, T0, &fresh).unwrap();
+    assert!(
+        text.contains("claude@host-a: action not specified"),
+        "{text}"
+    );
+    assert!(!to_all);
+
+    let released = parse_lease(RELEASED).unwrap();
+    let untitled = Comment {
+        title: String::new(),
+        ..c.clone()
+    };
+    let (text, to_all) = lease_notice(&untitled, &released, T0, &fresh).unwrap();
+    assert!(
+        text.starts_with(
+            "Lease released: acme/demo#480. claude@host-a. Result: the laptop came back"
+        ),
+        "{text}"
+    );
+    assert!(
+        !to_all,
+        "a release of nothing exclusive stays in the project"
+    );
+    let after_exclusive = LeaseFacts {
+        seen: false,
+        before: Some(LeaseKind::Exclusive),
+    };
+    assert!(lease_notice(&c, &released, T0, &after_exclusive).unwrap().1);
+}
+
+#[test]
+fn only_a_new_claim_comment_counts_as_a_claimed_issue() {
+    assert!(counts_as_claim(&a_comment(CommentAction::Created, CLAIM)));
+    assert!(!counts_as_claim(&a_comment(CommentAction::Edited, CLAIM)));
+    assert!(!counts_as_claim(&a_comment(
+        CommentAction::Created,
+        "<!-- agent-lock: released -->"
+    )));
+}
+
+#[test]
+fn a_run_speaks_for_main_only_when_it_finished_on_main() {
+    assert_eq!(
+        run_red(&a_run("ci", RunOutcome::Failed, "main")),
+        Some(true)
+    );
+    assert_eq!(
+        run_red(&a_run("ci", RunOutcome::Passed, "main")),
+        Some(false)
+    );
+    assert_eq!(run_red(&a_run("ci", RunOutcome::Other, "main")), None);
+    assert_eq!(run_red(&a_run("ci", RunOutcome::Failed, "fix/a")), None);
+}
+
+#[test]
+fn main_turns_red_with_the_first_red_workflow_and_green_with_the_last() {
+    let red = |w: &[&str]| -> Vec<String> { w.iter().map(|s| s.to_string()).collect() };
+    let failed = a_run("ci", RunOutcome::Failed, "main");
+    let passed = a_run("ci", RunOutcome::Passed, "main");
+    assert_eq!(
+        main_notice(&red(&[]), &failed, true).as_deref(),
+        Some("main turned red: acme/demo, CI. https://example.org/run/1")
+    );
+    assert_eq!(
+        main_notice(&red(&["lint"]), &failed, true),
+        None,
+        "already red"
+    );
+    assert_eq!(main_notice(&red(&["ci"]), &failed, true), None, "still red");
+    assert_eq!(
+        main_notice(&red(&["ci"]), &passed, false).as_deref(),
+        Some("main is green again: acme/demo. https://example.org/run/1")
+    );
+    assert_eq!(
+        main_notice(&red(&["ci", "lint"]), &passed, false),
+        None,
+        "lint is red"
+    );
+    assert_eq!(main_notice(&red(&[]), &passed, false), None, "was green");
+    let untitled = Run {
+        title: None,
+        ..failed
+    };
+    assert!(
+        main_notice(&red(&[]), &untitled, true)
+            .unwrap()
+            .contains("acme/demo, ci.")
+    );
+}
+
+#[test]
+fn a_release_and_a_digest_are_one_line_each() {
+    let r = Release {
+        repo: "acme/demo".into(),
+        tag: "v1.2".into(),
+        url: "https://example.org/r".into(),
+    };
+    assert_eq!(
+        release_notice(&r),
+        "Release published: acme/demo v1.2. https://example.org/r"
+    );
+    let day = T0 / DAY;
+    let due = |merged: usize, claimed: usize| DueDigest {
+        project: "demo".into(),
+        day,
+        merged: (1..=merged).map(|n| n.to_string()).collect(),
+        claimed,
+    };
+    assert_eq!(
+        digest_text(&due(2, 3)),
+        "Summary for 13 November 2026: PRs merged — 2 (#1, #2); issues claimed — 3."
+    );
+    assert_eq!(
+        digest_text(&due(10, 0)),
+        "Summary for 13 November 2026: PRs merged — 10 (#1, #2, #3, #4, #5, #6, #7, #8 and 2 more)."
+    );
+    assert_eq!(
+        digest_text(&due(0, 1)),
+        "Summary for 13 November 2026: issues claimed — 1."
+    );
+    assert_eq!(digest_stamp(day), (day + 1) * DAY - 1);
+    assert_eq!(day_of(digest_stamp(day)), day, "the last second of the day");
+}
+
+// --------------------------------------------- the handlers over the in-memory fake
+
+#[test]
+fn a_lease_comment_over_the_fake_stores_the_lease_and_writes_the_lines() {
+    use crate::storage::fake::Fake;
+    use crate::storage::{ForgeStore, MessageStore};
+    let f = Fake::new();
+    let c = a_comment(CommentAction::Created, EXCLUSIVE);
+    let out = f
+        .atomic(|tx| {
+            let mut out = Posted::default();
+            issue_comment(&*tx, &c, "demo", T0, &mut out)?;
+            Ok(out.refresh())
+        })
+        .unwrap();
+    assert_eq!(out, ["msg:demo/events", "msg:all/events", "board"]);
+    assert_eq!(f.leases_in_force(T0).unwrap().len(), 1);
+    let demo = f.recent_messages("demo", EVENTS, 10).unwrap();
+    assert!(demo[0].text.starts_with("Lease taken:"), "{}", demo[0].text);
+    assert_eq!(demo[0].sender, FORGE);
+    assert_eq!(f.recent_messages("all", EVENTS, 10).unwrap().len(), 1);
+}
+
+#[test]
+fn a_failing_write_over_the_fake_rolls_the_whole_event_back() {
+    use crate::storage::fake::Fake;
+    use crate::storage::{ForgeStore, MessageStore};
+    let f = Fake::new();
+    let c = a_comment(CommentAction::Created, EXCLUSIVE);
+    let err = f
+        .atomic(|tx| {
+            let mut out = Posted::default();
+            issue_comment(&*tx, &c, "demo", T0, &mut out)?;
+            Err::<(), _>(crate::store::StoreError::NoSuchTopic)
+        })
+        .unwrap_err();
+    assert!(matches!(err, crate::store::StoreError::NoSuchTopic));
+    assert!(f.leases_in_force(T0).unwrap().is_empty());
+    assert!(f.recent_messages("demo", EVENTS, 10).unwrap().is_empty());
+}
+
+#[test]
+fn a_red_run_over_the_fake_writes_once_until_main_is_green() {
+    use crate::storage::MessageStore;
+    use crate::storage::fake::Fake;
+    let f = Fake::new();
+    let run = |r: &Run, at: i64| {
+        f.atomic(|tx| {
+            let mut out = Posted::default();
+            workflow_run(&*tx, r, "demo", at, &mut out)?;
+            Ok(out.refresh())
+        })
+        .unwrap()
+    };
+    let failed = a_run("ci", RunOutcome::Failed, "main");
+    assert_eq!(run(&failed, T0), ["msg:demo/events"]);
+    assert!(run(&failed, T0 + 1).is_empty());
+    assert!(run(&a_run("ci", RunOutcome::Failed, "fix/a"), T0 + 2).is_empty());
+    assert_eq!(
+        run(&a_run("ci", RunOutcome::Passed, "main"), T0 + 3),
+        ["msg:demo/events"]
+    );
+    let l: Vec<String> = f
+        .recent_messages("demo", EVENTS, 10)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.text)
+        .collect();
+    assert_eq!(l.len(), 2);
+    assert!(l[1].starts_with("main is green again"), "{l:?}");
 }

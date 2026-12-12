@@ -62,6 +62,7 @@ fn the_store_runs_atomic_over_sqlite() {
 
 mod activity;
 mod approval;
+mod forge;
 mod message;
 mod message_queue;
 mod message_send;

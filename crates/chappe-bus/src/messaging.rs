@@ -536,8 +536,7 @@ impl Store {
         let since = now - DAY;
         let sent = self.messages().sent_counts(since)?;
         let rejected = self.messages().rejection_counts(since)?;
-        // The forge is an area of its own, still on the connection.
-        let forge = crate::forge::activity_counts(&self.conn(), now)?;
+        let forge = self.forge().activity_counts(since)?;
         Ok(counters_of(sent, rejected, forge))
     }
 }
