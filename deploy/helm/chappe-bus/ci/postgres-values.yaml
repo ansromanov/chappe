@@ -1,0 +1,2 @@
+database: {existingSecret: chappe-db, secretKey: url}
+tokens: {existingSecret: chappe-tokens}

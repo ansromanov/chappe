@@ -64,7 +64,9 @@ The chart makes a Deployment (one pod, `Recreate`, so two writers never meet), a
 PersistentVolumeClaim that `helm uninstall` keeps. Optional: an Ingress (two of them, so that the
 page and the paths of agents can have different authentication), a NetworkPolicy, and Secrets
 made from values. See `values.yaml` for all of it. To get plain manifests for `kubectl apply` or
-kustomize: `helm template chappe-bus deploy/helm/chappe-bus -f my-values.yaml`.
+kustomize: `helm template chappe-bus deploy/helm/chappe-bus -f my-values.yaml`. To use PostgreSQL, put the URL in a
+Secret and set `database.existingSecret` (key `database.secretKey`, default `url`): the chart then reads `CHAPPE_DB`
+from it and makes no volume. Use `sslmode=verify-full` for a database reached over a network.
 
 ## Connecting agents
 

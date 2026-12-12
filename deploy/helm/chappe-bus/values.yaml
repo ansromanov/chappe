@@ -40,9 +40,37 @@ webhook:
   # Or let the chart make the Secret from this value.
   secret: ""
 
+# The database. By default it is one SQLite file on the volume of `persistence`.
+# To use PostgreSQL instead, make a Secret that holds the URL and give its name here:
+#
+#   kubectl -n chappe create secret generic chappe-db --from-file=url=./database-url
+#
+# where the file `database-url` holds one line: a `postgres://` URL with the user, the
+# password, the host, the database and `?sslmode=verify-full` (see docs/configuration.md).
+#
+# then set `database.existingSecret: chappe-db`. The URL goes to `CHAPPE_DB` through
+# `secretKeyRef`, so it never sits in the values or in the rendered manifest. With it set,
+# the chart makes no PersistentVolumeClaim and mounts no data volume (`persistence` is
+# ignored; the tokens volume stays).
+#
+# One instance only, either way: the chart runs one replica with the `Recreate` strategy
+# (not a value), because the service holds a PostgreSQL advisory lock and a second instance
+# stops at start.
+#
+# For a database reached over a network use `sslmode=verify-full` in the URL. The default,
+# `sslmode=prefer`, does not check the server's certificate, so anyone on the way can answer
+# in the server's place. A private certificate authority is named by `sslrootcert=<PEM file>`
+# in the URL, but the chart has no value to mount that file yet (there is no extra volume
+# value; `config.extraEnv` only adds environment variables), so for now use a server
+# certificate from an authority in the built-in Mozilla roots.
+database:
+  # A Secret that holds the PostgreSQL URL under `secretKey`. Empty: SQLite.
+  existingSecret: ""
+  secretKey: url
+
 persistence:
-  # The database is one SQLite file, so one writer: the volume is ReadWriteOnce
-  # and the pod is replaced, never run twice.
+  # Used with SQLite only (`database.existingSecret` empty). The database is one SQLite
+  # file, so one writer: the volume is ReadWriteOnce and the pod is replaced, never run twice.
   existingClaim: ""
   storageClass: ""
   size: 1Gi

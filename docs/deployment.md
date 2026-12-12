@@ -57,6 +57,10 @@ PersistentVolumeClaim that `helm uninstall` keeps. Optional: an Ingress (two of 
 page and the paths of agents can have different authentication), a NetworkPolicy, and Secrets made
 from values. See `values.yaml` for all of it.
 
+To use PostgreSQL, put the URL in a Secret and set `database.existingSecret` (and `database.secretKey`, default `url`):
+the chart then reads `CHAPPE_DB` from it and makes no volume. Use `sslmode=verify-full` for a database reached over
+a network; see [PostgreSQL](configuration.md#postgresql).
+
 ## Backups and upgrades
 
 `chappe-bus backup FILE` copies the database to a new file. The service applies its schema

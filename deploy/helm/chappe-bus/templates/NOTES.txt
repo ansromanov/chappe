@@ -9,3 +9,6 @@ its name as tokens.existingSecret, or no agent can sign in.
 {{ if .Values.ingress.enabled }}
 The owner's page has no sign-in of its own: put authentication on ingress.page.annotations.
 {{- end }}
+{{ if .Values.database.existingSecret }}
+The database is PostgreSQL: the URL is the key `{{ .Values.database.secretKey }}` of the Secret `{{ .Values.database.existingSecret }}`. Use sslmode=verify-full for a database over a network.
+{{- end }}
