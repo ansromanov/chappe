@@ -163,9 +163,27 @@ pub(super) struct SentRow {
     pub(super) dry_run: bool,
     #[serde(default)]
     pub(super) similar: Vec<SimilarRow>,
-    /// For a notice to `branch:<project>/<branch>`: `session` or `owner`.
+    /// For a notice to `branch:<project>/<branch>`: `session`, `owner` or `developers`.
     #[serde(default)]
     pub(super) route: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(super) struct TakeBody<'a> {
+    pub(super) handle: &'a str,
+    pub(super) pull: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) head: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) reason: Option<&'a str>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct TakenRow {
+    pub(super) id: i64,
+    pub(super) pull: String,
+    pub(super) head: String,
+    pub(super) reason: String,
 }
 
 #[derive(Deserialize)]

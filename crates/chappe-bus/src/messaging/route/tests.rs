@@ -265,11 +265,24 @@ fn a_steward_tells_the_author_by_branch_or_the_owner_once_per_key() {
     );
     let again = err_text(s.send(&bot(), pull("branch:demo/feat/login", "checks-red"), T0 + 1));
     assert!(again.contains("one notice per"), "{again}");
-    let to_owner = s
+    // Nobody on that branch: offered to the project's developers (see `steward/offer.rs`);
+    // a hand-over still goes to the owner.
+    let offered = s
         .send(
             &bot(),
             pull("branch:demo/feat/nobody", "review-threads"),
             T0 + 2,
+        )
+        .unwrap();
+    assert_eq!(
+        (handles(&offered), offered.route),
+        (vec![author.as_str()], Some(BranchRoute::Developers))
+    );
+    let to_owner = s
+        .send(
+            &bot(),
+            pull("branch:demo/feat/nobody", "handed-over"),
+            T0 + 3,
         )
         .unwrap();
     assert_eq!(to_owner.route, Some(BranchRoute::Owner));

@@ -19,8 +19,8 @@ use crate::message::{
 };
 use crate::registry::{Filter, Session, SessionError, State, owned_in};
 use crate::storage::{
-    AnsweredAsk, ApprovalCounts, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord,
-    Rejection, SentCounts, StewardFacts, StewardNotice, Tx,
+    AnsweredAsk, ApprovalCounts, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewOffer,
+    NewRecord, Rejection, SentCounts, StewardFacts, StewardNotice, Tx,
 };
 use crate::store::{Agent, Store, StoreError};
 use crate::wakes::{WakeOutcome, decide_wake_in, expire_wakes_in};
@@ -44,6 +44,10 @@ mod compose;
 use compose::*;
 
 mod steward;
+pub use steward::offer::{
+    CLAIM_SILENT_SECS, DEADLINE_SECS, Fallback, FallbackReason, MAX_DEVS, RECENT_SIGNAL_SECS,
+    TakeError, TakeRequest, Taken, decide_fallback,
+};
 pub use steward::{MAX_STEWARD_PER_HOUR, REASONS};
 
 /// Messages per session per hour.
@@ -160,6 +164,9 @@ pub enum BranchRoute {
     Session,
     /// Nobody works on the branch now (none, or the session is gone): to the owner.
     Owner,
+    /// Nobody works on the branch, and a steward's notice was offered to the project's
+    /// developers instead (see `steward/offer.rs`).
+    Developers,
 }
 
 impl BranchRoute {
@@ -167,6 +174,7 @@ impl BranchRoute {
         match self {
             BranchRoute::Session => "session",
             BranchRoute::Owner => "owner",
+            BranchRoute::Developers => "developers",
         }
     }
 }
@@ -366,8 +374,18 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
     }
     expire_wakes_in(tx, now)?;
     approvals::expire_approvals(tx, now)?;
+    steward::offer::sweep_offers_in(tx, now)?;
     let facts = route_facts(tx, kind, &me, &fields, now)?;
-    let route = decide_route(kind, &me, &fields, &facts, now)?;
+    let mut route = decide_route(kind, &me, &fields, &facts, now)?;
+    // What the owner gets of an offer nobody takes: the text without the developers' lines.
+    let owner_text = format!("{text}\n{}", nobody_works_on(&route.target));
+    let with_note = route.note.as_ref().map_or(0, |n| n.chars().count() + 1);
+    if route.branch_route == Some(BranchRoute::Developers)
+        && text.chars().count() + with_note > MAX_TEXT_CHARS
+    {
+        // The developers' lines do not fit: the owner gets it, as before offers existed.
+        route = to_owner_instead(route);
+    }
     let text = match &route.note {
         Some(note) => format!("{text}\n{note}"),
         None => text,
@@ -433,6 +451,17 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
     })?;
     if let Some(key) = &fields.pull {
         tx.record_steward_notice(&key.notice(&bot), id, now)?;
+        if route.branch_route == Some(BranchRoute::Developers) {
+            tx.add_offer(&NewOffer {
+                message_id: id,
+                notice: key.notice(&bot),
+                project: &route.project,
+                topic: &route.topic,
+                sender: &me.handle,
+                text: &owner_text,
+                at: now,
+            })?;
+        }
     }
     if kind == Kind::Approve {
         let expires_at = reply_by.unwrap_or(now);
@@ -515,6 +544,7 @@ impl Store {
         // just before the inbox is read, once the session is known to be the agent's.
         self.live_session(agent, handle, now)?;
         self.atomic(|tx| approvals::expire_approvals(tx, now))?;
+        self.atomic(|tx| steward::offer::sweep_offers_in(tx, now).map(drop))?;
         let inbox = self.atomic(|tx| inbox_in(tx, agent, handle, now))?;
         Ok(inbox?)
     }

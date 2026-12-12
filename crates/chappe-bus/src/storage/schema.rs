@@ -469,6 +469,63 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     );
 ",
     },
+    Migration {
+        sqlite: "
+    -- A steward's notice offered to the project's developers, because nobody works on its
+    -- branch: the text the owner gets if nobody takes it in time, and when the owner got it.
+    CREATE TABLE pull_offers (
+        message_id INTEGER PRIMARY KEY REFERENCES messages(id),
+        agent TEXT NOT NULL,
+        pull TEXT NOT NULL,
+        head TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        project TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        sender TEXT NOT NULL,
+        text TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        fell_back_at INTEGER,
+        UNIQUE (agent, pull, head, reason)
+    ) STRICT;
+    CREATE INDEX pull_offers_by_pull ON pull_offers (pull);
+    -- Who took an offered notice: the first, one per notice key.
+    CREATE TABLE pull_takes (
+        agent TEXT NOT NULL,
+        pull TEXT NOT NULL,
+        head TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        handle TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (agent, pull, head, reason)
+    ) STRICT;
+",
+        postgres: "
+    CREATE TABLE pull_offers (
+        message_id BIGINT PRIMARY KEY REFERENCES messages(id),
+        agent TEXT NOT NULL,
+        pull TEXT NOT NULL,
+        head TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        project TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        sender TEXT NOT NULL,
+        text TEXT NOT NULL,
+        at BIGINT NOT NULL,
+        fell_back_at BIGINT,
+        UNIQUE (agent, pull, head, reason)
+    );
+    CREATE INDEX pull_offers_by_pull ON pull_offers (pull);
+    CREATE TABLE pull_takes (
+        agent TEXT NOT NULL,
+        pull TEXT NOT NULL,
+        head TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        handle TEXT NOT NULL,
+        at BIGINT NOT NULL,
+        PRIMARY KEY (agent, pull, head, reason)
+    );
+",
+    },
 ];
 
 /// The index of the first step whose PostgreSQL side is not [`BEFORE_POSTGRES`].

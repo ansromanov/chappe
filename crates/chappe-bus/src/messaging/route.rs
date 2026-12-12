@@ -133,6 +133,9 @@ pub(super) struct RouteFacts {
     /// The live sessions the address picks from (all, a role, a project, a branch):
     /// active first, then by latest signal.
     pub(super) sessions: Vec<Session>,
+    /// For a steward's notice to a branch nobody works on that may be offered to developers
+    /// ([`super::steward::offer::offered_to_developers`]): the live developers of its project.
+    pub(super) developers: Vec<Session>,
     /// The session of a handle address, or the asker of the ask an answer is for.
     pub(super) session: Option<Session>,
     /// The ask an answer is for.
@@ -181,6 +184,18 @@ pub(super) fn route_facts(
                 ..Filter::default()
             };
             facts.sessions = live(tx, filter, now)?;
+            let offered = f
+                .pull
+                .as_ref()
+                .is_some_and(|k| super::steward::offer::offered_to_developers(k.reason));
+            if offered && me.steward && facts.sessions.is_empty() {
+                let filter = Filter {
+                    project: Some(project),
+                    role: Some("dev"),
+                    ..Filter::default()
+                };
+                facts.developers = live(tx, filter, now)?;
+            }
         }
         Address::Role(role) => {
             let filter = Filter {
@@ -270,11 +285,27 @@ pub(super) fn decide_route(
                     branch_route: Some(BranchRoute::Session),
                     ..to_sessions(address, there)
                 },
-                None => Route {
-                    branch_route: Some(BranchRoute::Owner),
-                    note: Some(format!("Meant for: {address}, where nobody works now")),
-                    ..to_sessions(OWNER.into(), there)
-                },
+                None => {
+                    use super::steward::offer;
+                    let developers = match &f.pull {
+                        Some(key) if offer::offered_to_developers(key.reason) => {
+                            offer::pick_developers(&facts.developers, &me.handle, now)
+                        }
+                        _ => vec![],
+                    };
+                    match (&f.pull, developers.is_empty()) {
+                        (Some(key), false) => Route {
+                            branch_route: Some(BranchRoute::Developers),
+                            note: Some(offer::developers_note(key, project, &address)),
+                            ..to_sessions(address, developers)
+                        },
+                        _ => Route {
+                            branch_route: Some(BranchRoute::Owner),
+                            note: Some(nobody_works_on(&address)),
+                            ..to_sessions(OWNER.into(), there)
+                        },
+                    }
+                }
             })
         }
         Address::Role(role) => {
@@ -318,6 +349,23 @@ pub(super) fn decide_route(
         },
         Address::Answer(id) => answer_route(me, id, facts, now),
     }
+}
+
+/// The owner instead of the developers a notice to a branch was offered to (`r`).
+pub(super) fn to_owner_instead(r: Route) -> Route {
+    Route {
+        note: Some(nobody_works_on(&r.target)),
+        target: OWNER.into(),
+        to_handle: None,
+        receivers: vec![],
+        branch_route: Some(BranchRoute::Owner),
+        ..r
+    }
+}
+
+/// The line the owner gets with a notice meant for `address` (`branch:<project>/<branch>`).
+pub(super) fn nobody_works_on(address: &str) -> String {
+    format!("Meant for: {address}, where nobody works now")
 }
 
 /// A project of a branch address that does not exist is refused, so that a typo does not

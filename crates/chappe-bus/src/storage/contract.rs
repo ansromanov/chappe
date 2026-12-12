@@ -96,6 +96,7 @@ mod message_queue;
 mod message_send;
 mod message_threads;
 mod notification;
+mod pull;
 mod registry;
 mod stats;
 mod task;

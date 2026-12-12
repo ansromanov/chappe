@@ -31,6 +31,7 @@ mod forge;
 mod host;
 mod message;
 mod notification;
+mod pull;
 mod registry;
 mod stats;
 mod task;

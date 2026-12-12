@@ -23,6 +23,7 @@ pub mod migrate_db;
 pub mod notification;
 #[allow(clippy::disallowed_types, reason = "the PostgreSQL backend (ADR 0004)")]
 mod postgres;
+pub mod pull;
 pub mod registry;
 mod schema;
 #[allow(
@@ -62,6 +63,7 @@ pub(crate) use postgres::describe as describe_postgres;
 #[cfg(test)]
 pub(crate) use postgres::tests::server::TestDb as PostgresTestDb;
 pub use postgres::{Postgres, PostgresTx};
+pub use pull::{NewOffer, Offer, PullStore, PullTake};
 pub use registry::{RegistryStore, StoredToken};
 #[cfg(test)]
 pub(crate) use schema::MIGRATIONS;
@@ -90,5 +92,6 @@ pub trait Tx:
     + StatsStore
     + HostStore
     + TaskStore
+    + PullStore
 {
 }

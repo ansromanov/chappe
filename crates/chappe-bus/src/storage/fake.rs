@@ -17,6 +17,7 @@ mod forge;
 mod host;
 mod message;
 mod notification;
+mod pull;
 mod registry;
 mod stats;
 mod task;
@@ -50,6 +51,10 @@ struct State {
     /// The keys of stewards' notices: agent, pull request, head, reason, and when.
     steward_notices: Vec<(String, String, String, String, i64)>,
     approvals: BTreeMap<i64, Approval>,
+    /// Steward's notices offered to developers, by message id (without their takes), and
+    /// who took each, by the notice's key.
+    pull_offers: BTreeMap<i64, super::pull::Offer>,
+    pull_takes: BTreeMap<pull::Key, super::pull::PullTake>,
     /// The keys of the notifications the owner has seen, and when.
     owner_seen: BTreeMap<String, i64>,
     /// When a pair was told about a path: by repository, path and the pair in order.

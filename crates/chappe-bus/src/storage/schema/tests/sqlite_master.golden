@@ -28,6 +28,9 @@ CREATE INDEX notes_by_handle ON notes (handle, delivered_at)
 index one_answer_per_ask messages
 CREATE UNIQUE INDEX one_answer_per_ask ON messages (answers) WHERE answers IS NOT NULL
 
+index pull_offers_by_pull pull_offers
+CREATE INDEX pull_offers_by_pull ON pull_offers (pull)
+
 index rejections_by_time rejections
 CREATE INDEX rejections_by_time ON rejections (project, at)
 
@@ -71,6 +74,12 @@ index sqlite_autoindex_owner_seen_1 owner_seen
 
 
 index sqlite_autoindex_projects_1 projects
+
+
+index sqlite_autoindex_pull_offers_1 pull_offers
+
+
+index sqlite_autoindex_pull_takes_1 pull_takes
 
 
 index sqlite_autoindex_sessions_1 sessions
@@ -238,6 +247,33 @@ CREATE TABLE owner_seen (key TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT
 
 table projects projects
 CREATE TABLE "projects" (name TEXT PRIMARY KEY) STRICT
+
+table pull_offers pull_offers
+CREATE TABLE pull_offers (
+        message_id INTEGER PRIMARY KEY REFERENCES messages(id),
+        agent TEXT NOT NULL,
+        pull TEXT NOT NULL,
+        head TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        project TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        sender TEXT NOT NULL,
+        text TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        fell_back_at INTEGER,
+        UNIQUE (agent, pull, head, reason)
+    ) STRICT
+
+table pull_takes pull_takes
+CREATE TABLE pull_takes (
+        agent TEXT NOT NULL,
+        pull TEXT NOT NULL,
+        head TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        handle TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (agent, pull, head, reason)
+    ) STRICT
 
 table rejections rejections
 CREATE TABLE rejections (

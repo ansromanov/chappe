@@ -43,6 +43,12 @@ and no way to greet, thank, acknowledge or report progress. Add --handle HANDLE
       request, head and reason. handed-over (the steward gives up) goes to the
       owner, with --to owner or branch:PROJECT/BRANCH.
       main-red alone may also go to @dev or project:NAME, the developers.
+      checks-red, not-merging and review-threads to a branch nobody works on are
+      offered to the project's developers (dev sessions heard in the last 30 minutes).
+  take --pull OWNER/REPO#N [--head SHA --reason REASON]
+      Take a steward's notice offered to you: the first to take it owns it and the
+      others no longer get it. --head and --reason say which, when several were offered.
+      Nobody takes it in 15 minutes, or the taker goes silent for 2 hours: the owner gets it.
   owner --what TEXT --why TEXT --expect TEXT
       You are blocked on a decision or permission only the owner can give.
   approve --action ACTION --target TEXT --why TEXT [--head SHA] [--by 30m] [--topic NAME]
@@ -109,6 +115,13 @@ pub enum Command {
     Message(Message),
     Inbox {
         handle: Option<String>,
+    },
+    /// Take a steward's notice offered to the session.
+    Take {
+        handle: Option<String>,
+        pull: Option<String>,
+        head: Option<String>,
+        reason: Option<String>,
     },
     Register(Register),
     Beat {
@@ -243,6 +256,12 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         }),
         "inbox" => Command::Inbox {
             handle: take(&mut pairs, "handle")?,
+        },
+        "take" => Command::Take {
+            handle: take(&mut pairs, "handle")?,
+            pull: take(&mut pairs, "pull")?,
+            head: take(&mut pairs, "head")?,
+            reason: take(&mut pairs, "reason")?,
         },
         "beat" => Command::Beat {
             handle: take(&mut pairs, "handle")?,
@@ -409,6 +428,29 @@ mod tests {
                 .unwrap_err()
                 .contains("needs a value")
         );
+    }
+
+    #[test]
+    fn take_names_the_pull_request_and_optionally_which_notice() {
+        assert_eq!(
+            parse_str("take --pull acme/app#7"),
+            Ok(Command::Take {
+                handle: None,
+                pull: Some("acme/app#7".into()),
+                head: None,
+                reason: None,
+            })
+        );
+        assert_eq!(
+            parse_str("take --pull acme/app#7 --head 0123 --reason checks-red --handle dev-1"),
+            Ok(Command::Take {
+                handle: Some("dev-1".into()),
+                pull: Some("acme/app#7".into()),
+                head: Some("0123".into()),
+                reason: Some("checks-red".into()),
+            })
+        );
+        assert!(parse_str("take --pull acme/app#7 --to x").is_err());
     }
 
     #[test]

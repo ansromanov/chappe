@@ -1217,6 +1217,133 @@ async fn a_steward_tells_the_developers_that_the_default_branch_is_red() {
 }
 
 #[tokio::test]
+async fn a_stewards_notice_nobody_would_read_is_offered_to_the_developers_who_take_it() {
+    let (app, state) = app();
+    let bot = register(&app, TOKEN_BOT, r#"{"roles":["steward"],"project":"demo"}"#).await;
+    let notice = |to: &str, pull: &str| {
+        format!(
+            r#"{{"handle":"{bot}","kind":"notice","to":"{to}","what":"the required check `tests` failed","why":"nobody works on the branch","pull":"{pull}","head":"0123456789abcdef0123456789abcdef01234567","reason":"checks-red"}}"#
+        )
+    };
+    // No developer: the owner, as before.
+    let (status, out) = post(
+        &app,
+        TOKEN_BOT,
+        "/v1/messages",
+        &notice("branch:demo/feat/x", "acme/app#6"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{out}");
+    assert!(
+        out.contains(r#""route":"owner""#) && out.contains(r#""receivers":[]"#),
+        "{out}"
+    );
+
+    let dev_a = register(&app, TOKEN, r#"{"roles":["dev"],"project":"demo"}"#).await;
+    let dev_b = register(
+        &app,
+        TOKEN_MAC,
+        r#"{"roles":["dev"],"project":"demo","branch":"feat/held"}"#,
+    )
+    .await;
+    // Somebody on the branch: that session, as before.
+    let (_, out) = post(
+        &app,
+        TOKEN_BOT,
+        "/v1/messages",
+        &notice("branch:demo/feat/held", "acme/app#5"),
+    )
+    .await;
+    assert!(
+        out.contains(r#""route":"session""#) && out.contains(&dev_b) && !out.contains(&dev_a),
+        "{out}"
+    );
+
+    let (status, out) = post(
+        &app,
+        TOKEN_BOT,
+        "/v1/messages",
+        &notice("branch:demo/feat/x", "acme/app#7"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{out}");
+    let sent: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(sent["route"], "developers", "{out}");
+    let mut got: Vec<&str> = sent["receivers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["handle"].as_str().unwrap())
+        .collect();
+    got.sort_unstable();
+    let mut want = vec![dev_a.as_str(), dev_b.as_str()];
+    want.sort_unstable();
+    assert_eq!(got, want, "{out}");
+    assert!(
+        sent["text"]
+            .as_str()
+            .unwrap()
+            .contains("First to run `chappe take --pull acme/app#7` owns it"),
+        "{out}"
+    );
+
+    let take = |handle: &str| format!(r#"{{"handle":"{handle}","pull":"acme/app#7"}}"#);
+    let (status, out) = post(&app, TOKEN_MAC, "/v1/pulls/take", &take(&dev_b)).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert!(
+        out.contains(r#""pull":"acme/app#7""#) && out.contains(r#""reason":"checks-red""#),
+        "{out}"
+    );
+    let (status, out) = post(&app, TOKEN, "/v1/pulls/take", &take(&dev_a)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{out}");
+    assert_eq!(out, format!(r#"{{"error":"taken by {dev_b}"}}"#));
+    // The token must own the session.
+    let (status, _) = post(&app, TOKEN, "/v1/pulls/take", &take(&dev_b)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = post(
+        &app,
+        TOKEN,
+        "/v1/pulls/take",
+        &format!(r#"{{"handle":"{dev_a}","pull":"nope"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = post(
+        &app,
+        TOKEN,
+        "/v1/pulls/take",
+        &format!(r#"{{"handle":"{dev_a}","pull":"acme/app#99"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Another one nobody takes: after the deadline the owner gets it, once.
+    let (_, out) = post(
+        &app,
+        TOKEN_BOT,
+        "/v1/messages",
+        &notice("branch:demo/feat/y", "acme/app#8"),
+    )
+    .await;
+    assert!(out.contains(r#""route":"developers""#), "{out}");
+    let later = now() + crate::messaging::DEADLINE_SECS + 5;
+    assert_eq!(
+        state.store.sweep_offers(later).unwrap(),
+        ["msg:demo/general"]
+    );
+    assert!(state.store.sweep_offers(later + 60).unwrap().is_empty());
+    let fallbacks = state
+        .store
+        .messages()
+        .recent_messages("demo", "general", 50)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.target.as_deref() == Some("owner") && m.text.ends_with("Nobody took it"))
+        .count();
+    assert_eq!(fallbacks, 1);
+}
+
+#[tokio::test]
 async fn a_session_that_reports_another_branch_is_found_on_it() {
     let (app, state) = app();
     let me = register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo"}"#).await;
