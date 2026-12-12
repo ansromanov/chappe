@@ -14,6 +14,7 @@ use crate::store::Result;
 mod activity;
 mod approval;
 mod forge;
+mod host;
 mod message;
 mod notification;
 mod registry;
@@ -34,6 +35,8 @@ struct State {
     /// The threads that are not open, by their first message.
     threads: BTreeMap<i64, ThreadState>,
     hosts: BTreeMap<String, i64>,
+    /// The last report of each machine's daemon: when, and the body.
+    host_reports: BTreeMap<String, (i64, String)>,
     wakes: BTreeMap<i64, FakeWake>,
     wake_log: Vec<(i64, String, String)>,
     messages: BTreeMap<i64, FakeMessage>,

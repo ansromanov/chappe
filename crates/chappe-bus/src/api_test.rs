@@ -1167,3 +1167,47 @@ async fn the_activity_sent_with_the_inbox_shows_in_the_registry_and_nowhere_else
     let bad = format!(r#"{{"handle":"{h}","activity":{{"tool":"a b","files":[]}}}}"#);
     assert_eq!(post(&app, TOKEN, "/v1/inbox", &bad).await.0, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn the_daemon_reports_its_setup_with_the_claim_and_the_service_keeps_it_bounded() {
+    let (app, state) = app();
+    // An old daemon sends no report: nothing is kept, the claim works.
+    let (status, _) = post(&app, TOKEN_HOST, "/v1/host/claim", r#"{"running":{}}"#).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(state.store.host_area().host_reports().unwrap().is_empty());
+    let secret = "0a1b".repeat(16);
+    let report = format!(
+        r#"{{"running":{{}},"host":{{"version":"1.2.3","os":"linux","served_tools":["claude","codex"],
+            "tools":{{"claude":{{"binary_found":true}}}},
+            "checks":[{{"name":"hooks_on_path","ok":false,"detail":"not in /home/u/.local/bin"}},
+                      {{"name":"token_files","ok":true,"detail":"{secret}"}},
+                      {{"name":"not_a_check","ok":true,"detail":"x"}}]}}}}"#
+    );
+    let (status, out) = post(&app, TOKEN_HOST, "/v1/host/claim", &report).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let kept = state.store.host_area().host_reports().unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].machine, "mac");
+    assert!(!kept[0].body.contains(&secret), "{}", kept[0].body);
+    assert!(!kept[0].body.contains("/home/u"), "{}", kept[0].body);
+    assert!(!kept[0].body.contains("not_a_check"), "{}", kept[0].body);
+    assert!(
+        kept[0]
+            .body
+            .contains(r#""served_tools":["claude","codex"]"#)
+    );
+    // An unknown key is refused, as in the rest of the claim: a daemon can tell and send the
+    // claim again without its report (what a service older than the report answers too).
+    let (status, out) = post(
+        &app,
+        TOKEN_HOST,
+        "/v1/host/claim",
+        r#"{"host":{"version":"1","token":"x"}}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(out.contains("unknown field"), "{out}");
+    // An agent token cannot report a machine's setup.
+    let (status, _) = post(&app, TOKEN_MAC, "/v1/host/claim", r#"{"host":{}}"#).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

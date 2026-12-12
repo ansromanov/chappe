@@ -352,7 +352,7 @@ fn diff(expected: &str, actual: &str) -> String {
 }
 
 /// Compares `actual` with the golden file `name`, or writes it when `UPDATE_GOLDEN` is set.
-fn golden(name: &str, actual: &str) {
+pub(crate) fn golden(name: &str, actual: &str) {
     let path: PathBuf = [env!("CARGO_MANIFEST_DIR"), "tests", "golden", name]
         .iter()
         .collect();

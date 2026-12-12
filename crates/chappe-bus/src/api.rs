@@ -654,6 +654,8 @@ struct ClaimRequest {
     /// Per tool, the ids of the sessions that have a live process on the machine.
     /// Left out when the host could not tell.
     running: Option<std::collections::HashMap<String, Vec<String>>>,
+    /// The daemon's report of its own setup, sent with `running` (ADR 0005).
+    host: Option<crate::hosts::report::HostReport>,
 }
 
 /// At most this many session ids per tool are taken from one report.
@@ -691,8 +693,13 @@ async fn host_claim(
     HostAuth(host): HostAuth,
     body: Option<Json<ClaimRequest>>,
 ) -> Result<Json<Vec<WakeView>>, ApiError> {
-    let (wait, running) = body.map_or((0, None), |Json(b)| (b.wait_secs.unwrap_or(0), b.running));
+    let (wait, running, report) = body.map_or((0, None, None), |Json(b)| {
+        (b.wait_secs.unwrap_or(0), b.running, b.host)
+    });
     let wait = wait.min(30);
+    if let Some(report) = report {
+        state.store.put_host_report(&host.machine, report, now())?;
+    }
     if let Some(mut running) = running {
         running.retain(|tool, _| crate::auth::parse_name(&format!("m.{tool}")).is_some());
         running

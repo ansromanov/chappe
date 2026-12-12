@@ -414,6 +414,24 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
 ",
         postgres: postgres::BASELINE,
     },
+    Migration {
+        sqlite: "
+    -- The last report of the host daemon of each machine about its own setup (ADR 0005):
+    -- checked, bounded JSON with no token and no path of a secret.
+    CREATE TABLE host_report (
+        machine TEXT PRIMARY KEY,
+        reported_at INTEGER NOT NULL,
+        body TEXT NOT NULL
+    ) STRICT;
+",
+        postgres: "
+    CREATE TABLE host_report (
+        machine TEXT PRIMARY KEY,
+        reported_at BIGINT NOT NULL,
+        body TEXT NOT NULL
+    );
+",
+    },
 ];
 
 /// The index of the first step whose PostgreSQL side is not [`BEFORE_POSTGRES`].

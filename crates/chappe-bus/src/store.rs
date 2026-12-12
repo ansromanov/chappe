@@ -20,7 +20,8 @@ use crate::config::Database;
 #[cfg(test)]
 use crate::storage::MIGRATIONS;
 use crate::storage::{
-    Engine, ForgeStore, MessageStore, Postgres, RegistryStore, Sqlite, StoredToken, WakeStore,
+    Engine, ForgeStore, HostStore, MessageStore, Postgres, RegistryStore, Sqlite, StoredToken,
+    WakeStore,
 };
 pub use crate::storage::{Result, StoreError};
 
@@ -138,6 +139,12 @@ impl Store {
     /// Wakes, hosts, waiters and processes, each call its own transaction. Like
     /// `registry`, calling it inside `atomic` deadlocks; use the `Tx` the closure gets.
     pub(crate) fn wakes(&self) -> &dyn WakeStore {
+        self.db.areas()
+    }
+
+    /// Host reports and the facts of the Hosts page, each call its own transaction. Like
+    /// `registry`, calling it inside `atomic` deadlocks; use the `Tx` the closure gets.
+    pub(crate) fn host_area(&self) -> &dyn HostStore {
         self.db.areas()
     }
 

@@ -10,6 +10,7 @@ pub mod collision;
 pub mod config;
 pub mod forge;
 pub mod hooks;
+pub mod hosts;
 pub mod html;
 pub mod links;
 pub mod message;

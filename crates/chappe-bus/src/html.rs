@@ -147,6 +147,7 @@ pub fn nav_fragment(nav: &Nav, current: Option<(&str, &str)>) -> String {
         }
     );
     out.push_str(r#"<a class="board-link" href="/stats">📊 Stats</a>"#);
+    out.push_str(r#"<a class="board-link" href="/hosts">🖥 Hosts</a>"#);
     let view = nav_view(nav, current);
     for project in &view.active {
         project_html(&mut out, project, current, true);
@@ -749,7 +750,9 @@ pub fn topic_page(
     )
 }
 
+mod hosts;
 mod pages;
+pub use hosts::*;
 pub use pages::*;
 
 #[cfg(test)]

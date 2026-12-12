@@ -263,6 +263,8 @@ fn fill_the_rest(c: &Connection) {
              VALUES ('claimed', 'acme/demo', '#8', 'demo', 1800000000);
          INSERT OR IGNORE INTO forge_deliveries (id, at) VALUES ('d-9', 1800000000);
          INSERT OR IGNORE INTO hosts (machine, last_poll) VALUES ('host-b', 1800000000);
+         INSERT OR IGNORE INTO host_report (machine, reported_at, body)
+             VALUES ('host-b', 1800000000, '{\"version\":\"0.0.0\",\"os\":\"linux\"}');
          INSERT OR IGNORE INTO ask_closed (message_id, at) VALUES (2, 1800000000);",
     )
     .unwrap();

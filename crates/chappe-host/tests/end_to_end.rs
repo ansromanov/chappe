@@ -397,3 +397,39 @@ fn only_a_host_token_of_the_machine_is_served() {
     };
     assert!(down.work_once(0).is_err());
 }
+
+/// The daemon's setup report reaches the service and shows on its Hosts view; nothing of it
+/// is a token.
+#[test]
+fn the_setup_report_of_the_daemon_shows_on_the_hosts_view() {
+    let bus = Bus::start();
+    let inputs = chappe_host::setup::Inputs {
+        tools: vec![("claude".into(), "no-such-claude-command".into())],
+        ..chappe_host::setup::Inputs::default()
+    };
+    let setup: chappe_host::SetupReport =
+        Arc::new(move || chappe_host::setup::report(&inputs, &chappe_host::setup::RealProbe));
+    host(&bus, vec![]).with_setup(setup).claim(0).unwrap();
+    let view = bus.state.store.hosts(now()).unwrap();
+    let mac = view.hosts.iter().find(|h| h.machine == "mac").unwrap();
+    assert_eq!(
+        mac.daemon.version.as_deref(),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
+    let names: Vec<&str> = mac.checks.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "host_token_file",
+            "hooks_on_path",
+            "wait_hook",
+            "token_files"
+        ]
+    );
+    let claude = mac.harnesses.iter().find(|h| h.tool == "claude").unwrap();
+    assert_eq!(claude.binary_found, Some(false));
+    let text = serde_json::to_string(&view).unwrap();
+    for token in [DEVBOX, MAC_CLAUDE, MAC_CODEX, MAC_HOST] {
+        assert!(!text.contains(token));
+    }
+}

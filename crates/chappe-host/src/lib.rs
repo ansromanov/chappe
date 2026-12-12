@@ -10,9 +10,11 @@ pub mod claude;
 pub mod codex;
 mod http;
 pub mod runner;
+pub mod setup;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -98,6 +100,12 @@ pub struct Config {
     /// `~/.codex/thread-writer-locks`: which threads a process writes.
     pub codex_locks: PathBuf,
     pub wake_timeout: Duration,
+    /// The file the token was read from; `None` when it came from `CHAPPE_HOST_TOKEN`.
+    pub token_file: Option<PathBuf>,
+    /// `chappe`'s settings directory, where the agent tokens are.
+    pub config_dir: Option<PathBuf>,
+    /// Claude Code's settings, where the Wait hook is configured.
+    pub claude_settings: Option<PathBuf>,
 }
 
 impl Config {
@@ -108,6 +116,15 @@ impl Config {
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
         let get = |k: &str| get(k).filter(|v| !v.is_empty());
         let home = get("HOME").or_else(|| get("USERPROFILE"));
+        let config_dir = get("XDG_CONFIG_HOME")
+            .or_else(|| get("APPDATA"))
+            .or_else(|| home.as_ref().map(|h| format!("{h}/.config")))
+            .map(|d| PathBuf::from(d).join("chappe"));
+        let claude_settings = get("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|h| PathBuf::from(h).join(".claude")))
+            .map(|d| d.join("settings.json"));
+        let mut token_file = None;
         let token = match (get("CHAPPE_HOST_TOKEN"), get("CHAPPE_HOST_TOKEN_FILE")) {
             (Some(t), _) => t,
             (None, file) => {
@@ -122,8 +139,10 @@ impl Config {
                             })
                     })
                     .ok_or("no token: set CHAPPE_HOST_TOKEN_FILE")?;
-                std::fs::read_to_string(&path)
-                    .map_err(|e| format!("cannot read the host token {path}: {e}"))?
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|e| format!("cannot read the host token {path}: {e}"))?;
+                token_file = Some(PathBuf::from(path));
+                text
             }
         };
         let token = token.trim().to_string();
@@ -159,7 +178,34 @@ impl Config {
                 })
                 .ok_or("no HOME: set CHAPPE_HOST_CODEX_LOCKS")?,
             wake_timeout: Duration::from_secs(secs),
+            token_file,
+            config_dir,
+            claude_settings,
         })
+    }
+
+    /// What the setup report of the daemon looks at, for the tools it serves.
+    pub fn setup_inputs(&self) -> setup::Inputs {
+        setup::Inputs {
+            tools: vec![
+                ("claude".into(), self.claude_program.clone()),
+                ("codex".into(), self.codex_program.clone()),
+            ],
+            host_token_file: self.token_file.clone(),
+            config_dir: self.config_dir.clone(),
+            claude_settings: self.claude_settings.clone(),
+        }
+    }
+}
+
+/// The text of a successful answer, or the error it is.
+fn answer(status: u16, text: String) -> Result<String, String> {
+    match status {
+        200..=299 => Ok(text),
+        401 | 403 => Err(format!(
+            "the service refused the host token ({status}): {text}"
+        )),
+        _ => Err(format!("the service answered {status}: {text}")),
     }
 }
 
@@ -170,7 +216,15 @@ pub struct Host {
     adapters: HashMap<String, Box<dyn Adapter>>,
     /// When the processes of the sessions were last reported to the service.
     reported_at: std::sync::Mutex<Option<Instant>>,
+    /// Makes the setup report sent with `running` (ADR 0005 of the service).
+    setup: Option<SetupReport>,
+    /// Cleared when the service refused the report as an unknown field (an older service):
+    /// the daemon then stops sending it until it restarts.
+    send_setup: AtomicBool,
 }
+
+/// Makes the setup report of the machine.
+pub type SetupReport = Arc<dyn Fn() -> serde_json::Value + Send + Sync>;
 
 impl Host {
     pub fn new(base: &str, token: String, adapters: Vec<Box<dyn Adapter>>) -> Host {
@@ -193,28 +247,56 @@ impl Host {
                 .map(|a| (a.tool().to_string(), a))
                 .collect(),
             reported_at: std::sync::Mutex::new(None),
+            setup: None,
+            send_setup: AtomicBool::new(true),
         }
+    }
+
+    /// The daemon with a setup report, sent once a minute with `running`.
+    pub fn with_setup(mut self, setup: SetupReport) -> Host {
+        self.setup = Some(setup);
+        self
     }
 
     /// Which sessions have a live process, per tool, if it is time to say (once a
     /// minute: the service needs it to tell a vanished session after two hours,
     /// not at every poll). A tool whose answer is unknown is left out.
+    #[cfg(test)]
     fn running(&self) -> Option<serde_json::Value> {
+        if self.report_due() {
+            self.running_now()
+        } else {
+            None
+        }
+    }
+
+    /// Whether a minute has passed since the last report; if so, the next one starts now.
+    fn report_due(&self) -> bool {
         let mut at = self.reported_at.lock().unwrap_or_else(|e| e.into_inner());
         if at.is_some_and(|t| t.elapsed() < RUNNING_EVERY) {
-            return None;
+            return false;
         }
+        *at = Some(Instant::now());
+        true
+    }
+
+    fn running_now(&self) -> Option<serde_json::Value> {
         let mut running = serde_json::Map::new();
         for (tool, adapter) in &self.adapters {
             if let Some(ids) = adapter.running() {
                 running.insert(tool.clone(), json!(ids));
             }
         }
-        *at = Some(Instant::now());
         (!running.is_empty()).then_some(serde_json::Value::Object(running))
     }
 
     fn post(&self, path: &str, body: serde_json::Value) -> Result<String, String> {
+        let (status, text) = self.send(path, body)?;
+        answer(status, text)
+    }
+
+    /// Any answer of the service, with its status.
+    fn send(&self, path: &str, body: serde_json::Value) -> Result<(u16, String), String> {
         // As `ureq`'s `send_json` did: pretty JSON, UTF-8.
         let body = serde_json::to_string_pretty(&body).map_err(|e| e.to_string())?;
         let response = self.http.send(&Post {
@@ -228,23 +310,37 @@ impl Host {
             ],
             body,
         })?;
-        let (status, text) = (response.status, response.body);
-        match status {
-            200..=299 => Ok(text),
-            401 | 403 => Err(format!(
-                "the service refused the host token ({status}): {text}"
-            )),
-            _ => Err(format!("the service answered {status}: {text}")),
-        }
+        Ok((response.status, response.body))
     }
 
     /// The wakes to carry out now; with `wait_secs` the service waits for one.
     pub fn claim(&self, wait_secs: u64) -> Result<Vec<Job>, String> {
         let mut body = json!({ "wait_secs": wait_secs });
-        if let Some(running) = self.running() {
-            body["running"] = running;
+        if self.report_due() {
+            if let Some(running) = self.running_now() {
+                body["running"] = running;
+            }
+            if let Some(setup) = &self.setup
+                && self.send_setup.load(Ordering::Relaxed)
+            {
+                body["host"] = setup();
+            }
         }
-        let text = self.post("/v1/host/claim", body)?;
+        let text = match self.send("/v1/host/claim", body.clone())? {
+            // A service older than the setup report refuses the field: the claim goes again
+            // without it, and the report is not sent again.
+            (422, text) if body.get("host").is_some() && text.contains("unknown field `host`") => {
+                eprintln!(
+                    "chappe-host: the service does not take the setup report; not sending it"
+                );
+                self.send_setup.store(false, Ordering::Relaxed);
+                if let Some(o) = body.as_object_mut() {
+                    o.remove("host");
+                }
+                self.post("/v1/host/claim", body)?
+            }
+            (status, text) => answer(status, text)?,
+        };
         serde_json::from_str(&text).map_err(|e| format!("an unexpected answer to the claim: {e}"))
     }
 
@@ -490,6 +586,72 @@ mod tests {
             json_body(&sent[1]),
             json!({"outcome": "failed", "reason": "not here"})
         );
+    }
+
+    fn with_setup(fake: &std::sync::Arc<FakeHttp>) -> Host {
+        faked(fake, vec![Box::new(Lister("claude", Some(vec![])))])
+            .with_setup(Arc::new(|| json!({"version": "1", "os": "linux"})))
+    }
+
+    #[test]
+    fn the_setup_report_goes_with_the_running_report_once_a_minute() {
+        let fake = std::sync::Arc::new(FakeHttp::default().answer(200, "[]").answer(200, "[]"));
+        let host = with_setup(&fake);
+        host.claim(0).unwrap();
+        host.claim(0).unwrap();
+        let sent = fake.sent();
+        assert_eq!(
+            json_body(&sent[0]),
+            json!({"wait_secs": 0, "running": {"claude": []}, "host": {"version": "1", "os": "linux"}})
+        );
+        assert_eq!(
+            json_body(&sent[1]),
+            json!({"wait_secs": 0}),
+            "not again within a minute"
+        );
+        // A daemon whose tools cannot tell what runs still reports its setup.
+        let fake = std::sync::Arc::new(FakeHttp::default().answer(200, "[]"));
+        faked(&fake, vec![Box::new(Lister("codex", None))])
+            .with_setup(Arc::new(|| json!({"os": "linux"})))
+            .claim(0)
+            .unwrap();
+        assert_eq!(
+            json_body(&fake.sent()[0]),
+            json!({"wait_secs": 0, "host": {"os": "linux"}})
+        );
+    }
+
+    #[test]
+    fn a_service_older_than_the_setup_report_gets_the_claim_again_without_it() {
+        let refused = "Failed to deserialize the JSON body into the target type: unknown field `host`, expected `wait_secs` or `running`";
+        let fake = std::sync::Arc::new(
+            FakeHttp::default()
+                .answer(422, refused)
+                .answer(200, "[]")
+                .answer(200, "[]"),
+        );
+        let host = with_setup(&fake);
+        assert_eq!(host.claim(0).unwrap(), vec![]);
+        // The next report would be due: it is not sent again.
+        *host.reported_at.lock().unwrap() = None;
+        host.claim(0).unwrap();
+        let bodies: Vec<_> = fake.sent().iter().map(json_body).collect();
+        assert_eq!(
+            bodies,
+            vec![
+                json!({"wait_secs": 0, "running": {"claude": []}, "host": {"version": "1", "os": "linux"}}),
+                json!({"wait_secs": 0, "running": {"claude": []}}),
+                json!({"wait_secs": 0, "running": {"claude": []}}),
+            ]
+        );
+        // Any other refusal is an error, as before, and the report is kept.
+        let fake = std::sync::Arc::new(FakeHttp::default().answer(422, "bad wait_secs"));
+        let host = with_setup(&fake);
+        assert_eq!(
+            host.claim(0).unwrap_err(),
+            "the service answered 422: bad wait_secs"
+        );
+        assert!(host.send_setup.load(Ordering::Relaxed));
     }
 
     #[test]
