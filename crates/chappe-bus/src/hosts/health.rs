@@ -76,6 +76,8 @@ pub struct HostRow {
     /// The setup as the daemon reported it.
     pub checks: Vec<Check>,
     pub harnesses: Vec<HarnessRow>,
+    /// The machine is expected (`CHAPPE_EXPECTED_MACHINES`) but has no token and no signal.
+    pub never_joined: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -401,6 +403,7 @@ pub fn host_health(f: &MachineFacts, now: i64) -> HostRow {
         },
         checks,
         harnesses,
+        never_joined: false,
     }
 }
 

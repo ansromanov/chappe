@@ -1,9 +1,9 @@
 {
   "now": 1800259200,
   "summary": {
-    "machines_total": 3,
+    "machines_total": 4,
     "machines_ok": 1,
-    "machines_need_action": 2,
+    "machines_need_action": 3,
     "actions": [
       {
         "machine": "host-a",
@@ -12,6 +12,10 @@
       {
         "machine": "host-a",
         "text": "claude: installed but hooks are not on PATH: run `chappe doctor`: it shows whether a hook finds `chappe` and how to link it"
+      },
+      {
+        "machine": "host-b",
+        "text": "never joined: install chappe-host and issue a token for this machine"
       },
       {
         "machine": "mac",
@@ -103,7 +107,31 @@
             }
           ]
         }
-      ]
+      ],
+      "never_joined": false
+    },
+    {
+      "machine": "host-b",
+      "health": "broken",
+      "reasons": [
+        "never joined: no token and no signal from this machine"
+      ],
+      "actions": [
+        {
+          "text": "never joined: install chappe-host and issue a token for this machine",
+          "subject": "machine"
+        }
+      ],
+      "daemon": {
+        "status": "none",
+        "last_poll": null,
+        "reported_at": null,
+        "version": null,
+        "os": null
+      },
+      "checks": [],
+      "harnesses": [],
+      "never_joined": true
     },
     {
       "machine": "lab",
@@ -134,7 +162,8 @@
           "last_wake": null,
           "sessions": []
         }
-      ]
+      ],
+      "never_joined": false
     },
     {
       "machine": "mac",
@@ -204,7 +233,8 @@
             }
           ]
         }
-      ]
+      ],
+      "never_joined": false
     }
   ]
 }

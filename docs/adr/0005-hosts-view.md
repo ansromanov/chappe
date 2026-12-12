@@ -96,7 +96,8 @@ here" with "broken" and showed expected limits as faults forever. The rules abov
   finding of the machine. Its version is not guessed.
 - Each fault carries an **action**, one sentence with the fix, decided by the pure functions of
   `hosts::actions`; a summary of the machines that need action tops the page and the JSON.
-- Machines are still known only from tokens and signals: one that never joined is not listed.
+- Machines are still known only from tokens and signals: one that never joined is not listed unless the operator names it in `CHAPPE_EXPECTED_MACHINES`, when it
+  shows as `never joined` and needs action (`hosts::expected`).
 
 ## Consequences
 
