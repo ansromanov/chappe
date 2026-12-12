@@ -50,7 +50,7 @@ taken from its tool calls, because the `cwd` the tool reports need not follow a 
 
 - the last `cd` or `pushd` of a shell command that can be resolved (`cd <path> && ...`, quoted
   paths, `~`, paths relative to the session's directory, several `cd`s in a row);
-- else the directory of a file it edited, wrote or read;
+- else the directory of a file it edited or wrote (reading a file does not move the session);
 - else the session's directory, when that changed since the last look; otherwise the place
   stays where the session was last seen, so it does not flip back between calls.
 
@@ -58,6 +58,8 @@ The worktree is the top directory of the git checkout that holds that directory,
 the one checked out there. Nothing is guessed: a `cd` to a variable, a command substitution, a
 glob, `cd -`, a directory that does not exist or one outside a git checkout changes nothing, and
 neither does `git -C <path>` or a Windows path. A detached head keeps the registered branch.
+A `cd` into another repository counts as the new place, even for a quick look, until an edit or
+another `cd` points elsewhere.
 
 The place is sent only when it differs from the one sent last: with the next inbox check, or at
 once when the branch is new, even inside the three-second limit. Several branches in one session:

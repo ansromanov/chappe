@@ -81,7 +81,7 @@ fn a_cd_in_a_shell_call_says_where_the_session_works() {
 }
 
 #[test]
-fn an_edited_or_read_file_says_where_the_session_works() {
+fn an_edited_file_says_where_the_session_works_and_a_read_one_does_not() {
     let call = |tool: &str, key: &str, path: &str| json!({"cwd": "/w/repo", "tool_calls": [{"tool_name": tool, "tool_input": {key: path}}]});
     let tool = |d: &str| Some(Located::Tool(d.to_string()));
     let cwd = Some(Located::Cwd("/w/repo".into()));
@@ -102,9 +102,10 @@ fn an_edited_or_read_file_says_where_the_session_works() {
             call("NotebookEdit", "notebook_path", "/w/wt/n.ipynb"),
             tool("/w/wt"),
         ),
+        // Reading a file elsewhere does not move the session.
         (
             call("Read", "file_path", "/w/wt/feat-x/Cargo.toml"),
-            tool("/w/wt/feat-x"),
+            cwd.clone(),
         ),
         // A file in a directory that is not there, or of a tool that does not name one.
         (call("Write", "file_path", "/nowhere/a.rs"), cwd.clone()),
@@ -124,6 +125,15 @@ fn the_last_call_that_says_something_wins_and_the_cwd_is_the_fallback() {
     assert_eq!(
         located(&batch),
         Some(Located::Tool("/w/wt/feat-x/src".into()))
+    );
+    // A read after the move leaves the session where its `cd` took it.
+    let read_after = json!({"cwd": "/w/repo", "tool_calls": [
+        {"tool_name": "Bash", "tool_input": {"command": "cd /w/wt/feat-x"}},
+        {"tool_name": "Read", "tool_input": {"file_path": "/w/repo/src/a.rs"}}
+    ]});
+    assert_eq!(
+        located(&read_after),
+        Some(Located::Tool("/w/wt/feat-x".into()))
     );
     // One call at the top of the payload (PreToolUse, PostToolUse).
     let single =

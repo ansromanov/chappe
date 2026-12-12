@@ -12,7 +12,7 @@ use crate::activity::{file_of, tool_calls};
 /// The directory a session works in, and what says so.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Located {
-    /// A tool call: a `cd` of a shell command, or the directory of a file it edited or read.
+    /// A tool call: a `cd` of a shell command, or the directory of a file it edited.
     Tool(String),
     /// Nothing but the `cwd` of the payload.
     Cwd(String),
@@ -38,8 +38,8 @@ pub(crate) struct Place {
 }
 
 /// The directory the session works in, by the last tool call of the payload that tells: a `cd`
-/// (or `pushd`) of a shell command, else the directory of a file an editing or reading tool
-/// names; failing both, the payload's `cwd`. Relative paths are taken from the `cwd`, `~` from
+/// (or `pushd`) of a shell command, else the directory of a file an editing tool names
+/// (reading a file elsewhere does not move the session); failing both, the payload's `cwd`. Relative paths are taken from the `cwd`, `~` from
 /// `home`. What cannot be resolved without running the shell (a variable, a command substitution,
 /// a glob, `cd -`), and a directory that `is_dir` does not know, count for nothing.
 pub(crate) fn working_dir(
@@ -54,7 +54,7 @@ pub(crate) fn working_dir(
             "Bash" => input["command"]
                 .as_str()
                 .and_then(|c| cd_dir(c, cwd, home, is_dir)),
-            "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "Read" => file_of(input)
+            "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => file_of(input)
                 .and_then(|f| absolute(f, cwd))
                 .map(|f| parent(&f))
                 .filter(|d| is_dir(d)),
