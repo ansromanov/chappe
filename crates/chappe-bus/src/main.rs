@@ -1,5 +1,6 @@
 //! `chappe-bus` serves the page and the agent interface.
 //! `chappe-bus backup <file>` writes a consistent copy of the database.
+//! `chappe-bus migrate-db --from <file>` copies a SQLite database into PostgreSQL.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -11,7 +12,7 @@ use chappe_bus::web::{AppState, serve as serve_web};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-const USAGE: &str = "usage: chappe-bus            run the service (settings in CHAPPE_* variables)\n       chappe-bus backup FILE  copy the database to FILE, which must not exist";
+const USAGE: &str = "usage: chappe-bus            run the service (settings in CHAPPE_* variables)\n       chappe-bus backup FILE  copy the database to FILE, which must not exist\n       chappe-bus migrate-db --from SQLITE_FILE [--to URL | --to-env VAR]\n                               copy a SQLite database into an empty PostgreSQL database\n                               (URL by default from CHAPPE_MIGRATE_TO)";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -24,6 +25,9 @@ async fn main() -> ExitCode {
     {
         [] => serve().await,
         ["backup", dest] => backup(Path::new(dest)),
+        ["migrate-db", rest @ ..] => chappe_bus::migrate::run(rest, |k| std::env::var(k).ok())
+            .map(|out| print!("{out}"))
+            .map_err(Into::into),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

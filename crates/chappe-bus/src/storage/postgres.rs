@@ -1,7 +1,6 @@
 //! The PostgreSQL backend (#126): the connection (TLS in `tls`, reconnecting in `session`),
-//! the single-instance lock, the schema and its migrations, and every area trait. What is
-//! still missing (moving data over from SQLite) is listed in ADR 0004; nothing falls back to
-//! SQLite.
+//! the single-instance lock, the schema and its migrations, and every area trait. Nothing
+//! falls back to SQLite; `storage::migrate_db` moves a SQLite database over.
 //!
 //! The synchronous `postgres` client runs its own Tokio runtime and panics when it is called
 //! from inside another one, which is where the service's handlers run. So the client lives
@@ -15,7 +14,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
-use postgres::Client;
+use postgres::{Client, GenericClient};
 
 use super::Tx;
 use super::schema::MIGRATIONS;
@@ -320,6 +319,23 @@ impl Drop for Postgres {
     }
 }
 
+/// A connection of its own, made as the bus makes one (the `PG*` variables, TLS, the secrets
+/// kept out of errors) and holding the single-instance lock, with the schema left as it is:
+/// for `migrate-db`, which must look at the database before it migrates it. Call it outside
+/// a Tokio runtime (see the module's notes).
+pub(super) fn connect_locked(url: &str) -> Result<Client> {
+    let env = |k: &str| std::env::var(k).ok();
+    let secrets = connect::secrets(url, &env);
+    let config = connect::settings(url, env).map_err(StoreError::PostgresConnect)?;
+    let tls = connect::tls(url, env).map_err(StoreError::PostgresConnect)?;
+    let connector = tls::connector(&tls).map_err(StoreError::PostgresConnect)?;
+    session::connect_locked(&session::Target {
+        config,
+        connector,
+        secrets,
+    })
+}
+
 /// Takes the single-instance lock for the life of the connection.
 fn lock(c: &mut Client) -> Result<()> {
     let row = c.query_one("SELECT pg_try_advisory_lock($1)", &[&LOCK_KEY])?;
@@ -330,14 +346,15 @@ fn lock(c: &mut Client) -> Result<()> {
     }
 }
 
-fn schema_version(c: &mut Client) -> Result<usize> {
+fn schema_version(c: &mut impl GenericClient) -> Result<usize> {
     let row = c.query_one("SELECT version FROM schema_version", &[])?;
     Ok(row.get::<_, i64>(0) as usize)
 }
 
-/// Applies the steps not applied yet, each in its own transaction. Runs under the lock, so
-/// no other bus migrates at the same time.
-fn migrate(c: &mut Client) -> Result<()> {
+/// Applies the steps not applied yet, each in its own transaction (a savepoint when `c` is a
+/// transaction already, as in `migrate-db`). Runs under the lock, so no other bus migrates at
+/// the same time.
+pub(super) fn migrate(c: &mut impl GenericClient) -> Result<()> {
     c.batch_execute(SCHEMA_VERSION_TABLE)?;
     let found = schema_version(c)?;
     if found > MIGRATIONS.len() {
@@ -347,7 +364,7 @@ fn migrate(c: &mut Client) -> Result<()> {
         });
     }
     for (i, step) in MIGRATIONS.iter().enumerate().skip(found) {
-        let mut tx = c.transaction()?;
+        let mut tx = GenericClient::transaction(c)?;
         if !step.postgres.trim().is_empty() {
             tx.batch_execute(step.postgres)?;
         }

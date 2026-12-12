@@ -66,8 +66,7 @@ pub fn now() -> i64 {
 }
 
 impl Store {
-    /// Opens the database `CHAPPE_DB` names: a SQLite file, or PostgreSQL (in progress, #126:
-    /// every storage method is there; TLS, reconnecting and `migrate-db` are not).
+    /// Opens the database `CHAPPE_DB` names: a SQLite file, or PostgreSQL.
     pub fn open_db(db: &Database) -> Result<Store> {
         match db {
             Database::Sqlite(path) => Store::open(path),

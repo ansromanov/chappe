@@ -2,7 +2,8 @@
 //! (as areas move in, see ADR 0004) all the SQL. The rest of the crate talks to it
 //! through the area traits, which are all supertraits of [`Tx`].
 //!
-//! Layout: `sqlite` is the backend; `postgres` the second one (#126; every area is there, TLS, reconnecting and `migrate-db` are not); `fake` is the in-memory fake for tests of the
+//! Layout: `sqlite` is the default backend; `postgres` the second one (#126), and
+//! `migrate_db` copies a SQLite database into it; `fake` is the in-memory fake for tests of the
 //! decision logic; `contract` holds the one test suite that every backend (the fake
 //! included) must pass.
 
@@ -13,6 +14,11 @@ mod error;
 pub mod fake;
 pub mod forge;
 pub mod message;
+#[allow(
+    clippy::disallowed_types,
+    reason = "migrate-db reads SQLite and writes PostgreSQL directly (ADR 0004)"
+)]
+pub mod migrate_db;
 pub mod notification;
 #[allow(clippy::disallowed_types, reason = "the PostgreSQL backend (ADR 0004)")]
 mod postgres;
