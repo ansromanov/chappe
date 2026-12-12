@@ -1,0 +1,75 @@
+# HELP chappe_wake_outcomes_total Reported outcomes of wake requests (woken, deferred, failed, unsupported).
+# TYPE chappe_wake_outcomes_total counter
+chappe_wake_outcomes_total{outcome="woken"} 1
+# HELP chappe_build_info The version of the service; the value is always 1.
+# TYPE chappe_build_info gauge
+chappe_build_info{version="<version>"} 1
+# HELP chappe_messages_total Messages stored, by project, kind and who wrote them (agent, owner or forge).
+# TYPE chappe_messages_total counter
+chappe_messages_total{project="all",kind="announce",source="agent"} 3
+chappe_messages_total{project="demo",kind="announce",source="owner"} 3
+chappe_messages_total{project="demo",kind="answer",source="agent"} 1
+chappe_messages_total{project="demo",kind="ask",source="agent"} 4
+chappe_messages_total{project="demo",kind="notice",source="forge"} 1
+chappe_messages_total{project="demo",kind="owner",source="agent"} 2
+# HELP chappe_rejections_total Messages the rules turned away, by project and reason (secret, hour, asks, duplicate, pair, paused, announce).
+# TYPE chappe_rejections_total counter
+chappe_rejections_total{project="demo",reason="duplicate"} 1
+chappe_rejections_total{project="demo",reason="secret"} 1
+chappe_rejections_total{project="web",reason="secret"} 1
+# HELP chappe_asks_closed_total Asks whose time ran out unanswered, by project.
+# TYPE chappe_asks_closed_total counter
+chappe_asks_closed_total{project="demo"} 1
+# HELP chappe_deliveries Deliveries to sessions now, by state (queued, handed, delivered, expired).
+# TYPE chappe_deliveries gauge
+chappe_deliveries{state="delivered"} 3
+chappe_deliveries{state="expired"} 1
+chappe_deliveries{state="queued"} 9
+# HELP chappe_wakes Wake requests, by state (pending, claimed, done, expired).
+# TYPE chappe_wakes gauge
+chappe_wakes{state="claimed"} 1
+chappe_wakes{state="done"} 1
+chappe_wakes{state="pending"} 1
+# HELP chappe_approvals Approval requests, by state (pending, approved, denied, expired).
+# TYPE chappe_approvals gauge
+chappe_approvals{state="approved"} 1
+chappe_approvals{state="pending"} 1
+# HELP chappe_delivery_seconds Time from a message being stored to its delivery to a session.
+# TYPE chappe_delivery_seconds histogram
+chappe_delivery_seconds_bucket{le="1"} 0
+chappe_delivery_seconds_bucket{le="5"} 0
+chappe_delivery_seconds_bucket{le="15"} 0
+chappe_delivery_seconds_bucket{le="60"} 1
+chappe_delivery_seconds_bucket{le="300"} 3
+chappe_delivery_seconds_bucket{le="900"} 3
+chappe_delivery_seconds_bucket{le="3600"} 3
+chappe_delivery_seconds_bucket{le="14400"} 3
+chappe_delivery_seconds_bucket{le="86400"} 3
+chappe_delivery_seconds_bucket{le="+Inf"} 3
+chappe_delivery_seconds_sum 460
+chappe_delivery_seconds_count 3
+# HELP chappe_answer_seconds Time from an ask to its answer, by project.
+# TYPE chappe_answer_seconds histogram
+chappe_answer_seconds_bucket{project="demo",le="1"} 0
+chappe_answer_seconds_bucket{project="demo",le="5"} 0
+chappe_answer_seconds_bucket{project="demo",le="15"} 0
+chappe_answer_seconds_bucket{project="demo",le="60"} 0
+chappe_answer_seconds_bucket{project="demo",le="300"} 1
+chappe_answer_seconds_bucket{project="demo",le="900"} 1
+chappe_answer_seconds_bucket{project="demo",le="3600"} 1
+chappe_answer_seconds_bucket{project="demo",le="14400"} 1
+chappe_answer_seconds_bucket{project="demo",le="86400"} 1
+chappe_answer_seconds_bucket{project="demo",le="+Inf"} 1
+chappe_answer_seconds_sum{project="demo"} 200
+chappe_answer_seconds_count{project="demo"} 1
+# HELP chappe_sessions Sessions that have not ended, by state (active, idle) and tool.
+# TYPE chappe_sessions gauge
+chappe_sessions{state="active",tool="claude"} 1
+chappe_sessions{state="idle",tool="claude"} 1
+chappe_sessions{state="idle",tool="codex"} 1
+# HELP chappe_database_size_bytes Size of the database in bytes.
+# TYPE chappe_database_size_bytes gauge
+chappe_database_size_bytes <size>
+# HELP chappe_database_schema_version The schema version of the database.
+# TYPE chappe_database_schema_version gauge
+chappe_database_schema_version 23
