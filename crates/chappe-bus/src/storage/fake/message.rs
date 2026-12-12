@@ -3,10 +3,10 @@
 use super::{Fake, FakeNote, FakeTopic, FakeTx, State};
 use crate::chat::{AskInfo, Message, TopicInfo};
 use crate::message::{GENERAL, Kind, OWNER};
-use crate::messaging::{CLOSE_ASKS_WITHIN, HAND_LEASE, QUEUE_TTL, closed_ask_note};
+use crate::messaging::{CLOSE_ASKS_WITHIN, HAND_LEASE, QUEUE_TTL, ThreadState, closed_ask_note};
 use crate::storage::{
     AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord, QueuedMessage,
-    Rejection, StewardFacts, StewardNotice, TopicFacts,
+    Rejection, SentCounts, StewardFacts, StewardNotice, TopicFacts,
 };
 use crate::store::Result;
 
@@ -409,7 +409,8 @@ macro_rules! message_over_state {
                         .filter(|m| {
                             m.project == project
                                 && m.topic == topic
-                                && !st.archived.contains(&m.reply_to.unwrap_or(m.id))
+                                && send::thread_state(st, m.reply_to.unwrap_or(m.id))
+                                    != ThreadState::Archived
                         })
                         .collect();
                     let skip = found.len().saturating_sub(limit);
@@ -566,6 +567,39 @@ macro_rules! message_over_state {
             fn answered_asks(&self, since: i64) -> Result<Vec<AnsweredAsk>> {
                 Ok(self.with(|st| send::answered_asks(st, since)))
             }
+
+            fn answer_times(&self, since: i64) -> Result<Vec<Option<i64>>> {
+                Ok(self.with(|st| send::answer_times(st, since)))
+            }
+
+            fn sent_counts(&self, since: i64) -> Result<Vec<SentCounts>> {
+                Ok(self.with(|st| send::sent_counts(st, since)))
+            }
+
+            fn rejection_counts(&self, since: i64) -> Result<Vec<(String, i64)>> {
+                Ok(self.with(|st| send::rejection_counts(st, since)))
+            }
+
+            fn dm_messages(&self, handle: &str, limit: usize) -> Result<Vec<Message>> {
+                Ok(self.with(|st| send::dm_messages(st, handle, limit)))
+            }
+
+            fn thread_root(&self, id: i64) -> Result<Option<i64>> {
+                Ok(self.with(|st| send::thread_root(st, id)))
+            }
+
+            fn thread_state(&self, root: i64) -> Result<ThreadState> {
+                Ok(self.with(|st| send::thread_state(st, root)))
+            }
+
+            fn thread_messages(&self, root: i64, limit: usize) -> Result<Vec<Message>> {
+                Ok(self.with(|st| send::thread_messages(st, root, limit)))
+            }
+
+            fn set_thread_state(&self, root: i64, state: ThreadState, _now: i64) -> Result<()> {
+                self.with(|st| send::set_thread_state(st, root, state));
+                Ok(())
+            }
         }
     };
 }
@@ -623,6 +657,6 @@ impl Fake {
 
     /// Archives the thread that starts with message `root`.
     pub(crate) fn archive_thread(&self, root: i64) {
-        self.with(|st| st.archived.insert(root));
+        self.with(|st| st.threads.insert(root, ThreadState::Archived));
     }
 }

@@ -243,3 +243,38 @@ mod over_the_fake {
         assert_eq!(f.queued("dev-1").unwrap().len(), 1, "told once");
     }
 }
+
+mod decide {
+    //! The owner's decision on a request, without a database.
+
+    use super::super::decision;
+    use super::*;
+
+    fn approval(state: ApprovalState) -> Approval {
+        Approval {
+            id: 7,
+            handle: "dev-1".into(),
+            project: "demo".into(),
+            action: "merge".into(),
+            target: "acme/app#7".into(),
+            head: None,
+            state,
+            created_at: T0,
+            expires_at: T0 + 60,
+        }
+    }
+
+    #[test]
+    fn a_pending_request_is_approved_or_denied_and_a_decided_one_stays() {
+        let pending = approval(ApprovalState::Pending);
+        assert_eq!(decision(&pending, true), Some(ApprovalState::Approved));
+        assert_eq!(decision(&pending, false), Some(ApprovalState::Denied));
+        for done in [
+            ApprovalState::Approved,
+            ApprovalState::Denied,
+            ApprovalState::Expired,
+        ] {
+            assert_eq!(decision(&approval(done), true), None, "{done:?} is final");
+        }
+    }
+}

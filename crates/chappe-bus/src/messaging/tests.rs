@@ -1549,7 +1549,7 @@ fn an_ask_asked_before_the_pause_can_still_be_answered() {
 }
 
 mod decide {
-    //! The pure decisions of sending, and sending against the fake.
+    //! The pure decisions of sending and the noise numbers, and sending against the fake.
 
     use super::super::*;
     use crate::registry::NewSession;
@@ -1602,6 +1602,60 @@ mod decide {
         for kind in [Kind::Announce, Kind::Notice, Kind::Owner, Kind::Approve] {
             assert!(!wakes_receiver(kind, true), "{kind:?}");
         }
+    }
+
+    #[test]
+    fn the_noise_numbers_join_what_was_sent_refused_and_done_in_the_forge() {
+        let sent = vec![SentCounts {
+            project: "demo".into(),
+            sent: 5,
+            asks: 2,
+            answered: 1,
+        }];
+        let rejected = vec![("demo".to_string(), 3), ("core".to_string(), 1)];
+        let forge = HashMap::from([("ops".to_string(), (2, 4))]);
+        let c = counters_of(sent, rejected, forge);
+        assert_eq!(
+            c["demo"],
+            Counters {
+                sent: 5,
+                asks: 2,
+                answered: 1,
+                rejected: 3,
+                ..Counters::default()
+            }
+        );
+        assert_eq!(
+            c["core"],
+            Counters {
+                rejected: 1,
+                ..Counters::default()
+            }
+        );
+        assert_eq!(
+            c["ops"],
+            Counters {
+                merged: 2,
+                wakes: 4,
+                ..Counters::default()
+            }
+        );
+    }
+
+    #[test]
+    fn answer_stats_count_asks_and_the_time_to_answer() {
+        let stats = answer_stats_of(vec![Some(30), None, Some(-5), Some(90), Some(60)]);
+        assert_eq!(
+            stats,
+            AnswerStats {
+                asks: 5,
+                answered: 4,
+                median_secs: Some(30),
+                p90_secs: Some(90)
+            },
+            "a negative time counts as none"
+        );
+        assert_eq!(answer_stats_of(vec![]), AnswerStats::default());
     }
 
     fn agent() -> Agent {

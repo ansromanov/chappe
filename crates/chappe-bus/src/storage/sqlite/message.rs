@@ -7,10 +7,10 @@ use rusqlite::{Connection, OptionalExtension, Row, ToSql, params};
 use super::OnConn;
 use crate::chat::{AskInfo, Message, TopicInfo};
 use crate::message::{GENERAL, Kind};
-use crate::messaging::{CLOSE_ASKS_WITHIN, HAND_LEASE, QUEUE_TTL, closed_ask_note};
+use crate::messaging::{CLOSE_ASKS_WITHIN, HAND_LEASE, QUEUE_TTL, ThreadState, closed_ask_note};
 use crate::storage::{
     AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord, QueuedMessage,
-    Rejection, StewardFacts, StewardNotice, TopicFacts,
+    Rejection, SentCounts, StewardFacts, StewardNotice, TopicFacts,
 };
 use crate::store::Result;
 
@@ -179,9 +179,8 @@ fn message_place(conn: &Connection, id: i64) -> rusqlite::Result<Option<(String,
 }
 
 /// The last `limit` messages that match `cond` (SQL on `messages`, with `?1...` for `args`),
-/// oldest first. Transitional as a free condition: the callers that still pass one
-/// (direct messages, threads) get their own methods when they move.
-pub(crate) fn messages_where(
+/// oldest first.
+fn messages_where(
     conn: &Connection,
     cond: &str,
     args: &[&dyn ToSql],
@@ -561,5 +560,29 @@ impl<T: OnConn> MessageStore for T {
     }
     fn answered_asks(&self, since: i64) -> Result<Vec<AnsweredAsk>> {
         self.on(|c| send::answered_asks(c, since))
+    }
+    fn answer_times(&self, since: i64) -> Result<Vec<Option<i64>>> {
+        self.on(|c| send::answer_times(c, since))
+    }
+    fn sent_counts(&self, since: i64) -> Result<Vec<SentCounts>> {
+        self.on(|c| send::sent_counts(c, since))
+    }
+    fn rejection_counts(&self, since: i64) -> Result<Vec<(String, i64)>> {
+        self.on(|c| send::rejection_counts(c, since))
+    }
+    fn dm_messages(&self, handle: &str, limit: usize) -> Result<Vec<Message>> {
+        self.on(|c| send::dm_messages(c, handle, limit))
+    }
+    fn thread_root(&self, id: i64) -> Result<Option<i64>> {
+        self.on(|c| send::thread_root(c, id))
+    }
+    fn thread_state(&self, root: i64) -> Result<ThreadState> {
+        self.on(|c| send::thread_state(c, root))
+    }
+    fn thread_messages(&self, root: i64, limit: usize) -> Result<Vec<Message>> {
+        self.on(|c| send::thread_messages(c, root, limit))
+    }
+    fn set_thread_state(&self, root: i64, state: ThreadState, now: i64) -> Result<()> {
+        self.on(|c| send::set_thread_state(c, root, state, now))
     }
 }

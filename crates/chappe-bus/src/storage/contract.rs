@@ -64,5 +64,6 @@ mod approval;
 mod message;
 mod message_queue;
 mod message_send;
+mod message_threads;
 mod registry;
 mod wake;

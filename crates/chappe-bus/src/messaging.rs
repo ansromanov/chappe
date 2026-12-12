@@ -20,7 +20,7 @@ use crate::message::{
 use crate::registry::{Filter, Session, SessionError, State, owned_in};
 use crate::storage::{
     AnsweredAsk, ApprovalCounts, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord,
-    Rejection, StewardFacts, StewardNotice, Tx,
+    Rejection, SentCounts, StewardFacts, StewardNotice, Tx,
 };
 use crate::store::{Agent, Store, StoreError};
 use crate::wakes::{WakeOutcome, decide_wake_in, expire_wakes_in};
@@ -301,6 +301,41 @@ fn wakes_receiver(kind: Kind, ask_waits: bool) -> bool {
     }
 }
 
+/// The noise numbers per project from what was sent, what was refused and the forge's
+/// activity (merged, wakes) by project.
+fn counters_of(
+    sent: Vec<SentCounts>,
+    rejected: Vec<(String, i64)>,
+    forge: HashMap<String, (i64, i64)>,
+) -> HashMap<String, Counters> {
+    let mut out: HashMap<String, Counters> = HashMap::new();
+    for s in sent {
+        let c = out.entry(s.project).or_default();
+        (c.sent, c.asks, c.answered) = (s.sent, s.asks, s.answered);
+    }
+    for (project, rejected) in rejected {
+        out.entry(project).or_default().rejected = rejected;
+    }
+    for (project, (merged, wakes)) in forge {
+        let c = out.entry(project).or_default();
+        (c.merged, c.wakes) = (merged, wakes);
+    }
+    out
+}
+
+/// How the asks were answered, from the seconds each took to its answer (none: unanswered).
+fn answer_stats_of(times: Vec<Option<i64>>) -> AnswerStats {
+    let asks = times.len() as i64;
+    let mut taken: Vec<i64> = times.into_iter().flatten().map(|s| s.max(0)).collect();
+    taken.sort_unstable();
+    AnswerStats {
+        asks,
+        answered: taken.len() as i64,
+        median_secs: percentile(&taken, 50),
+        p90_secs: percentile(&taken, 90),
+    }
+}
+
 /// Sends a message in `tx`: read, decide, apply. See [`Store::send`].
 fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Result<Sent> {
     let me = owned_in(tx, agent, &o.handle)??;
@@ -493,66 +528,17 @@ impl Store {
     /// How the asks of the last day were answered: how many, which share, and how
     /// long the answers took.
     pub fn answer_stats(&self, now: i64) -> Result<AnswerStats> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT (SELECT MIN(a.created_at) FROM messages a WHERE a.answers = m.id) - m.created_at
-             FROM messages m WHERE m.kind = 'ask' AND m.from_project IS NOT NULL AND m.created_at > ?1",
-        )?;
-        let rows = stmt.query_map([now - DAY], |r| r.get::<_, Option<i64>>(0))?;
-        let mut taken: Vec<i64> = Vec::new();
-        let mut asks = 0;
-        for row in rows {
-            asks += 1;
-            if let Some(secs) = row? {
-                taken.push(secs.max(0));
-            }
-        }
-        taken.sort_unstable();
-        Ok(AnswerStats {
-            asks,
-            answered: taken.len() as i64,
-            median_secs: percentile(&taken, 50),
-            p90_secs: percentile(&taken, 90),
-        })
+        Ok(answer_stats_of(self.messages().answer_times(now - DAY)?))
     }
 
     /// The noise numbers per project over the last day, by the sender's project.
     pub fn counters(&self, now: i64) -> Result<HashMap<String, Counters>> {
-        let conn = self.conn();
         let since = now - DAY;
-        let mut out: HashMap<String, Counters> = HashMap::new();
-        let mut stmt = conn.prepare(
-            "SELECT m.from_project, COUNT(*), SUM(m.kind = 'ask'),
-                    SUM(m.kind = 'ask' AND EXISTS (SELECT 1 FROM messages a WHERE a.answers = m.id))
-             FROM messages m WHERE m.from_project IS NOT NULL AND m.created_at > ?1 GROUP BY m.from_project",
-        )?;
-        let rows = stmt.query_map([since], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, i64>(3)?,
-            ))
-        })?;
-        for row in rows {
-            let (project, sent, asks, answered) = row?;
-            let c = out.entry(project).or_default();
-            (c.sent, c.asks, c.answered) = (sent, asks, answered);
-        }
-        let mut stmt = conn
-            .prepare("SELECT project, COUNT(*) FROM rejections WHERE at > ?1 GROUP BY project")?;
-        let rows = stmt.query_map([since], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-        })?;
-        for row in rows {
-            let (project, rejected) = row?;
-            out.entry(project).or_default().rejected = rejected;
-        }
-        for (project, (merged, wakes)) in crate::forge::activity_counts(&conn, now)? {
-            let c = out.entry(project).or_default();
-            (c.merged, c.wakes) = (merged, wakes);
-        }
-        Ok(out)
+        let sent = self.messages().sent_counts(since)?;
+        let rejected = self.messages().rejection_counts(since)?;
+        // The forge is an area of its own, still on the connection.
+        let forge = crate::forge::activity_counts(&self.conn(), now)?;
+        Ok(counters_of(sent, rejected, forge))
     }
 }
 

@@ -5,6 +5,7 @@
 
 use crate::chat::{Message, TopicInfo};
 use crate::message::Kind;
+use crate::messaging::ThreadState;
 use crate::store::Result;
 
 /// A message waiting in a session's queue, with what a wake decides on and hands over.
@@ -101,7 +102,7 @@ pub struct AskRecord {
     pub answered: bool,
 }
 
-/// What the budgets of a new message count (see `budget_refusal` in `messaging/route.rs`).
+/// What the budgets of a new message count (see `messaging::budget_refusal`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BudgetQuery<'a> {
     pub sender: &'a str,
@@ -174,6 +175,16 @@ pub struct AnsweredAsk {
     pub id: i64,
     pub question: String,
     pub answer: String,
+}
+
+/// The messages of agents of one project (by the sender's project) since a time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentCounts {
+    pub project: String,
+    pub sent: i64,
+    pub asks: i64,
+    /// Of the asks, those that have an answer.
+    pub answered: i64,
 }
 
 /// Projects, topics, messages, deliveries and notes. A method called outside
@@ -265,6 +276,23 @@ pub trait MessageStore {
     ) -> Result<()>;
     /// Asks sent after `since` that have an answer, newest first, at most 300.
     fn answered_asks(&self, since: i64) -> Result<Vec<AnsweredAsk>>;
+    /// For each ask of an agent sent after `since`: seconds to its first answer, or none.
+    fn answer_times(&self, since: i64) -> Result<Vec<Option<i64>>>;
+    /// The messages of agents after `since`, by the sender's project.
+    fn sent_counts(&self, since: i64) -> Result<Vec<SentCounts>>;
+    /// The refused messages after `since`, by the sender's project.
+    fn rejection_counts(&self, since: i64) -> Result<Vec<(String, i64)>>;
+    /// The last `limit` messages between the owner and the session, oldest first.
+    fn dm_messages(&self, handle: &str, limit: usize) -> Result<Vec<Message>>;
+    /// The first message of the thread that holds message `id`.
+    fn thread_root(&self, id: i64) -> Result<Option<i64>>;
+    /// The state of the thread that starts with `root`.
+    fn thread_state(&self, root: i64) -> Result<ThreadState>;
+    /// The last `limit` messages of the thread that starts with `root` (the root and the
+    /// replies to it), oldest first.
+    fn thread_messages(&self, root: i64, limit: usize) -> Result<Vec<Message>>;
+    /// Sets the state of the thread that starts with `root`.
+    fn set_thread_state(&self, root: i64, state: ThreadState, now: i64) -> Result<()>;
 }
 
 /// The methods of [`MessageStore`]; the contract suite checks each has a test.
@@ -300,4 +328,12 @@ pub(crate) const METHODS: &[&str] = &[
     "steward_facts",
     "record_steward_notice",
     "answered_asks",
+    "answer_times",
+    "sent_counts",
+    "rejection_counts",
+    "dm_messages",
+    "thread_root",
+    "thread_state",
+    "thread_messages",
+    "set_thread_state",
 ];

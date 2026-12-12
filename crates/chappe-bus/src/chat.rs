@@ -10,7 +10,7 @@
 use crate::message::GENERAL;
 use crate::message::{Kind, clean_about, clean_text, clean_topic_name};
 use crate::registry::{Filter, State};
-use crate::storage::{NewRecord, TopicFacts, sqlite_message};
+use crate::storage::{NewRecord, TopicFacts};
 use crate::store::{Result, Store, StoreError, now};
 
 /// Topics a session may create in a day (the owner is not limited).
@@ -294,23 +294,6 @@ impl Store {
         limit: usize,
     ) -> Result<Vec<Message>> {
         self.messages().recent_messages(project, topic, limit)
-    }
-
-    /// The last `limit` messages that match `cond` (SQL on `messages`, with `?1...` for `args`),
-    /// oldest first. Transitional: direct messages and threads get their own
-    /// [`MessageStore`] methods when they move.
-    pub(crate) fn messages_where(
-        &self,
-        cond: &str,
-        args: &[&dyn rusqlite::ToSql],
-        limit: usize,
-    ) -> Result<Vec<Message>> {
-        Ok(sqlite_message::messages_where(
-            &self.conn(),
-            cond,
-            args,
-            limit,
-        )?)
     }
 
     /// An owner's announcement in the general topic, for tests of other modules.

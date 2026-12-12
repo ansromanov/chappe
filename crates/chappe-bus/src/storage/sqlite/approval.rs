@@ -1,7 +1,7 @@
 //! The SQL of the approval area. One blanket impl over [`OnConn`] exposes it as
 //! [`ApprovalStore`] for both `Sqlite` and `SqliteTx`.
 
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::OnConn;
 use crate::messaging::{Approval, ApprovalState};
@@ -9,10 +9,9 @@ use crate::storage::{ApprovalCounts, ApprovalStore, NewApproval};
 use crate::store::Result;
 
 /// The columns [`row`] reads, in its order.
-pub(crate) const COLUMNS: &str =
-    "id, handle, project, action, target, ref, state, created_at, expires_at";
+const COLUMNS: &str = "id, handle, project, action, target, ref, state, created_at, expires_at";
 
-pub(crate) fn row(r: &Row<'_>) -> rusqlite::Result<Approval> {
+fn row(r: &Row<'_>) -> rusqlite::Result<Approval> {
     Ok(Approval {
         id: r.get(0)?,
         handle: r.get(1)?,
@@ -82,6 +81,22 @@ fn add_approval(conn: &Connection, n: &NewApproval<'_>) -> rusqlite::Result<()> 
     Ok(())
 }
 
+fn approval(conn: &Connection, id: i64) -> rusqlite::Result<Option<Approval>> {
+    conn.query_row(
+        &format!("SELECT {COLUMNS} FROM approvals WHERE id = ?1"),
+        [id],
+        row,
+    )
+    .optional()
+}
+
+fn pending_approvals(conn: &Connection) -> rusqlite::Result<Vec<Approval>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM approvals WHERE state = 'pending' ORDER BY id"
+    ))?;
+    stmt.query_map([], row)?.collect()
+}
+
 impl<T: OnConn> ApprovalStore for T {
     fn due_approvals(&self, now: i64) -> Result<Vec<Approval>> {
         self.on(|c| due_approvals(c, now))
@@ -94,5 +109,11 @@ impl<T: OnConn> ApprovalStore for T {
     }
     fn add_approval(&self, new: &NewApproval<'_>) -> Result<()> {
         self.on(|c| add_approval(c, new))
+    }
+    fn approval(&self, id: i64) -> Result<Option<Approval>> {
+        self.on(|c| approval(c, id))
+    }
+    fn pending_approvals(&self) -> Result<Vec<Approval>> {
+        self.on(pending_approvals)
     }
 }

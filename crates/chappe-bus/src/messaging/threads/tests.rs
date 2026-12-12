@@ -129,3 +129,53 @@ fn an_archived_thread_leaves_the_feed_and_comes_back_when_opened() {
     s.set_thread_state(root, ThreadState::Open, T0 + 2).unwrap();
     assert_eq!(ids(&s), [root, other, reply]);
 }
+
+mod decide {
+    //! The pure parts: a thread from its messages, and who a reply goes to.
+
+    use super::*;
+
+    fn message(id: i64, sender: &str, reply_to: Option<i64>) -> Message {
+        Message {
+            id,
+            project: "demo".into(),
+            topic: "audio".into(),
+            sender: sender.into(),
+            sender_name: None,
+            kind: Kind::Announce,
+            text: "x".into(),
+            created_at: T0,
+            target: None,
+            ask: None,
+            answers: None,
+            reply_to,
+        }
+    }
+
+    #[test]
+    fn a_thread_is_its_root_and_the_replies() {
+        let all = vec![message(3, "dev-1", None), message(5, OWNER, Some(3))];
+        let t = thread_of(3, all.clone(), ThreadState::Closed).unwrap();
+        assert_eq!(
+            (t.root.id, t.replies.len(), t.state),
+            (3, 1, ThreadState::Closed)
+        );
+        assert!(
+            thread_of(4, all, ThreadState::Open).is_none(),
+            "the root is not there"
+        );
+        assert!(thread_of(3, vec![], ThreadState::Open).is_none());
+    }
+
+    #[test]
+    fn a_reply_goes_to_the_author_of_an_open_thread() {
+        let open = thread_of(3, vec![message(3, "dev-1", None)], ThreadState::Open).unwrap();
+        assert_eq!(reply_target(&open).unwrap(), ("dev-1", "demo", "audio", 3));
+        let closed = Thread {
+            state: ThreadState::Archived,
+            ..open
+        };
+        let err = reply_target(&closed).unwrap_err().to_string();
+        assert_eq!(err, "the thread of #3 is archived: open it to reply");
+    }
+}

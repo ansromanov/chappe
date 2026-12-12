@@ -1,10 +1,13 @@
 //! The fake's sending: what routing and the budgets read, rejections and the steward's
-//! notices.
+//! notices, the noise numbers, and the threads and direct messages of the owner.
 
-use super::{FakeMessage, State};
+use super::{FakeMessage, State, page_message};
+use crate::chat::Message;
 use crate::message::{Kind, OWNER};
+use crate::messaging::ThreadState;
 use crate::storage::{
-    AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, Rejection, StewardFacts, StewardNotice,
+    AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, Rejection, SentCounts, StewardFacts,
+    StewardNotice,
 };
 
 /// Whether the message is stored as `kind` (an approval request is stored as a message to
@@ -158,4 +161,99 @@ pub(super) fn answered_asks(st: &State, since: i64) -> Vec<AnsweredAsk> {
         })
         .take(300)
         .collect()
+}
+
+/// The asks of agents sent after `since`.
+fn asks_of_agents(st: &State, since: i64) -> impl Iterator<Item = &FakeMessage> {
+    st.messages.values().filter(move |m| {
+        stored_as(m, Kind::Ask) && m.from_project.is_some() && m.created_at > since
+    })
+}
+
+pub(super) fn answer_times(st: &State, since: i64) -> Vec<Option<i64>> {
+    asks_of_agents(st, since)
+        .map(|q| {
+            st.messages
+                .values()
+                .filter(|a| a.answers == Some(q.id))
+                .map(|a| a.created_at)
+                .min()
+                .map(|at| at - q.created_at)
+        })
+        .collect()
+}
+
+pub(super) fn sent_counts(st: &State, since: i64) -> Vec<SentCounts> {
+    let mut out: Vec<SentCounts> = Vec::new();
+    for m in st.messages.values() {
+        let Some(project) = m.from_project.as_ref().filter(|_| m.created_at > since) else {
+            continue;
+        };
+        let at = match out.iter().position(|c| c.project == *project) {
+            Some(at) => at,
+            None => {
+                out.push(SentCounts {
+                    project: project.clone(),
+                    sent: 0,
+                    asks: 0,
+                    answered: 0,
+                });
+                out.len() - 1
+            }
+        };
+        let ask = stored_as(m, Kind::Ask);
+        out[at].sent += 1;
+        out[at].asks += i64::from(ask);
+        out[at].answered += i64::from(ask && answered(st, m.id));
+    }
+    out.sort_by(|a, b| a.project.cmp(&b.project));
+    out
+}
+
+pub(super) fn rejection_counts(st: &State, since: i64) -> Vec<(String, i64)> {
+    let mut out: Vec<(String, i64)> = Vec::new();
+    for (at, project, _) in &st.rejections {
+        if *at <= since {
+            continue;
+        }
+        match out.iter_mut().find(|(p, _)| p == project) {
+            Some((_, n)) => *n += 1,
+            None => out.push((project.clone(), 1)),
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The last `limit` messages that `which` picks, oldest first, as the page reads them.
+fn last_where(st: &State, limit: usize, which: impl Fn(&FakeMessage) -> bool) -> Vec<Message> {
+    let found: Vec<&FakeMessage> = st.messages.values().filter(|m| which(m)).collect();
+    let skip = found.len().saturating_sub(limit);
+    found[skip..].iter().map(|m| page_message(st, m)).collect()
+}
+
+pub(super) fn dm_messages(st: &State, handle: &str, limit: usize) -> Vec<Message> {
+    last_where(st, limit, |m| {
+        (m.sender == handle && m.target.as_deref() == Some(OWNER))
+            || (m.sender == OWNER && m.to_handle.as_deref() == Some(handle))
+    })
+}
+
+pub(super) fn thread_root(st: &State, id: i64) -> Option<i64> {
+    st.messages.get(&id).map(|m| m.reply_to.unwrap_or(m.id))
+}
+
+pub(super) fn thread_state(st: &State, root: i64) -> ThreadState {
+    st.threads.get(&root).copied().unwrap_or(ThreadState::Open)
+}
+
+pub(super) fn thread_messages(st: &State, root: i64, limit: usize) -> Vec<Message> {
+    last_where(st, limit, |m| m.id == root || m.reply_to == Some(root))
+}
+
+pub(super) fn set_thread_state(st: &mut State, root: i64, state: ThreadState) {
+    match state {
+        ThreadState::Open => st.threads.remove(&root),
+        _ => st.threads.insert(root, state),
+    };
 }
