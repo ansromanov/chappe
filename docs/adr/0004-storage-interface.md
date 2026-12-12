@@ -4,7 +4,7 @@ Status: accepted (2026-12). Issues: [#128](https://github.com/ansromanov/chappe/
 interface, first) and [#126](https://github.com/ansromanov/chappe/issues/126) (PostgreSQL, builds on it).
 #128 is implemented (plan steps 1 to 4, including the guard); #126 is in progress: the
 `storage::postgres` connection, lock, schema and paired migrations are in, and every area, so the
-service starts on PostgreSQL; TLS, reconnecting and `migrate-db` are next.
+service starts on PostgreSQL, with TLS and reconnecting; `migrate-db` is next.
 See [Implementation](#implementation).
 
 ## Context
@@ -126,7 +126,12 @@ behind an interface that has an in-memory fake. This is enforced, not hoped for:
   of `/metrics` are parameters. The database size of `/metrics` is
   `pg_database_size(current_database())`. The contract suite runs on PostgreSQL for every area, and
   so does the golden test of `/metrics` and `/stats`; a test starts the service's routers on
-  PostgreSQL. Still missing: TLS, reconnecting after a dropped connection, and `migrate-db` (step 6).
+  PostgreSQL. TLS is rustls (`tokio-postgres-rustls`, the aws-lc-rs provider already in the
+  workspace, webpki roots or `sslrootcert`), with libpq's `sslmode` meanings (`postgres/tls.rs`).
+  The connection thread connects again after a lost connection, for the next call only, and takes
+  the lock and checks the schema again; jobs of an open transaction are pinned to the connection
+  it began on, so a cut transaction fails rather than going on, or committing, on a new one; a
+  panicking job fails its call only (`postgres/session.rs`). Still missing: `migrate-db` (step 6).
   `storage/engine.rs`: the backend `Store` runs on, chosen by `CHAPPE_DB`.
 - `storage/fake.rs` and `storage/fake/`: the in-memory fake.
 - `storage/contract.rs` and `storage/contract/`: the contract suite, run on SQLite, the fake and PostgreSQL (tests only).

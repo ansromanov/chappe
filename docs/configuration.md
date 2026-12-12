@@ -24,8 +24,6 @@ The service starts on PostgreSQL and every part of its storage is there: the pag
 interface, the forge webhooks, `/metrics` and `/stats`. The same test suite runs on SQLite and on
 PostgreSQL in CI. It is not ready for production use yet; still missing:
 
-- TLS to the database (see below);
-- reconnecting: if the connection to the server drops, the service has to be restarted;
 - `chappe-bus migrate-db`, to move the data of a SQLite file over to PostgreSQL.
 
 Keep using a SQLite path for real data until a release says otherwise.
@@ -34,10 +32,33 @@ What already holds, and stays:
 
 - `CHAPPE_DB=postgres://user@host:5432/dbname` (or `postgresql://`). What the URL leaves out comes from
   the standard `PGHOST`, `PGPORT` (only when the URL names no host), `PGUSER`, `PGPASSWORD`,
-  `PGDATABASE` and `PGSSLMODE` variables; prefer `PGPASSWORD` (from a secret) to a password in the URL.
+  `PGDATABASE`, `PGSSLMODE` and `PGSSLROOTCERT` variables; prefer `PGPASSWORD` (from a secret) to a password in the URL.
   The log names only the host; the URL and the password never appear in a log line or an error.
-- TLS (`sslmode=require`) is refused for now; `sslmode=disable` or the default `prefer` connect
-  without it.
+- TLS (rustls, no OpenSSL), set by `sslmode` in the URL or `PGSSLMODE`, as in libpq:
+  - `disable`: plain text.
+  - `prefer` (the default): TLS when the server offers it, plain text otherwise. The certificate is
+    not checked, so this guards against someone listening, not against someone in the middle.
+  - `require`: TLS or no connection; the certificate is not checked, unless `sslrootcert` names a
+    file, and then it is checked as with `verify-ca`.
+  - `verify-ca`: TLS, and the server's certificate must be signed by a trusted authority; the host
+    name is not checked.
+  - `verify-full`: as `verify-ca`, and the certificate must be for the host connected to. Use this
+    one across a network you do not trust.
+
+  The trusted authorities are the PEM file named by `sslrootcert` in the URL or `PGSSLROOTCERT`,
+  else the built-in Mozilla roots (`sslrootcert=system` says the same). Unlike libpq,
+  `~/.postgresql/root.crt` is not read, and client certificates (`sslcert`, `sslkey`) are not
+  supported.
+- A lost connection (the server restarted, a failover, a network cut, an administrator ending the
+  session): the call that finds it lost fails, and the next call connects again, takes the
+  advisory lock again and checks the schema. Nothing is retried on its own: a write that was cut
+  off is not run twice, and a transaction cut off before its commit is not committed in part. If
+  connecting again fails, calls fail at once until the next attempt: the first again at once, then
+  after half a second, doubling up to five seconds, each attempt bounded by `connect_timeout` (10
+  seconds unless the URL says). If another instance took the lock meanwhile, calls fail with the
+  lock error until it is free again; nothing runs without the lock.
+- A bug that panics inside a database call fails that call only; the service and its connection
+  carry on.
 - One instance per database: the service holds a PostgreSQL advisory lock, and a second one stops at
   start with a clear error.
 - `chappe-bus backup` copies SQLite only; back up PostgreSQL with `pg_dump` or the server's own backups.

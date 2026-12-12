@@ -2,6 +2,7 @@
 //! variables. Nothing here puts the URL or the password into a message: errors say what is
 //! wrong with which part, and the log line names only the host.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use postgres::Config;
@@ -13,9 +14,10 @@ pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The settings for `url`, with what it leaves out taken from `PGHOST`, `PGPORT`, `PGUSER`,
 /// `PGPASSWORD`, `PGDATABASE` and `PGSSLMODE` (read through `env`). A URL that names a host
 /// has a port too (5432 unless it says), so `PGPORT` counts only for a URL without a host.
-/// TLS is refused for now.
+/// The TLS settings the client library does not know are read by [`tls`].
 pub(crate) fn settings(url: &str, env: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
-    let mut config: Config = url.parse().map_err(|e: postgres::Error| {
+    let tls = tls(url, &env)?;
+    let mut config: Config = split_tls(url).0.parse().map_err(|e: postgres::Error| {
         scrub(
             &format!("the URL in CHAPPE_DB does not parse: {e}"),
             &secrets(url, &env),
@@ -52,23 +54,7 @@ pub(crate) fn settings(url: &str, env: impl Fn(&str) -> Option<String>) -> Resul
     {
         config.dbname(&db);
     }
-    if !url.contains("sslmode")
-        && let Some(mode) = env("PGSSLMODE")
-    {
-        config.ssl_mode(match mode.trim() {
-            "disable" => SslMode::Disable,
-            "prefer" => SslMode::Prefer,
-            "require" => SslMode::Require,
-            _ => return Err("PGSSLMODE must be disable, prefer or require".into()),
-        });
-    }
-    if !matches!(config.get_ssl_mode(), SslMode::Disable | SslMode::Prefer) {
-        return Err(
-            "TLS to PostgreSQL (sslmode=require) is not supported yet (#126); \
-                    use sslmode=disable or prefer on a trusted network"
-                .into(),
-        );
-    }
+    config.ssl_mode(tls.mode.wire());
     if config.get_connect_timeout().is_none() {
         config.connect_timeout(CONNECT_TIMEOUT);
     }
@@ -76,6 +62,138 @@ pub(crate) fn settings(url: &str, env: impl Fn(&str) -> Option<String>) -> Resul
         config.application_name("chappe-bus");
     }
     Ok(config)
+}
+
+/// `sslmode` as libpq knows it (except `allow`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Plain text.
+    Disable,
+    /// TLS when the server offers it, plain text otherwise; the certificate is not checked.
+    Prefer,
+    /// TLS or no connection; the certificate is checked only with `sslrootcert` (as
+    /// `VerifyCa`).
+    Require,
+    /// TLS, with a certificate signed by a trusted authority, for any name.
+    VerifyCa,
+    /// TLS, with a certificate signed by a trusted authority, for the host connected to.
+    VerifyFull,
+}
+
+impl Mode {
+    fn parse(s: &str) -> Option<Mode> {
+        Some(match s.trim() {
+            "disable" => Mode::Disable,
+            "prefer" => Mode::Prefer,
+            "require" => Mode::Require,
+            "verify-ca" => Mode::VerifyCa,
+            "verify-full" => Mode::VerifyFull,
+            _ => return None,
+        })
+    }
+
+    /// What the client library is told: it knows only whether TLS is tried or required.
+    fn wire(self) -> SslMode {
+        match self {
+            Mode::Disable => SslMode::Disable,
+            Mode::Prefer => SslMode::Prefer,
+            Mode::Require | Mode::VerifyCa | Mode::VerifyFull => SslMode::Require,
+        }
+    }
+}
+
+/// What of the server's certificate is checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Verify {
+    /// Nothing: the connection is encrypted, but anyone in the middle can answer.
+    Nothing,
+    /// That a trusted authority signed it.
+    Chain,
+    /// That a trusted authority signed it, for the host connected to.
+    Full,
+}
+
+/// The TLS settings: the mode and the file of trusted authorities (`sslrootcert`, else the
+/// built-in Mozilla roots).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Tls {
+    pub(crate) mode: Mode,
+    pub(crate) root_cert: Option<PathBuf>,
+}
+
+impl Tls {
+    pub(crate) fn verify(&self) -> Verify {
+        match self.mode {
+            Mode::Disable | Mode::Prefer => Verify::Nothing,
+            Mode::Require if self.root_cert.is_none() => Verify::Nothing,
+            Mode::Require | Mode::VerifyCa => Verify::Chain,
+            Mode::VerifyFull => Verify::Full,
+        }
+    }
+}
+
+const MODES: &str = "disable, prefer, require, verify-ca or verify-full";
+
+/// The TLS settings of `url`: its `sslmode` and `sslrootcert`, else `PGSSLMODE` and
+/// `PGSSLROOTCERT`; `prefer` when nothing says, as in libpq. `sslrootcert=system` means the
+/// built-in roots.
+pub(crate) fn tls(url: &str, env: impl Fn(&str) -> Option<String>) -> Result<Tls, String> {
+    let (_, mode, root_cert) = split_tls(url);
+    let mode = match (mode, env("PGSSLMODE")) {
+        (Some(m), _) => Mode::parse(&m).ok_or(format!("sslmode must be {MODES}"))?,
+        (None, Some(m)) => Mode::parse(&m).ok_or(format!("PGSSLMODE must be {MODES}"))?,
+        (None, None) => Mode::Prefer,
+    };
+    let root_cert = root_cert
+        .or_else(|| env("PGSSLROOTCERT"))
+        .filter(|p| !p.trim().is_empty() && p.trim() != "system")
+        .map(PathBuf::from);
+    Ok(Tls { mode, root_cert })
+}
+
+/// `url` without `sslmode` and `sslrootcert`, which the client library refuses (it knows
+/// fewer modes and no root file), and their values. Both forms: a URL with a query, and
+/// `key=value` words.
+fn split_tls(url: &str) -> (String, Option<String>, Option<String>) {
+    let (mut mode, mut root) = (None, None);
+    let mut take = |key: &str, value: &str| -> bool {
+        match key {
+            "sslmode" => mode = Some(value.to_string()),
+            "sslrootcert" => root = Some(value.to_string()),
+            _ => return false,
+        }
+        true
+    };
+    let rest = if url.contains("://") {
+        match url.split_once('?') {
+            Some((head, query)) => {
+                let kept: Vec<&str> = query
+                    .split('&')
+                    .filter(|p| {
+                        let (k, v) = p.split_once('=').unwrap_or((p, ""));
+                        !take(k, &percent_decode(v))
+                    })
+                    .collect();
+                if kept.is_empty() {
+                    head.to_string()
+                } else {
+                    format!("{head}?{}", kept.join("&"))
+                }
+            }
+            None => url.to_string(),
+        }
+    } else {
+        let mut rest = url.to_string();
+        for word in url.split_whitespace() {
+            if let Some((k, v)) = word.split_once('=')
+                && take(k, v.trim_matches('\''))
+            {
+                rest = rest.replacen(word, "", 1);
+            }
+        }
+        rest
+    };
+    (rest, mode, root)
 }
 
 /// What the log says about the database: "postgres" and the host, never the user, the

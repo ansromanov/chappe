@@ -99,8 +99,13 @@ impl TestDb {
         format!("{}{sep}dbname={}", self.base, self.name)
     }
 
+    /// The TLS settings of the server's URL.
+    pub(in crate::storage) fn tls(&self) -> connect::Tls {
+        connect::tls(&self.base, |k| std::env::var(k).ok()).unwrap()
+    }
+
     pub(in crate::storage) fn open(&self) -> Result<Postgres, StoreError> {
-        Postgres::open_with(self.config(), Vec::new())
+        Postgres::open_with(self.config(), self.tls(), Vec::new())
     }
 
     /// A connection of the test's own, to look at what the backend did.
@@ -186,7 +191,9 @@ fn a_server_error_does_not_show_the_password() {
     let mut c = db.config();
     c.password(secret.as_str())
         .dbname("chappe_no_such_database");
-    let err = Postgres::open_with(c, vec![secret.clone()]).err().unwrap();
+    let err = Postgres::open_with(c, db.tls(), vec![secret.clone()])
+        .err()
+        .unwrap();
     let text = format!("{err} {err:?}");
     assert!(text.contains("cannot connect"), "{text}");
     assert!(!text.contains(&secret), "{text}");
