@@ -128,6 +128,7 @@ jobs:
           helm lint "$chart" --strict
           helm lint "$chart" --strict -f "$chart/ci/full-values.yaml"
           helm lint "$chart" --strict -f "$chart/ci/postgres-values.yaml"
+          helm lint "$chart" --strict -f "$chart/ci/postgres-values.yaml" -f "$chart/ci/postgres-ca-values.yaml"
       - name: Render and validate against the Kubernetes schemas
         run: |
           set -euo pipefail
@@ -138,6 +139,8 @@ jobs:
             helm template t "$chart" -f "$chart/ci/full-values.yaml"
             echo '---'
             helm template t "$chart" -f "$chart/ci/postgres-values.yaml"
+            echo '---'
+            helm template t "$chart" -f "$chart/ci/postgres-values.yaml" -f "$chart/ci/postgres-ca-values.yaml"
           } | docker run --rm -i ghcr.io/yannh/kubeconform:latest -strict -summary -
       - name: The database is SQLite by default and PostgreSQL from a Secret
         run: |
@@ -164,6 +167,22 @@ jobs:
           # One instance either way.
           has 'replicas: 1' "$pg"
           has 'type: Recreate' "$pg"
+          # A CA file for PostgreSQL: only with `database.rootCert`, at a fixed read-only path.
+          pgca=$(helm template t "$chart" -f "$chart/ci/postgres-values.yaml" -f "$chart/ci/postgres-ca-values.yaml")
+          has 'name: db-ca' "$pgca"
+          has 'secretName: chappe-db-ca' "$pgca"
+          has 'mountPath: /etc/chappe/db-ca' "$pgca"
+          has 'name: PGSSLROOTCERT' "$pgca"
+          has 'value: /etc/chappe/db-ca/ca.crt' "$pgca"
+          has 'path: ca.crt' "$pgca"
+          lacks 'db-ca' "$pg"
+          lacks 'PGSSLROOTCERT' "$pg"
+          lacks 'db-ca' "$sqlite"
+          # A CA file without a PostgreSQL URL is an error, not a silent no-op.
+          if err=$(helm template t "$chart" --set database.rootCert.existingSecret=chappe-db-ca 2>&1); then
+            echo "rootCert without database.existingSecret rendered"; exit 1
+          fi
+          has 'database.rootCert.existingSecret needs database.existingSecret' "$err"
 
   docker:
     name: image builds and runs

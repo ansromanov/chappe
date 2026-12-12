@@ -11,4 +11,6 @@ The owner's page has no sign-in of its own: put authentication on ingress.page.a
 {{- end }}
 {{ if .Values.database.existingSecret }}
 The database is PostgreSQL: the URL is the key `{{ .Values.database.secretKey }}` of the Secret `{{ .Values.database.existingSecret }}`. Use sslmode=verify-full for a database over a network.
+{{- if .Values.database.rootCert.existingSecret }} The CA file is mounted at /etc/chappe/db-ca/ca.crt and PGSSLROOTCERT points to it.
+{{- end }}
 {{- end }}
