@@ -135,6 +135,16 @@ pub trait ForgeStore {
     fn record_digest(&self, project: &str, day: i64) -> Result<()>;
     /// Merged pull requests and wakes (by the session's project) after `since`, by project.
     fn activity_counts(&self, since: i64) -> Result<HashMap<String, (i64, i64)>>;
+    /// Keeps a webhook delivery: what came and how it ended, never what it said. Forgets
+    /// the deliveries kept more than a month before `now`.
+    fn log_webhook(
+        &self,
+        forge: &str,
+        repo: &str,
+        event: &str,
+        outcome: &str,
+        now: i64,
+    ) -> Result<()>;
 }
 
 /// The methods of [`ForgeStore`]; the contract suite checks each has a test.
@@ -156,4 +166,5 @@ pub(crate) const METHODS: &[&str] = &[
     "due_digests",
     "record_digest",
     "activity_counts",
+    "log_webhook",
 ];

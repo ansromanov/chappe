@@ -4,16 +4,15 @@
 //!
 //! Nothing here names a handle: who talks to whom is by tool.
 
-use rusqlite::{Connection, params};
-
 use crate::messaging::percentile;
+use crate::storage::{PeriodFacts, TrafficFacts};
 use crate::store::{Result, Store};
 
 const DAY: i64 = 86_400;
 /// How long the two logs are kept.
 pub(crate) const KEEP_LOGS_SECS: i64 = 30 * DAY;
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MessageCount {
     pub project: String,
     pub kind: String,
@@ -27,7 +26,7 @@ pub struct Latency {
     pub p95: Option<i64>,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TopicCount {
     pub project: String,
     pub topic: String,
@@ -49,7 +48,7 @@ pub struct Period {
     pub topics: Vec<TopicCount>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WebhookHealth {
     pub repo: String,
     pub forge: String,
@@ -58,14 +57,14 @@ pub struct WebhookHealth {
     pub failed: i64,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WakeCount {
     pub machine: String,
     pub outcome: String,
     pub count: i64,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pair {
     pub from: String,
     pub to: String,
@@ -91,127 +90,57 @@ fn latency(mut taken: Vec<i64>) -> Latency {
     }
 }
 
-fn period(conn: &Connection, now: i64, window: i64) -> rusqlite::Result<Period> {
-    let since = now - window;
-    let mut p = Period::default();
-    let mut stmt = conn.prepare(
-        "SELECT project, kind, COUNT(*) FROM messages WHERE created_at > ?1
-         GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2",
-    )?;
-    p.messages = stmt
-        .query_map([since], |r| {
-            Ok(MessageCount {
-                project: r.get(0)?,
-                kind: r.get(1)?,
-                count: r.get(2)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let durations = |sql: &str| -> rusqlite::Result<Vec<i64>> {
-        conn.prepare(sql)?
-            .query_map([since], |r| r.get::<_, i64>(0))?
-            .collect()
-    };
-    p.deliveries = latency(durations(
-        "SELECT MAX(0, d.delivered_at - m.created_at) FROM deliveries d
-         JOIN messages m ON m.id = d.message_id
-         WHERE d.state = 'delivered' AND d.delivered_at IS NOT NULL AND d.delivered_at > ?1",
-    )?);
-    p.answers = latency(durations(
-        "SELECT MAX(0, a.created_at - m.created_at) FROM messages a
-         JOIN messages m ON m.id = a.answers WHERE a.created_at > ?1",
-    )?);
-    (p.asks, p.answered, p.expired) = conn.query_row(
-        "SELECT COUNT(*),
-                COALESCE(SUM(EXISTS (SELECT 1 FROM messages a WHERE a.answers = m.id)), 0),
-                COALESCE(SUM(m.reply_by < ?2 AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.answers = m.id)), 0)
-         FROM messages m WHERE m.kind = 'ask' AND m.created_at > ?1",
-        params![since, now],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
-    p.rejections = conn
-        .prepare(
-            "SELECT reason, COUNT(*) FROM rejections WHERE at > ?1 GROUP BY 1 ORDER BY 2 DESC, 1",
-        )?
-        .query_map([since], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    p.topics = conn
-        .prepare(
-            "SELECT project, topic, COUNT(*) FROM messages WHERE created_at > ?1
-             GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2 LIMIT 10",
-        )?
-        .query_map([since], |r| {
-            Ok(TopicCount {
-                project: r.get(0)?,
-                topic: r.get(1)?,
-                count: r.get(2)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(p)
+/// The numbers of one window, ordered for the page: the most first, then by name; the ten
+/// busiest topics.
+fn period(f: PeriodFacts) -> Period {
+    let mut messages = f.messages;
+    messages.sort_by(|a, b| (b.count, &a.project, &a.kind).cmp(&(a.count, &b.project, &b.kind)));
+    let mut rejections = f.rejections;
+    rejections.sort_by(|a, b| (b.1, &a.0).cmp(&(a.1, &b.0)));
+    let mut topics = f.topics;
+    topics.sort_by(|a, b| (b.count, &a.project, &a.topic).cmp(&(a.count, &b.project, &b.topic)));
+    topics.truncate(10);
+    Period {
+        messages,
+        deliveries: latency(f.delivery_times),
+        answers: latency(f.answer_times),
+        asks: f.asks,
+        answered: f.answered,
+        expired: f.expired,
+        rejections,
+        topics,
+    }
 }
 
-fn read(conn: &Connection, now: i64) -> rusqlite::Result<Stats> {
-    let since = now - 7 * DAY;
-    let webhooks = conn
-        .prepare(
-            "SELECT repo, forge, MAX(at),
-                    SUM(outcome IN ('accepted', 'ignored')), SUM(outcome NOT IN ('accepted', 'ignored'))
-             FROM webhook_log WHERE at > ?1 GROUP BY repo, forge ORDER BY repo, forge",
-        )?
-        .query_map([since], |r| {
-            Ok(WebhookHealth {
-                repo: r.get(0)?,
-                forge: r.get(1)?,
-                last_at: r.get(2)?,
-                ok: r.get(3)?,
-                failed: r.get(4)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let wakes = conn
-        .prepare(
-            "SELECT machine, outcome, COUNT(*) FROM wake_log WHERE at > ?1
-             GROUP BY 1, 2 ORDER BY 1, 3 DESC, 2",
-        )?
-        .query_map([since], |r| {
-            Ok(WakeCount {
-                machine: r.get(0)?,
-                outcome: r.get(1)?,
-                count: r.get(2)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let pairs = conn
-        .prepare(
-            "SELECT CASE WHEN m.sender IN ('owner', 'forge') THEN m.sender ELSE COALESCE(s.tool, '?') END,
-                    COALESCE(r.tool, '?'), COUNT(*)
-             FROM messages m
-             LEFT JOIN sessions s ON s.handle = m.sender
-             LEFT JOIN sessions r ON r.handle = m.to_handle
-             WHERE m.created_at > ?1 AND m.to_handle IS NOT NULL
-             GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2",
-        )?
-        .query_map([since], |r| {
-            Ok(Pair {
-                from: r.get(0)?,
-                to: r.get(1)?,
-                count: r.get(2)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(Stats {
-        today: period(conn, now, DAY)?,
-        week: period(conn, now, 7 * DAY)?,
+/// The whole page: the two windows, and the logs and pairs ordered for it.
+fn shape(today: PeriodFacts, week: PeriodFacts, traffic: TrafficFacts) -> Stats {
+    let TrafficFacts {
+        mut webhooks,
+        mut wakes,
+        mut pairs,
+    } = traffic;
+    webhooks.sort_by(|a, b| (&a.repo, &a.forge).cmp(&(&b.repo, &b.forge)));
+    wakes.sort_by(|a, b| (&a.machine, b.count, &a.outcome).cmp(&(&b.machine, a.count, &b.outcome)));
+    pairs.sort_by(|a, b| (b.count, &a.from, &a.to).cmp(&(a.count, &b.from, &b.to)));
+    Stats {
+        today: period(today),
+        week: period(week),
         webhooks,
         wakes,
         pairs,
-    })
+    }
 }
 
 impl Store {
     pub fn stats(&self, now: i64) -> Result<Stats> {
-        Ok(read(&self.conn(), now)?)
+        let (today, week, traffic) = self.atomic(|tx| {
+            Ok((
+                tx.period_facts(now - DAY, now)?,
+                tx.period_facts(now - 7 * DAY, now)?,
+                tx.traffic_since(now - 7 * DAY)?,
+            ))
+        })?;
+        Ok(shape(today, week, traffic))
     }
 
     /// Keeps a webhook delivery: what came and how it ended, never what it said. `repo` is `?`
@@ -224,16 +153,7 @@ impl Store {
         outcome: &str,
         now: i64,
     ) -> Result<()> {
-        let conn = self.conn();
-        conn.execute(
-            "DELETE FROM webhook_log WHERE at < ?1",
-            [now - KEEP_LOGS_SECS],
-        )?;
-        conn.execute(
-            "INSERT INTO webhook_log (at, forge, repo, event, outcome) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![now, forge, repo, event, outcome],
-        )?;
-        Ok(())
+        self.forge().log_webhook(forge, repo, event, outcome, now)
     }
 
     /// Keeps the outcome of a wake with the machine that reported it.

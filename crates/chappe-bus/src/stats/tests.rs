@@ -265,3 +265,138 @@ mod page {
         assert!(home.contains(r#"href="/stats""#), "{home}");
     }
 }
+
+mod shape {
+    use super::super::{MessageCount, Pair, TopicCount, WakeCount, WebhookHealth, period, shape};
+    use crate::storage::{PeriodFacts, TrafficFacts};
+
+    fn count(project: &str, kind: &str, count: i64) -> MessageCount {
+        MessageCount {
+            project: project.into(),
+            kind: kind.into(),
+            count,
+        }
+    }
+
+    fn topic(project: &str, topic: &str, count: i64) -> TopicCount {
+        TopicCount {
+            project: project.into(),
+            topic: topic.into(),
+            count,
+        }
+    }
+
+    #[test]
+    fn a_period_is_ordered_by_count_and_name_with_percentiles_and_ten_topics() {
+        let p = period(PeriodFacts {
+            messages: vec![
+                count("b", "ask", 1),
+                count("a", "notice", 3),
+                count("a", "ask", 1),
+            ],
+            delivery_times: vec![30, 10, 20],
+            answer_times: vec![],
+            asks: 4,
+            answered: 2,
+            expired: 1,
+            rejections: vec![("loop".into(), 1), ("secret".into(), 2), ("hour".into(), 1)],
+            topics: (0..12)
+                .map(|i| topic("p", &format!("t{i:02}"), i % 3))
+                .collect(),
+        });
+        assert_eq!(
+            p.messages,
+            [
+                count("a", "notice", 3),
+                count("a", "ask", 1),
+                count("b", "ask", 1)
+            ]
+        );
+        assert_eq!(
+            (p.deliveries.count, p.deliveries.median, p.deliveries.p95),
+            (3, Some(20), Some(30))
+        );
+        assert_eq!((p.answers.count, p.answers.median), (0, None));
+        assert_eq!((p.asks, p.answered, p.expired), (4, 2, 1));
+        assert_eq!(
+            p.rejections,
+            [
+                ("secret".to_string(), 2),
+                ("hour".into(), 1),
+                ("loop".into(), 1)
+            ]
+        );
+        assert_eq!(p.topics.len(), 10, "the busiest ten");
+        assert_eq!(
+            p.topics[..5],
+            [
+                topic("p", "t02", 2),
+                topic("p", "t05", 2),
+                topic("p", "t08", 2),
+                topic("p", "t11", 2),
+                topic("p", "t01", 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_logs_and_pairs_are_ordered_for_the_page() {
+        let wake = |machine: &str, outcome: &str, count| WakeCount {
+            machine: machine.into(),
+            outcome: outcome.into(),
+            count,
+        };
+        let pair = |from: &str, to: &str, count| Pair {
+            from: from.into(),
+            to: to.into(),
+            count,
+        };
+        let hook = |repo: &str, forge: &str| WebhookHealth {
+            repo: repo.into(),
+            forge: forge.into(),
+            last_at: 1,
+            ok: 1,
+            failed: 0,
+        };
+        let st = shape(
+            PeriodFacts::default(),
+            PeriodFacts::default(),
+            TrafficFacts {
+                webhooks: vec![hook("b", "gitea"), hook("a", "github"), hook("a", "gitea")],
+                wakes: vec![
+                    wake("mac", "failed", 1),
+                    wake("box", "woken", 1),
+                    wake("mac", "woken", 4),
+                    wake("mac", "deferred", 1),
+                ],
+                pairs: vec![
+                    pair("owner", "claude", 1),
+                    pair("claude", "codex", 3),
+                    pair("claude", "claude", 1),
+                ],
+            },
+        );
+        assert_eq!(
+            st.webhooks,
+            [hook("a", "gitea"), hook("a", "github"), hook("b", "gitea")]
+        );
+        assert_eq!(
+            st.wakes,
+            [
+                wake("box", "woken", 1),
+                wake("mac", "woken", 4),
+                wake("mac", "deferred", 1),
+                wake("mac", "failed", 1)
+            ],
+            "by machine, then the most frequent outcome"
+        );
+        assert_eq!(
+            st.pairs,
+            [
+                pair("claude", "codex", 3),
+                pair("claude", "claude", 1),
+                pair("owner", "claude", 1)
+            ]
+        );
+    }
+}

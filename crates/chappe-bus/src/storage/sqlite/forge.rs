@@ -20,6 +20,25 @@ fn forget_forge_before(conn: &Connection, h: &ForgeHorizon) -> rusqlite::Result<
     Ok(())
 }
 
+fn log_webhook(
+    conn: &Connection,
+    forge: &str,
+    repo: &str,
+    event: &str,
+    outcome: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM webhook_log WHERE at < ?1",
+        [now - crate::stats::KEEP_LOGS_SECS],
+    )?;
+    conn.execute(
+        "INSERT INTO webhook_log (at, forge, repo, event, outcome) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![now, forge, repo, event, outcome],
+    )?;
+    Ok(())
+}
+
 fn note_delivery(conn: &Connection, id: &str, at: i64) -> rusqlite::Result<bool> {
     let fresh = conn.execute(
         "INSERT OR IGNORE INTO forge_deliveries (id, at) VALUES (?1, ?2)",
@@ -330,5 +349,15 @@ impl<T: OnConn> ForgeStore for T {
     }
     fn activity_counts(&self, since: i64) -> Result<HashMap<String, (i64, i64)>> {
         self.on(|c| activity_counts(c, since))
+    }
+    fn log_webhook(
+        &self,
+        forge: &str,
+        repo: &str,
+        event: &str,
+        outcome: &str,
+        now: i64,
+    ) -> Result<()> {
+        self.in_tx(|c| log_webhook(c, forge, repo, event, outcome, now))
     }
 }

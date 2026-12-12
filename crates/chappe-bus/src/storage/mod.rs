@@ -8,12 +8,14 @@
 
 pub mod activity;
 pub mod approval;
+mod error;
 pub mod fake;
 pub mod forge;
 pub mod message;
 pub mod notification;
 pub mod registry;
 mod sqlite;
+pub mod stats;
 pub mod wake;
 
 #[cfg(test)]
@@ -21,6 +23,7 @@ mod contract;
 
 pub use activity::{ActivityStore, CollisionKey, ReportedEdits};
 pub use approval::{ApprovalCounts, ApprovalStore, NewApproval};
+pub use error::{Result, StoreError};
 pub use forge::{
     DueDigest, ForgeActivity, ForgeHorizon, ForgeStore, LeaseFacts, NewClaim, NewLease,
 };
@@ -32,10 +35,14 @@ pub use notification::{ClosedAsk, NotificationStore, OwnerQuestion, SilentHost, 
 pub use registry::{RegistryStore, StoredToken};
 #[cfg(test)]
 pub(crate) use sqlite::MIGRATIONS;
-/// The SQL of the registry area, for the modules that still query a connection.
-/// Transitional: removed when the last such caller moves behind its trait.
-pub(crate) use sqlite::registry as sqlite_registry;
+/// One session read on a raw connection, for the existing tests that read one so.
+#[cfg(test)]
+pub(crate) use sqlite::registry::session as session_on_conn;
 pub use sqlite::{Sqlite, SqliteTx};
+pub use stats::{
+    Counted, DatabaseFacts, MetricCounts, MetricTimes, PeriodFacts, StatsStore, TimeBuckets,
+    TrafficFacts,
+};
 pub use wake::{ProcessRecord, StoredWake, WaiterSeen, WakeState, WakeStore, WakeUpdate};
 
 /// Everything a transaction can do: a supertrait of the area traits. It grows with
@@ -49,5 +56,6 @@ pub trait Tx:
     + NotificationStore
     + ActivityStore
     + ForgeStore
+    + StatsStore
 {
 }

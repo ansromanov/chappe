@@ -13,7 +13,7 @@ use std::hash::{BuildHasher, Hasher};
 use serde::Deserialize;
 
 use crate::message::looks_like_secret;
-use crate::storage::{Tx, sqlite_registry};
+use crate::storage::Tx;
 use crate::store::{Agent, Result as StoreResult, Store, StoreError};
 
 /// A signal this recent makes a session `active`.
@@ -181,12 +181,6 @@ impl fmt::Display for SessionError {
 }
 
 impl std::error::Error for SessionError {}
-
-impl From<rusqlite::Error> for SessionError {
-    fn from(e: rusqlite::Error) -> Self {
-        SessionError::Store(e.into())
-    }
-}
 
 impl From<StoreError> for SessionError {
     fn from(e: StoreError) -> Self {
@@ -500,23 +494,10 @@ impl Store {
     }
 }
 
-/// Sessions that have not ended (and are not `gone` for want of a process): active
-/// first, then by latest signal.
-/// Transitional: removed when the caller moves behind its storage trait.
-pub(crate) fn live_sessions(
-    conn: &rusqlite::Connection,
-    filter: Filter<'_>,
-    now: i64,
-) -> Result<Vec<Session>> {
-    let mut sessions = sqlite_registry::live_sessions(conn, filter, now)?;
-    sort_sessions(&mut sessions, now);
-    Ok(sessions)
-}
-
 /// One session read on a connection, for the existing tests that call it.
 #[cfg(test)]
 pub(crate) fn load(conn: &rusqlite::Connection, handle: &str) -> rusqlite::Result<Option<Session>> {
-    sqlite_registry::session(conn, handle)
+    crate::storage::session_on_conn(conn, handle)
 }
 
 #[cfg(test)]

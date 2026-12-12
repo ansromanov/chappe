@@ -23,6 +23,8 @@ pub(super) struct ForgeState {
     /// By repository and workflow: red, since.
     main_state: HashMap<(String, String), (bool, i64)>,
     digests: Vec<(String, i64)>,
+    /// Webhook deliveries: when, the forge, the repository, the event and the outcome.
+    pub(super) webhook_log: Vec<(i64, String, String, String, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -362,6 +364,22 @@ macro_rules! forge_over_state {
 
             fn activity_counts(&self, since: i64) -> Result<HashMap<String, (i64, i64)>> {
                 Ok(self.with(|st| activity_counts(st, since)))
+            }
+
+            fn log_webhook(
+                &self,
+                forge: &str,
+                repo: &str,
+                event: &str,
+                outcome: &str,
+                now: i64,
+            ) -> Result<()> {
+                self.with(|st| {
+                    let log = &mut st.forge.webhook_log;
+                    log.retain(|(at, ..)| *at >= now - crate::stats::KEEP_LOGS_SECS);
+                    log.push((now, forge.into(), repo.into(), event.into(), outcome.into()));
+                });
+                Ok(())
             }
         }
     };

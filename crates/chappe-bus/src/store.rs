@@ -4,72 +4,21 @@
 //! One connection behind a mutex. The queries are tiny and the service has
 //! one replica, so a blocking call inside a handler costs microseconds.
 
-use std::fmt;
 use std::path::Path;
+#[cfg(test)]
 use std::sync::MutexGuard;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(test)]
 use rusqlite::Connection;
 
 #[cfg(test)]
 use crate::storage::MIGRATIONS;
 use crate::storage::{ForgeStore, MessageStore, RegistryStore, Sqlite, StoredToken, WakeStore};
-
-use crate::message::Invalid;
+pub use crate::storage::{Result, StoreError};
 
 /// `last_used_at` is refreshed at most this often, so polling does not write.
 const LAST_USED_GRANULARITY_SECS: i64 = 60;
-
-#[derive(Debug)]
-pub enum StoreError {
-    Sqlite(rusqlite::Error),
-    Invalid(Invalid),
-    NoSuchProject,
-    NoSuchTopic,
-    TopicExists,
-    /// Too many topics created lately, or in the project.
-    TopicLimit(&'static str),
-    /// The file was written by a newer version of the service.
-    NewerSchema {
-        found: usize,
-        known: usize,
-    },
-}
-
-impl fmt::Display for StoreError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            StoreError::Sqlite(e) => write!(f, "database error: {e}"),
-            StoreError::Invalid(e) => write!(f, "{e}"),
-            StoreError::NoSuchProject => f.write_str("no such project"),
-            StoreError::NoSuchTopic => f.write_str("no such topic"),
-            StoreError::TopicExists => f.write_str("such a topic already exists"),
-            StoreError::TopicLimit(why) => f.write_str(why),
-            StoreError::NewerSchema { found, known } => {
-                write!(
-                    f,
-                    "database schema v{found} is newer than this build (v{known})"
-                )
-            }
-        }
-    }
-}
-
-impl std::error::Error for StoreError {}
-
-impl From<rusqlite::Error> for StoreError {
-    fn from(e: rusqlite::Error) -> Self {
-        StoreError::Sqlite(e)
-    }
-}
-
-impl From<Invalid> for StoreError {
-    fn from(e: Invalid) -> Self {
-        StoreError::Invalid(e)
-    }
-}
-
-pub type Result<T> = std::result::Result<T, StoreError>;
 
 /// A token as the service keeps it: the hash, never the token.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -163,7 +112,7 @@ impl Store {
         self.steward_tools.iter().any(|t| t == tool)
     }
 
-    /// Sessions and tokens, each call its own transaction. Like `conn()`, it locks the
+    /// Sessions and tokens, each call its own transaction. It locks the
     /// connection: calling it inside `atomic` deadlocks; use the `Tx` the closure gets.
     pub(crate) fn registry(&self) -> &dyn RegistryStore {
         &self.db
@@ -187,8 +136,9 @@ impl Store {
         &self.db
     }
 
-    /// The raw connection. Transitional: each area moves behind a storage trait and
-    /// stops using it; the last such change removes it.
+    /// The raw connection, for the existing tests that seed or read rows directly.
+    /// Production code goes through the storage traits.
+    #[cfg(test)]
     pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
         self.db.conn()
     }

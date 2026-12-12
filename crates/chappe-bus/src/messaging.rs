@@ -147,12 +147,6 @@ impl From<StoreError> for SendError {
     }
 }
 
-impl From<rusqlite::Error> for SendError {
-    fn from(e: rusqlite::Error) -> Self {
-        SendError::Store(e.into())
-    }
-}
-
 pub type Result<T> = std::result::Result<T, SendError>;
 
 fn invalid<T>(why: impl Into<String>) -> Result<T> {
