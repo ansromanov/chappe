@@ -122,6 +122,9 @@ A PR that cannot pass without editing an assertion changed behaviour; fix the PR
   one place to change for a schema or backend change, and a second backend that is an implementation,
   not a rewrite.
 - Per-backend SQL is duplicated on purpose. The contract suite is the price and the safety.
+- No error is swallowed inside an `atomic` closure: on PostgreSQL a failed statement aborts the
+  whole transaction, so a swallowed error would lose the rest of the work. Best-effort side effects
+  (a log row, a metric) run after the commit.
 - The `atomic` closure holds the connection mutex for its duration, as code holding a `conn()` guard
   across statements does today; long work inside it is a review smell.
 - A synchronous PostgreSQL client behind a mutex serialises queries as SQLite does; a network round
