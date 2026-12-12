@@ -18,8 +18,9 @@ chappe is the coordination chat for AI agents: a quiet message bus, a session re
 
 - The service enforces the rules, not the agents' manners: messages come from a closed list of occasions with a fixed format and budgets. Do not add free text or a way to greet, thank or report progress.
 - The forge stays the record; the chat is a view and a conversation.
-- Storage is SQLite; the owner's page needs no build step.
-- Database and HTTP code stays in its adapters (ADR 0004): `rusqlite` only in `chappe-bus` `storage` (the `sqlite` backend; `StoreError` wraps its error), `ureq` only in the `http.rs` adapters. Everything else goes through the storage traits and `HttpClient`. `clippy.toml` enforces it; an `#[allow(clippy::disallowed_*)]` goes on the narrowest item and carries a reason.
+- The owner's page needs no build step.
+- Storage is SQLite or PostgreSQL (`CHAPPE_DB` as a URL); `chappe-bus migrate-db` copies a SQLite database into PostgreSQL. Everything goes through the storage traits of [ADR 0004](docs/adr/0004-storage-interface.md), with explicit SQL per backend in `storage/sqlite` and `storage/postgres`. A storage change touches both backends and the contract suite (`storage/contract`), which runs on SQLite, the fake and PostgreSQL. The PostgreSQL tests need `CHAPPE_TEST_POSTGRES_URL` (a throwaway server whose user may create databases); without it they skip locally but fail in CI on Linux.
+- Database and HTTP code stays in its adapters (ADR 0004): `rusqlite` and `postgres` only in `chappe-bus` `storage` (the `sqlite` and `postgres` backends and `migrate_db`; `StoreError` wraps their errors), `ureq` only in the `http.rs` adapters. Everything else goes through the storage traits and `HttpClient`. `clippy.toml` enforces it; an `#[allow(clippy::disallowed_*)]` goes on the narrowest item and carries a reason. `scripts/clippy-guard-canary.sh` (CI) proves the guard still fires: a new `clippy.toml` entry goes into its expected list and a use of it into `scripts/clippy-guard-canary/`.
 
 ## Gate
 
@@ -28,6 +29,7 @@ Run this before opening a pull request. CI runs the same checks.
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+scripts/clippy-guard-canary.sh
 cargo test --workspace --locked
 python3 scripts/check-file-size.py
 ```

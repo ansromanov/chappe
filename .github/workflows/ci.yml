@@ -59,6 +59,11 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The guard of clippy.toml (ADR 0004) still fires: clippy must reject every disallowed
+      # path in a throwaway copy of the workspace. The checkout is not modified.
+      - name: Clippy guard canary
+        if: matrix.os == 'ubuntu-latest'
+        run: scripts/clippy-guard-canary.sh
       - name: Tests
         run: cargo test --workspace --locked
       - name: install.ps1 against a local release
