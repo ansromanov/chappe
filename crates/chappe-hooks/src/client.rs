@@ -1,6 +1,7 @@
 //! The HTTP client for the bus and the shapes of what it sends and receives.
 
 use super::*;
+use crate::http::{HttpClient, Method, Request, Response, UreqClient};
 
 /// An id that is safe as a file name: letters, digits, `-`, `_`, `.`, no dots first.
 pub(crate) fn safe_name(s: &str) -> bool {
@@ -23,10 +24,13 @@ pub(crate) enum Reply {
     Down(String),
 }
 
+/// The content type `ureq` set for a JSON body.
+const JSON: &str = "application/json; charset=utf-8";
+
 pub(crate) struct Client {
     pub(super) base: String,
     pub(super) token: String,
-    pub(super) agent: ureq::Agent,
+    pub(super) http: Box<dyn HttpClient>,
 }
 
 #[derive(Serialize)]
@@ -213,25 +217,22 @@ impl Client {
 
     /// A client whose requests may take up to `timeout` (a waiting read).
     pub(crate) fn with_timeout(base: &str, token: String, timeout: Duration) -> Client {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(timeout))
-            .http_status_as_error(false)
-            .build()
-            .into();
+        Client::with_http(base, token, Box::new(UreqClient::new(timeout)))
+    }
+
+    pub(crate) fn with_http(base: &str, token: String, http: Box<dyn HttpClient>) -> Client {
         Client {
             base: base.trim_end_matches('/').to_string(),
             token,
-            agent,
+            http,
         }
     }
 
-    fn finish(result: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Reply {
-        let mut response = match result {
+    fn finish(result: Result<Response, String>) -> Reply {
+        let Response { status, body } = match result {
             Ok(r) => r,
-            Err(e) => return Reply::Down(e.to_string()),
+            Err(e) => return Reply::Down(e),
         };
-        let status = response.status().as_u16();
-        let body = response.body_mut().read_to_string().unwrap_or_default();
         match status {
             200..=299 => Reply::Ok(body),
             500..=599 => Reply::Down(format!("the service answered {status}")),
@@ -250,43 +251,40 @@ impl Client {
         }
     }
 
-    fn url(&self, path: &str) -> String {
-        format!("{}{path}", self.base)
+    /// Sends `method` to `path` with the token and, if any, a JSON body.
+    fn send(&self, method: Method, path: &str, body: Option<String>) -> Reply {
+        let mut headers = vec![("Authorization".into(), format!("Bearer {}", self.token))];
+        if body.is_some() {
+            headers.push(("Content-Type".into(), JSON.into()));
+        }
+        Client::finish(self.http.send(&Request {
+            method,
+            url: format!("{}{path}", self.base),
+            headers,
+            body,
+        }))
     }
 
     pub(crate) fn get(&self, path: &str) -> Reply {
-        Client::finish(
-            self.agent
-                .get(self.url(path))
-                .header("Authorization", format!("Bearer {}", self.token))
-                .call(),
-        )
+        self.send(Method::Get, path, None)
     }
 
     pub(crate) fn delete(&self, path: &str) -> Reply {
-        Client::finish(
-            self.agent
-                .delete(self.url(path))
-                .header("Authorization", format!("Bearer {}", self.token))
-                .call(),
-        )
+        self.send(Method::Delete, path, None)
     }
 
     pub(crate) fn post_empty(&self, path: &str) -> Reply {
-        Client::finish(
-            self.agent
-                .post(self.url(path))
-                .header("Authorization", format!("Bearer {}", self.token))
-                .send_empty(),
-        )
+        self.send(Method::Post, path, None)
     }
 
     pub(crate) fn post_json(&self, path: &str, body: &impl Serialize) -> Reply {
-        Client::finish(
-            self.agent
-                .post(self.url(path))
-                .header("Authorization", format!("Bearer {}", self.token))
-                .send_json(body),
-        )
+        // As `ureq`'s `send_json` did: pretty JSON, UTF-8.
+        match serde_json::to_string_pretty(body) {
+            Ok(body) => self.send(Method::Post, path, Some(body)),
+            Err(e) => Reply::Down(e.to_string()),
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;
