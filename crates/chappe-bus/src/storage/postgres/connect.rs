@@ -109,10 +109,13 @@ pub(crate) fn secrets(url: &str, env: &impl Fn(&str) -> Option<String>) -> Vec<S
         && let Some((_, password)) = userinfo.split_once(':')
     {
         out.push(password.to_string());
+        out.push(percent_decode(password));
     }
     for part in url.split(['?', '&', ' ']) {
         if let Some(password) = part.strip_prefix("password=") {
-            out.push(password.trim_matches('\'').to_string());
+            let password = password.trim_matches('\'');
+            out.push(password.to_string());
+            out.push(percent_decode(password));
         }
     }
     out.extend(env("PGPASSWORD"));
@@ -120,6 +123,31 @@ pub(crate) fn secrets(url: &str, env: &impl Fn(&str) -> Option<String>) -> Vec<S
     // The longest first, so that a secret inside another is not left half-replaced.
     out.sort_by_key(|s| std::cmp::Reverse(s.len()));
     out
+}
+
+/// `s` with its `%XX` escapes decoded (an escape that is not valid stays as it is): the form
+/// in which a server may show a password that the URL holds encoded.
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let escaped = (bytes[i] == b'%')
+            .then(|| s.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match escaped {
+            Some(b) => {
+                out.push(b);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// `text` with every secret replaced by `***`.

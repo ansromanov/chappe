@@ -131,6 +131,21 @@ fn secrets_are_scrubbed_from_text() {
 }
 
 #[test]
+fn a_percent_encoded_password_is_scrubbed_in_its_decoded_form_too() {
+    // `%40` is `@`: a server error may show the password decoded.
+    let encoded = format!("{}%40{}", password(), "tail");
+    let decoded = format!("{}@{}", password(), "tail");
+    let url = format!("{}://alice:{encoded}@db.example/bus", "postgres");
+    let found = secrets(&url, &no_env);
+    let clean = scrub(&format!("failed for {decoded} and {encoded}"), &found);
+    assert!(!clean.contains(&decoded), "{clean}");
+    assert!(!clean.contains(&encoded), "{clean}");
+    let param = format!("{}://db.example/bus?password={encoded}", "postgres");
+    let clean = scrub(&format!("failed for {decoded}"), &secrets(&param, &no_env));
+    assert!(!clean.contains(&decoded), "{clean}");
+}
+
+#[test]
 fn a_url_that_does_not_parse_is_not_echoed() {
     let url = url_with_password("db.example:port/bus");
     let err = settings(&url, no_env).unwrap_err();
