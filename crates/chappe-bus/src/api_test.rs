@@ -1105,6 +1105,67 @@ async fn a_notice_to_a_branch_says_whether_a_session_or_the_owner_got_it() {
 }
 
 #[tokio::test]
+async fn a_session_that_reports_another_branch_is_found_on_it() {
+    let (app, state) = app();
+    let me = register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo"}"#).await;
+    let dev = register(
+        &app,
+        TOKEN,
+        r#"{"roles":["dev"],"project":"demo","branch":"main","worktree":"/w/repo"}"#,
+    )
+    .await;
+    let route = |branch: &str, why: &str| {
+        let body = format!(
+            r#"{{"handle":"{me}","kind":"notice","to":"branch:demo/{branch}","what":"the pull request for {branch} changed","why":"{why}"}}"#
+        );
+        let app = &app;
+        async move {
+            let (status, out) = post(app, TOKEN_MAC, "/v1/messages", &body).await;
+            assert_eq!(status, StatusCode::CREATED, "{out}");
+            out
+        }
+    };
+    let listed = |branch: &str| {
+        let uri = format!("/v1/sessions?project=demo&branch={branch}");
+        let app = &app;
+        async move { call(app, api("GET", &uri, Some(TOKEN), None)).await.2 }
+    };
+    let inbox = |fields: &str| format!(r#"{{"handle":"{dev}"{fields}}}"#);
+    let out = route("feat/x", "the checks failed").await;
+    assert!(out.contains(r#""route":"owner""#), "{out}");
+    // The hook reports where the session works now.
+    let (status, _) = post(
+        &app,
+        TOKEN,
+        "/v1/inbox",
+        &inbox(r#","worktree":"/w/feat-x","branch":"feat/x""#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let out = route("feat/x", "a review asks for changes").await;
+    assert!(
+        out.contains(r#""route":"session""#) && out.contains(&dev),
+        "{out}"
+    );
+    assert!(listed("feat/x").await.contains(&dev));
+    assert!(!listed("main").await.contains(&dev));
+    // An ask without a place, or with an empty or bad branch, leaves it where it is.
+    for fields in [
+        "",
+        r#","branch":"""#,
+        r#","branch":"a\nb""#,
+        &format!(r#","branch":"{}""#, "x".repeat(101)),
+    ] {
+        let (status, _) = post(&app, TOKEN, "/v1/inbox", &inbox(fields)).await;
+        assert_eq!(status, StatusCode::OK, "{fields}");
+        assert!(listed("feat/x").await.contains(&dev), "{fields}");
+    }
+    // The worktree moved with it (`/v1/sessions` does not show it).
+    let stored = state.store.session(&dev).unwrap().unwrap();
+    assert_eq!(stored.worktree.as_deref(), Some("/w/feat-x"));
+}
+
+#[tokio::test]
 async fn the_waiter_of_an_idle_session_gets_an_ask_over_http() {
     let (app, _) = app();
     let browser = register(&app, TOKEN, r#"{"roles":["browser"],"project":"demo"}"#).await;
