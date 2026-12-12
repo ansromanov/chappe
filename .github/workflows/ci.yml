@@ -64,8 +64,14 @@ jobs:
       - name: Clippy guard canary
         if: matrix.os == 'ubuntu-latest'
         run: scripts/clippy-guard-canary.sh
+      - name: PostgreSQL with TLS for the handshake test
+        if: matrix.os == 'ubuntu-latest'
+        uses: ./.github/actions/postgres-tls
       - name: Tests
         run: cargo test --workspace --locked
+      - name: Stop PostgreSQL with TLS
+        if: always() && matrix.os == 'ubuntu-latest'
+        run: docker stop chappe-pg-tls
       - name: install.ps1 against a local release
         if: runner.os == 'Windows'
         shell: pwsh

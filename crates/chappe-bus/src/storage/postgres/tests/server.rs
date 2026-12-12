@@ -17,7 +17,7 @@ use crate::store::Store;
 
 /// Whether a missing server is a failure: in CI (`CI` set, as GitHub Actions does) on Linux,
 /// the one platform whose jobs have a PostgreSQL service container.
-fn server_required(linux: bool, ci: Option<&str>) -> bool {
+pub(super) fn server_required(linux: bool, ci: Option<&str>) -> bool {
     linux && ci.is_some_and(|v| !v.is_empty() && v != "false")
 }
 

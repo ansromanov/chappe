@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Starts a throwaway PostgreSQL with TLS on, for the TLS handshake test of chappe-bus, which
-# runs only on a developer's machine (CI's PostgreSQL has no TLS). Needs docker and openssl.
+# Starts a throwaway PostgreSQL with TLS on, for the TLS handshake test of chappe-bus. CI runs
+# it through .github/actions/postgres-tls. Needs docker and openssl.
 #
 #   eval "$(scripts/postgres-tls-test.sh)"
 #   cargo test -p chappe-bus a_tls_server_is_reached
@@ -38,6 +38,11 @@ for _ in $(seq 1 60); do
     fi
     sleep 1
 done
+docker exec "$name" pg_isready -U postgres -h 127.0.0.1 >&2 || {
+    docker logs "$name" >&2
+    echo "PostgreSQL with TLS did not become ready" >&2
+    exit 1
+}
 
 echo "export CHAPPE_TEST_POSTGRES_TLS_URL=postgres://postgres@localhost:$port/postgres"
 echo "export CHAPPE_TEST_POSTGRES_TLS_ROOT=$dir/ca.crt"
