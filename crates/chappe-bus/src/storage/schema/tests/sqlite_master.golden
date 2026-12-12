@@ -1,0 +1,319 @@
+index activity_by_time activity
+CREATE INDEX activity_by_time ON activity (project, at)
+
+index approvals_by_handle approvals
+CREATE INDEX approvals_by_handle ON approvals (handle, created_at)
+
+index claims_by_branch claims
+CREATE INDEX claims_by_branch ON claims (branch)
+
+index deliveries_by_handle deliveries
+CREATE INDEX deliveries_by_handle ON deliveries (handle, state)
+
+index leases_by_issue leases
+CREATE INDEX leases_by_issue ON leases (repo, issue, agent, comment_id)
+
+index messages_by_reply messages
+CREATE INDEX messages_by_reply ON messages (reply_to) WHERE reply_to IS NOT NULL
+
+index messages_by_sender messages
+CREATE INDEX messages_by_sender ON messages (sender, created_at)
+
+index messages_by_topic messages
+CREATE INDEX messages_by_topic ON messages (project, topic, id)
+
+index notes_by_handle notes
+CREATE INDEX notes_by_handle ON notes (handle, delivered_at)
+
+index one_answer_per_ask messages
+CREATE UNIQUE INDEX one_answer_per_ask ON messages (answers) WHERE answers IS NOT NULL
+
+index rejections_by_time rejections
+CREATE INDEX rejections_by_time ON rejections (project, at)
+
+index sessions_by_project sessions
+CREATE INDEX sessions_by_project ON sessions (project, last_seen)
+
+index sqlite_autoindex_activity_1 activity
+
+
+index sqlite_autoindex_claims_1 claims
+
+
+index sqlite_autoindex_collisions_1 collisions
+
+
+index sqlite_autoindex_deliveries_1 deliveries
+
+
+index sqlite_autoindex_digests_1 digests
+
+
+index sqlite_autoindex_forge_deliveries_1 forge_deliveries
+
+
+index sqlite_autoindex_hosts_1 hosts
+
+
+index sqlite_autoindex_leases_1 leases
+
+
+index sqlite_autoindex_main_state_1 main_state
+
+
+index sqlite_autoindex_owner_reads_1 owner_reads
+
+
+index sqlite_autoindex_owner_seen_1 owner_seen
+
+
+index sqlite_autoindex_projects_1 projects
+
+
+index sqlite_autoindex_sessions_1 sessions
+
+
+index sqlite_autoindex_steward_notices_1 steward_notices
+
+
+index sqlite_autoindex_tokens_1 tokens
+
+
+index sqlite_autoindex_tokens_2 tokens
+
+
+index sqlite_autoindex_topics_1 topics
+
+
+index steward_notices_by_time steward_notices
+CREATE INDEX steward_notices_by_time ON steward_notices (agent, at)
+
+index wake_log_by_time wake_log
+CREATE INDEX wake_log_by_time ON wake_log (at)
+
+index wakes_by_handle wakes
+CREATE INDEX wakes_by_handle ON wakes (handle, created_at)
+
+index webhook_log_by_time webhook_log
+CREATE INDEX webhook_log_by_time ON webhook_log (at)
+
+table activity activity
+CREATE TABLE activity (
+        kind TEXT NOT NULL CHECK (kind IN ('merged', 'claimed')),
+        repo TEXT NOT NULL,
+        ref TEXT NOT NULL,
+        project TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (kind, repo, ref)
+    ) STRICT
+
+table approvals approvals
+CREATE TABLE approvals (
+        id INTEGER PRIMARY KEY REFERENCES messages(id),
+        handle TEXT NOT NULL,
+        project TEXT NOT NULL,
+        action TEXT NOT NULL,
+        target TEXT NOT NULL,
+        ref TEXT,
+        state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'approved', 'denied', 'expired')),
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        decided_at INTEGER
+    ) STRICT
+
+table ask_closed ask_closed
+CREATE TABLE ask_closed (message_id INTEGER PRIMARY KEY, at INTEGER NOT NULL) STRICT
+
+table claims claims
+CREATE TABLE claims (
+        repo TEXT NOT NULL,
+        issue INTEGER NOT NULL,
+        comment_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        agent TEXT,
+        worktree TEXT,
+        branch TEXT,
+        state TEXT NOT NULL CHECK (state IN ('claimed', 'released', 'merged')),
+        at INTEGER NOT NULL,
+        PRIMARY KEY (repo, comment_id)
+    ) STRICT
+
+table collisions collisions
+CREATE TABLE collisions (
+        repo TEXT NOT NULL,
+        path TEXT NOT NULL,
+        a TEXT NOT NULL,
+        b TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (repo, path, a, b)
+    ) STRICT
+
+table deliveries deliveries
+CREATE TABLE "deliveries" (
+        message_id INTEGER NOT NULL REFERENCES messages(id),
+        handle TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('queued', 'handed', 'delivered', 'expired')),
+        delivered_at INTEGER,
+        handed_at INTEGER,
+        PRIMARY KEY (message_id, handle)
+    ) STRICT
+
+table digests digests
+CREATE TABLE digests (project TEXT NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (project, day)) STRICT
+
+table forge_deliveries forge_deliveries
+CREATE TABLE "forge_deliveries" (id TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT
+
+table hosts hosts
+CREATE TABLE hosts (machine TEXT PRIMARY KEY, last_poll INTEGER NOT NULL) STRICT
+
+table leases leases
+CREATE TABLE leases (
+        repo TEXT NOT NULL,
+        issue INTEGER NOT NULL,
+        comment_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('using', 'exclusive', 'released')),
+        agent TEXT NOT NULL,
+        action TEXT,
+        result TEXT,
+        starts INTEGER,
+        until INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (repo, comment_id)
+    ) STRICT
+
+table main_state main_state
+CREATE TABLE main_state (
+        repo TEXT NOT NULL,
+        workflow TEXT NOT NULL,
+        red INTEGER NOT NULL,
+        since INTEGER NOT NULL,
+        PRIMARY KEY (repo, workflow)
+    ) STRICT
+
+table messages messages
+CREATE TABLE messages (
+        id INTEGER PRIMARY KEY,
+        project TEXT NOT NULL REFERENCES "projects"(name),
+        topic TEXT NOT NULL,
+        sender TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('announce', 'ask', 'answer', 'notice', 'owner')),
+        text TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+    , target TEXT, to_handle TEXT, reply_by INTEGER, answers INTEGER REFERENCES messages(id), from_project TEXT, wait INTEGER NOT NULL DEFAULT 0, sender_name TEXT, reply_to INTEGER REFERENCES messages(id)) STRICT
+
+table notes notes
+CREATE TABLE notes (
+        id INTEGER PRIMARY KEY,
+        handle TEXT NOT NULL,
+        text TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        delivered_at INTEGER
+    ) STRICT
+
+table owner_reads owner_reads
+CREATE TABLE owner_reads (
+        project TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        last_id INTEGER NOT NULL,
+        PRIMARY KEY (project, topic)
+    ) STRICT
+
+table owner_seen owner_seen
+CREATE TABLE owner_seen (key TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT
+
+table projects projects
+CREATE TABLE "projects" (name TEXT PRIMARY KEY) STRICT
+
+table rejections rejections
+CREATE TABLE rejections (
+        id INTEGER PRIMARY KEY,
+        at INTEGER NOT NULL,
+        sender TEXT NOT NULL,
+        project TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        reason TEXT NOT NULL
+    ) STRICT
+
+table sessions sessions
+CREATE TABLE sessions (
+        handle TEXT PRIMARY KEY,
+        machine TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        roles TEXT NOT NULL,
+        project TEXT NOT NULL,
+        issue TEXT,
+        branch TEXT,
+        worktree TEXT,
+        session_id TEXT,
+        transcript TEXT,
+        registered_at INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL,
+        left_at INTEGER
+    , name TEXT, process_gone_at INTEGER, steward INTEGER NOT NULL DEFAULT 0, idle_since INTEGER, waiter_seen INTEGER, activity_tool TEXT, activity_command TEXT, activity_files TEXT, activity_at INTEGER, activity_repo TEXT, activity_root TEXT, name_by_hand INTEGER NOT NULL DEFAULT 0) STRICT
+
+table steward_notices steward_notices
+CREATE TABLE steward_notices (
+        agent TEXT NOT NULL,
+        pull TEXT NOT NULL,
+        head TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        message_id INTEGER NOT NULL REFERENCES messages(id),
+        at INTEGER NOT NULL,
+        PRIMARY KEY (agent, pull, head, reason)
+    ) STRICT
+
+table threads threads
+CREATE TABLE threads (
+        root_id INTEGER PRIMARY KEY REFERENCES messages(id),
+        state TEXT NOT NULL CHECK (state IN ('closed', 'archived')),
+        at INTEGER NOT NULL
+    ) STRICT
+
+table tokens tokens
+CREATE TABLE tokens (
+        name TEXT PRIMARY KEY,
+        machine TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        token_hash BLOB NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER
+    ) STRICT
+
+table topics topics
+CREATE TABLE topics (
+        project TEXT NOT NULL REFERENCES projects(name),
+        name TEXT NOT NULL,
+        about TEXT,
+        created_by TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (project, name)
+    ) STRICT
+
+table wake_log wake_log
+CREATE TABLE wake_log (
+        at INTEGER NOT NULL,
+        machine TEXT NOT NULL,
+        outcome TEXT NOT NULL
+    ) STRICT
+
+table wakes wakes
+CREATE TABLE wakes (
+        id INTEGER PRIMARY KEY,
+        handle TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        not_before INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'claimed', 'done', 'expired')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        note TEXT
+    ) STRICT
+
+table webhook_log webhook_log
+CREATE TABLE webhook_log (
+        at INTEGER NOT NULL,
+        forge TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        event TEXT NOT NULL,
+        outcome TEXT NOT NULL
+    ) STRICT

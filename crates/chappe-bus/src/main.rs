@@ -40,14 +40,14 @@ async fn main() -> ExitCode {
 
 fn backup(dest: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
-    Store::open(&config.db)?.backup_to(dest)?;
+    Store::open_db(&config.db)?.backup_to(dest)?;
     println!("database copied to {}", dest.display());
     Ok(())
 }
 
 async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
-    let mut store = Store::open(&config.db)?;
+    let mut store = Store::open_db(&config.db)?;
     store.set_steward_tools(&config.steward_tools, chappe_bus::store::now())?;
     store.set_quiet_after(config.quiet_after_secs);
     store.ensure_projects(&config.projects)?;
@@ -68,7 +68,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!(
         "chappe-bus: listening on {}, database {}, schema v{}, projects {}, {tokens}, forge webhooks {}",
         config.listen,
-        config.db.display(),
+        config.db.describe(),
         state.store.schema_version()?,
         config.projects.join(","),
         if config.webhook_secret.is_some() {

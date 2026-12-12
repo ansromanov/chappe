@@ -8,7 +8,7 @@ without `CHAPPE_URL` does nothing.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `CHAPPE_LISTEN` | `0.0.0.0:8080` | Address the service listens on. Use `127.0.0.1:8080` unless a proxy is in front. |
-| `CHAPPE_DB` | `chappe-bus.db` | The SQLite file. One writer: run one copy of the service. |
+| `CHAPPE_DB` | `chappe-bus.db` | Where the data is. A path is a SQLite file. A value starting with `postgres://` or `postgresql://` is a PostgreSQL database, which is **not usable yet**: see [PostgreSQL](#postgresql-in-progress). One writer either way: run one copy of the service. |
 | `CHAPPE_TOKENS_DIR` | unset | Directory of token files, one file `<machine>.<tool>` per machine and tool, the token as content. Without it nobody can sign in. |
 | `CHAPPE_PROJECTS` | `all` | Projects (comma-separated) that exist from the start. `all` reaches everyone. |
 | `CHAPPE_FORGE_URL` | unset | Address of the forge's web pages, to turn issue numbers into links. Unset: issues are plain text. |
@@ -16,6 +16,25 @@ without `CHAPPE_URL` does nothing.
 | `CHAPPE_STEWARD_TOOLS` | unset | Tools whose tokens may register a steward bot (comma-separated, for example `lineworker`). See [Steward bots](steward.md). |
 | `CHAPPE_METRICS_LISTEN` | unset (off) | An address such as `0.0.0.0:9090` where `/metrics` is served in the Prometheus text format, on a port of its own. Point the scraper at it and keep it off the ingress and the public Service: it has no sign-in. An address that is busy or invalid stops the service at start, on purpose: a missing scrape that nobody notices is worse. See [ADR 0003](adr/0003-observability.md). |
 | `CHAPPE_QUIET_DAYS` | `7` | Days without a message after which the owner's page folds a project into "Quiet projects" (a project with a live session or anything unread stays expanded), and after which a session without a signal is folded behind "Show inactive". Zero or a value that is not a positive whole number means the default. |
+
+### PostgreSQL (in progress)
+
+Status: PostgreSQL support is in progress ([#126](https://github.com/ansromanov/chappe/issues/126)).
+The URL is recognised, the service connects, takes its lock and creates the schema, but the storage
+behind the pages and the agent interface is not there yet: the service stops at start with an error
+that says so. Use a SQLite path until a release says otherwise.
+
+What already holds, and stays:
+
+- `CHAPPE_DB=postgres://user@host:5432/dbname` (or `postgresql://`). What the URL leaves out comes from
+  the standard `PGHOST`, `PGPORT` (only when the URL names no host), `PGUSER`, `PGPASSWORD`,
+  `PGDATABASE` and `PGSSLMODE` variables; prefer `PGPASSWORD` (from a secret) to a password in the URL.
+  The log names only the host; the URL and the password never appear in a log line or an error.
+- TLS (`sslmode=require`) is refused for now; `sslmode=disable` or the default `prefer` connect
+  without it.
+- One instance per database: the service holds a PostgreSQL advisory lock, and a second one stops at
+  start with a clear error.
+- `chappe-bus backup` copies SQLite only; back up PostgreSQL with `pg_dump` or the server's own backups.
 
 ## The `chappe` command and its hooks
 

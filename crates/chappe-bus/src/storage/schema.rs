@@ -1,9 +1,28 @@
-//! The schema of the SQLite backend, one entry per version.
+//! The schema of both backends: one list of steps, each with its SQLite DDL and its
+//! PostgreSQL DDL side by side (ADR 0004, decision 7).
 
-/// Each entry moves the schema one version up; `PRAGMA user_version` records
-/// how many have been applied. Never edit an entry that has shipped: add one.
-pub(crate) const MIGRATIONS: &[&str] = &[
-    "
+mod postgres;
+
+/// One step of the schema. Both fields are required, so a step cannot be added for one
+/// backend only.
+pub(crate) struct Migration {
+    /// SQLite DDL. `PRAGMA user_version` records how many steps have been applied.
+    pub sqlite: &'static str,
+    /// PostgreSQL DDL. The one-row `schema_version` table records how many steps have
+    /// been applied.
+    pub postgres: &'static str,
+}
+
+/// The PostgreSQL side of the steps that shipped before the PostgreSQL backend existed.
+/// A PostgreSQL database never was at those versions: the last of them creates its whole
+/// schema at once ([`postgres::BASELINE`]). Every step after it carries real DDL for both.
+const BEFORE_POSTGRES: &str = "";
+
+/// Each entry moves the schema one version up. Never edit an entry that has shipped: add
+/// one, with both its SQLite and its PostgreSQL DDL.
+pub(crate) const MIGRATIONS: &[Migration] = &[
+    Migration {
+        sqlite: "
     CREATE TABLE rooms (name TEXT PRIMARY KEY) STRICT;
 
     CREATE TABLE messages (
@@ -26,7 +45,10 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         last_used_at INTEGER
     ) STRICT;
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     CREATE TABLE sessions (
         handle TEXT PRIMARY KEY,
         machine TEXT NOT NULL,
@@ -44,7 +66,10 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ) STRICT;
     CREATE INDEX sessions_by_project ON sessions (project, last_seen);
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- Rooms become projects, and a message belongs to a topic of a project.
     ALTER TABLE rooms RENAME TO projects;
     ALTER TABLE messages RENAME COLUMN room TO project;
@@ -65,7 +90,10 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     -- stays readable as a prefix of the text.
     UPDATE messages SET text = '[' || topic || '] ' || text, topic = 'general';
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- Messages of agents: who they are for, the answer to an ask, the delivery
     -- to each receiving session, and what the rules turned away.
     ALTER TABLE messages ADD COLUMN target TEXT;
@@ -93,7 +121,10 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ) STRICT;
     CREATE INDEX rejections_by_time ON rejections (project, at);
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- Waking idle sessions: only an ask wakes (an answer when the ask said --wait).
     ALTER TABLE messages ADD COLUMN wait INTEGER NOT NULL DEFAULT 0;
     CREATE TABLE wakes (
@@ -118,13 +149,19 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     -- When the host daemon of a machine last asked for work: without one, nothing wakes.
     CREATE TABLE hosts (machine TEXT PRIMARY KEY, last_poll INTEGER NOT NULL) STRICT;
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- The name the tool shows for a session (\"Graphics and sound\"), next to the handle.
     -- A message keeps the name its sender had when it was sent.
     ALTER TABLE sessions ADD COLUMN name TEXT;
     ALTER TABLE messages ADD COLUMN sender_name TEXT;
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- Events from Gitea (webhooks): leases on shared resources, merged pull
     -- requests and claimed issues (counted, not posted), the state of main.
     CREATE TABLE gitea_deliveries (id TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT;
@@ -164,11 +201,17 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     INSERT OR IGNORE INTO topics (project, name, about, created_by, created_at)
         SELECT name, 'events', 'Gitea events: leases, red main, releases, daily summary', 'system', 0 FROM projects;
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- An ask whose time ran out without an answer is closed once, and its sender told once.
     CREATE TABLE ask_closed (message_id INTEGER PRIMARY KEY, at INTEGER NOT NULL) STRICT;
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- Issue claims from Gitea (`agent-lock` comments): which issue a branch or a
     -- worktree works on, so that the board can say it without the agent repeating it.
     CREATE TABLE claims (
@@ -185,20 +228,29 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ) STRICT;
     CREATE INDEX claims_by_branch ON claims (branch);
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- When the host daemon of the session's machine last found no process for it. A
     -- session silent for two hours with this set is gone (it never receives a question
     -- addressed to a role or a project); any signal from the session clears it.
     ALTER TABLE sessions ADD COLUMN process_gone_at INTEGER;
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- The webhooks come from Gitea, GitHub or GitLab: the names say so.
     ALTER TABLE gitea_deliveries RENAME TO forge_deliveries;
     UPDATE messages SET sender = 'forge' WHERE sender = 'gitea';
     UPDATE topics SET about = 'Forge events: leases, red main, releases, daily summary'
         WHERE name = 'events' AND about = 'Gitea events: leases, red main, releases, daily summary';
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- Stewards: bots that follow pull requests (a tool listed in CHAPPE_STEWARD_TOOLS).
     -- The flag is set only at registration, by the service; an older session that
     -- merely has a role named steward stays an ordinary one.
@@ -214,20 +266,29 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (agent, pull, head, reason)
     ) STRICT;
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- The hourly ceiling of a steward counts its notices of the last hour.
     CREATE INDEX steward_notices_by_time ON steward_notices (agent, at);
     -- Keys name a pull request in lowercase now, as the forges compare them.
     UPDATE OR IGNORE steward_notices SET pull = lower(pull);
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- The waiter of a session (an asyncRewake hook of Claude Code): when it started,
     -- that is when the session's turn ended, and when it last asked. The session is
     -- idle while no checkpoint has moved last_seen past idle_since.
     ALTER TABLE sessions ADD COLUMN idle_since INTEGER;
     ALTER TABLE sessions ADD COLUMN waiter_seen INTEGER;
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- Two-step delivery of the waiter: a message handed to the hook is `handed` until
     -- the hook has printed it and says so; after a lease it returns to `queued`.
     CREATE TABLE deliveries_new (
@@ -244,14 +305,20 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ALTER TABLE deliveries_new RENAME TO deliveries;
     CREATE INDEX deliveries_by_handle ON deliveries (handle, state);
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- What a live session is doing now (see activity.rs): the latest record only.
     ALTER TABLE sessions ADD COLUMN activity_tool TEXT;
     ALTER TABLE sessions ADD COLUMN activity_command TEXT;
     ALTER TABLE sessions ADD COLUMN activity_files TEXT;
     ALTER TABLE sessions ADD COLUMN activity_at INTEGER;
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- Two sessions editing one path of one repository (see collision.rs): the repository of a
     -- session's paths, and when a pair was last told about a path.
     ALTER TABLE sessions ADD COLUMN activity_repo TEXT;
@@ -265,11 +332,17 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (repo, path, a, b)
     ) STRICT;
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- A name given by hand is not replaced by the title the tool shows for the session.
     ALTER TABLE sessions ADD COLUMN name_by_hand INTEGER NOT NULL DEFAULT 0;
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- How far the owner has read each topic (one owner, so one mark per topic).
     CREATE TABLE owner_reads (
         project TEXT NOT NULL,
@@ -278,11 +351,17 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (project, topic)
     ) STRICT;
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- The conditions on the owner's notification list that the owner has seen.
     CREATE TABLE owner_seen (key TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT;
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- Threads: a reply points at the first message of its thread; a thread is open unless it has
     -- a row here saying it is closed or archived.
     ALTER TABLE messages ADD COLUMN reply_to INTEGER REFERENCES messages(id);
@@ -293,7 +372,10 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         at INTEGER NOT NULL
     ) STRICT;
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- Approval requests of agents: the card is a message (id = message id); the decision is here.
     CREATE TABLE approvals (
         id INTEGER PRIMARY KEY REFERENCES messages(id),
@@ -309,7 +391,10 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ) STRICT;
     CREATE INDEX approvals_by_handle ON approvals (handle, created_at);
 ",
-    "
+        postgres: BEFORE_POSTGRES,
+    },
+    Migration {
+        sqlite: "
     -- What the /stats page shows and nothing else stored: how a webhook ended, and which machine
     -- reported a wake. Pruned after thirty days (see stats.rs).
     CREATE TABLE webhook_log (
@@ -327,4 +412,17 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ) STRICT;
     CREATE INDEX wake_log_by_time ON wake_log (at);
 ",
+        postgres: postgres::BASELINE,
+    },
 ];
+
+/// The index of the first step whose PostgreSQL side is not [`BEFORE_POSTGRES`].
+#[cfg(test)]
+pub(crate) const POSTGRES_FROM: usize = 22;
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_types,
+    reason = "tests read sqlite_master directly (ADR 0004)"
+)]
+mod tests;
