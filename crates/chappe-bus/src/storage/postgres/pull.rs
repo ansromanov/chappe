@@ -10,11 +10,10 @@ use crate::store::Result;
 
 /// The columns [`row`] reads, in its order: the offer, then its take.
 const COLUMNS: &str = "o.message_id, o.agent, o.pull, o.head, o.reason, o.project, o.topic,
-    o.sender, o.text, o.at, o.fell_back_at, t.handle, t.at";
+    o.sender, o.text, o.at, o.fell_back_at, o.taken_by, o.taken_at";
 
-/// The offers with their takes.
-const FROM: &str = "pull_offers o LEFT JOIN pull_takes t
-    ON t.agent = o.agent AND t.pull = o.pull AND t.head = o.head AND t.reason = o.reason";
+/// The offers, each with its take on its own row.
+const FROM: &str = "pull_offers o";
 
 fn row(r: &Row) -> Result<Offer> {
     let taker: Option<String> = r.try_get(11)?;
@@ -116,22 +115,21 @@ fn offers_of(c: &mut Client, pull: &str, handle: &str) -> Result<Vec<(Offer, boo
     .collect()
 }
 
-fn take_offer(c: &mut Client, key: &Key, handle: &str, now: i64) -> Result<PullTake> {
-    let [agent, pull, head, reason] = &key.0;
-    c.execute(
-        "INSERT INTO pull_takes (agent, pull, head, reason, handle, at)
-         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
-        &[agent, pull, head, reason, &handle, &now],
+/// One statement on the offer's row: it wins only while the row is neither taken nor fallen
+/// back. Under READ COMMITTED a racing update of the same row waits for this one and then
+/// finds its condition false, so exactly one wins.
+pub(in crate::storage) fn take_offer(
+    c: &mut Client,
+    message_id: i64,
+    handle: &str,
+    now: i64,
+) -> Result<bool> {
+    let n = c.execute(
+        "UPDATE pull_offers SET taken_by = $2, taken_at = $3
+         WHERE message_id = $1 AND taken_by IS NULL AND fell_back_at IS NULL",
+        &[&message_id, &handle, &now],
     )?;
-    let r = c.query_one(
-        "SELECT handle, at FROM pull_takes
-         WHERE agent = $1 AND pull = $2 AND head = $3 AND reason = $4",
-        &[agent, pull, head, reason],
-    )?;
-    Ok(PullTake {
-        handle: r.try_get(0)?,
-        at: r.try_get(1)?,
-    })
+    Ok(n == 1)
 }
 
 fn withdraw_offer(c: &mut Client, message_id: i64, keep: &str) -> Result<usize> {
@@ -143,11 +141,19 @@ fn withdraw_offer(c: &mut Client, message_id: i64, keep: &str) -> Result<usize> 
     Ok(n as usize)
 }
 
-fn mark_fell_back(c: &mut Client, message_id: i64, now: i64) -> Result<bool> {
+/// One statement on the offer's row: unclaimed (`taker` none) only while nobody took it,
+/// for a silent taker only while that session still holds it; never twice.
+pub(in crate::storage) fn mark_fell_back(
+    c: &mut Client,
+    message_id: i64,
+    taker: Option<&str>,
+    now: i64,
+) -> Result<bool> {
     let n = c.execute(
         "UPDATE pull_offers SET fell_back_at = $2
-         WHERE message_id = $1 AND fell_back_at IS NULL",
-        &[&message_id, &now],
+         WHERE message_id = $1 AND fell_back_at IS NULL
+           AND taken_by IS NOT DISTINCT FROM $3::TEXT",
+        &[&message_id, &now, &taker],
     )?;
     Ok(n == 1)
 }
@@ -165,16 +171,17 @@ on_both! {
             let (pull, handle) = (pull.to_owned(), handle.to_owned());
             self.on(move |c| offers_of(c, &pull, &handle))
         }
-        fn take_offer(&self, notice: &StewardNotice<'_>, handle: &str, now: i64) -> Result<PullTake> {
-            let (key, handle) = (Key::from(notice), handle.to_owned());
-            self.in_tx(move |c| take_offer(c, &key, &handle, now))
+        fn take_offer(&self, message_id: i64, handle: &str, now: i64) -> Result<bool> {
+            let handle = handle.to_owned();
+            self.on(move |c| take_offer(c, message_id, &handle, now))
         }
         fn withdraw_offer(&self, message_id: i64, keep: &str) -> Result<usize> {
             let keep = keep.to_owned();
             self.on(move |c| withdraw_offer(c, message_id, &keep))
         }
-        fn mark_fell_back(&self, message_id: i64, now: i64) -> Result<bool> {
-            self.on(move |c| mark_fell_back(c, message_id, now))
+        fn mark_fell_back(&self, message_id: i64, taker: Option<&str>, now: i64) -> Result<bool> {
+            let taker = taker.map(str::to_owned);
+            self.on(move |c| mark_fell_back(c, message_id, taker.as_deref(), now))
         }
     }
 }

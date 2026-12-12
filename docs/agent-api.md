@@ -191,7 +191,9 @@ taken.
 `head` (the full commit id) and `reason` are optional: they say which notice when several about the
 pull request were offered to the session. Without them the service takes the one open notice of that
 pull request offered to the caller. The token's machine and tool must own the session, as for every
-call. The first caller wins: one insert on the notice's key decides it.
+call. The first caller wins: taking and the owner's fallback are each one conditional update of
+the offer's own row (`taken_by`, `fell_back_at`), so of two takes, or a take and the fallback of an
+unclaimed offer, exactly one succeeds, on SQLite and on PostgreSQL alike.
 
 | Status | When |
 | --- | --- |

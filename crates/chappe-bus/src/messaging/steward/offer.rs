@@ -146,7 +146,11 @@ pub(crate) fn sweep_offers_in(tx: &dyn Tx, now: i64) -> crate::store::Result<Vec
             continue;
         };
         // The mark is the guard: a second sweep, or one running at the same time, posts nothing.
-        if !tx.mark_fell_back(offer.message_id, now)? {
+        let taker = match why {
+            FallbackReason::NobodyTook => None,
+            FallbackReason::TakerSilent => offer.take.as_ref().map(|t| t.handle.as_str()),
+        };
+        if !tx.mark_fell_back(offer.message_id, taker, now)? {
             continue;
         }
         let text = format!("{}\n{}", offer.text, why.line());
@@ -285,8 +289,8 @@ pub fn choose_offer(
     }
 }
 
-/// Takes a notice in `tx`: read, decide ([`choose_offer`]), then one insert that the first
-/// caller wins.
+/// Takes a notice in `tx`: read, decide ([`choose_offer`]), then one conditional update of
+/// the offer's row that the first caller wins, against another take or the owner's fallback.
 fn take_in(
     tx: &dyn Tx,
     agent: &Agent,
@@ -319,9 +323,18 @@ fn take_in(
         Ok(o) => o,
         Err(e) => return Ok(Err(e)),
     };
-    let take = tx.take_offer(&offer.notice(), &me.handle, now)?;
-    if take.handle != me.handle {
-        return Ok(Err(TakeError::Taken(format!("taken by {}", take.handle))));
+    let mine = offer.take.as_ref().is_some_and(|t| t.handle == me.handle);
+    if !mine && !tx.take_offer(offer.message_id, &me.handle, now)? {
+        // Somebody else's take or the owner's fallback came first: say which, as read now.
+        let now_read = tx.offers_of(&pull, &me.handle)?;
+        let lost = now_read
+            .into_iter()
+            .filter(|(o, _)| o.message_id == offer.message_id);
+        let why = match choose_offer(lost.collect(), &me.handle, &pull, None, None) {
+            Err(e) => e,
+            Ok(_) => TakeError::Taken("taken by another session".into()),
+        };
+        return Ok(Err(why));
     }
     // The others no longer get it at their next checkpoint.
     tx.withdraw_offer(offer.message_id, &me.handle)?;

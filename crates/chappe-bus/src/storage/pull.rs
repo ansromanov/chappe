@@ -1,5 +1,5 @@
 //! The pull area: a steward's notice offered to a project's developers because nobody works
-//! on its branch, who took it, and whether the owner got it after all. The decisions (who is
+//! on its branch, who took it (the first, on the offer's own row), and whether the owner got it after all. The decisions (who is
 //! offered it, when it falls back to the owner) are pure functions in
 //! `messaging/steward/offer.rs`; this is only what they read and write.
 
@@ -47,18 +47,6 @@ pub struct Offer {
     pub take: Option<PullTake>,
 }
 
-impl Offer {
-    /// The key of the steward's notice it carries.
-    pub fn notice(&self) -> StewardNotice<'_> {
-        StewardNotice {
-            agent: &self.agent,
-            pull: &self.pull,
-            head: &self.head,
-            reason: &self.reason,
-        }
-    }
-}
-
 /// Offered notices. A method called outside [`crate::store::Store::atomic`] is its own
 /// transaction.
 pub trait PullStore {
@@ -68,14 +56,17 @@ pub trait PullStore {
     fn open_offers(&self, since: i64) -> Result<Vec<Offer>>;
     /// The offers about `pull`, oldest first, each with whether it was queued for `handle`.
     fn offers_of(&self, pull: &str, handle: &str) -> Result<Vec<(Offer, bool)>>;
-    /// `handle` takes the notice, unless somebody has: one insert, the first wins. Returns
-    /// who holds it now.
-    fn take_offer(&self, notice: &StewardNotice<'_>, handle: &str, now: i64) -> Result<PullTake>;
+    /// `handle` takes offer `message_id`: one conditional update of the offer's row, which
+    /// wins only while nobody has taken it and it has not fallen back. Says whether it won.
+    fn take_offer(&self, message_id: i64, handle: &str, now: i64) -> Result<bool>;
     /// Drops message `message_id` from the queues of the sessions other than `keep` that have
     /// not read it yet; says how many.
     fn withdraw_offer(&self, message_id: i64, keep: &str) -> Result<usize>;
-    /// Marks the offer as fallen back to the owner, unless it has; says whether it did now.
-    fn mark_fell_back(&self, message_id: i64, now: i64) -> Result<bool>;
+    /// Marks the offer as fallen back to the owner: with `taker` `None` only while nobody has
+    /// taken it, with `Some(handle)` only while that session holds it; never twice. The same
+    /// row as [`PullStore::take_offer`], so of a take and an unclaimed fallback exactly one
+    /// wins. Says whether it did now.
+    fn mark_fell_back(&self, message_id: i64, taker: Option<&str>, now: i64) -> Result<bool>;
 }
 
 /// The methods of [`PullStore`]; the contract suite checks each has a test.

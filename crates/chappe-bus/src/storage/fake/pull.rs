@@ -1,29 +1,8 @@
 //! [`PullStore`] over the fake's collections, for both the store and its transaction.
 
-use super::{Fake, FakeTx, State};
-use crate::storage::StewardNotice;
+use super::{Fake, FakeTx};
 use crate::storage::pull::{NewOffer, Offer, PullStore, PullTake};
 use crate::store::Result;
-
-/// The key of a steward's notice as the fake keeps it.
-pub(super) type Key = (String, String, String, String);
-
-fn key(n: &StewardNotice<'_>) -> Key {
-    (
-        n.agent.to_string(),
-        n.pull.to_string(),
-        n.head.to_string(),
-        n.reason.to_string(),
-    )
-}
-
-/// The stored offer with its take, as the join of the real tables gives it.
-fn with_take(st: &State, o: &Offer) -> Offer {
-    Offer {
-        take: st.pull_takes.get(&key(&o.notice())).cloned(),
-        ..o.clone()
-    }
-}
 
 macro_rules! pull_over_state {
     ($ty:ty) => {
@@ -56,7 +35,7 @@ macro_rules! pull_over_state {
                     st.pull_offers
                         .values()
                         .filter(|o| o.fell_back_at.is_none() && o.at > since)
-                        .map(|o| with_take(st, o))
+                        .cloned()
                         .collect()
                 }))
             }
@@ -71,26 +50,22 @@ macro_rules! pull_over_state {
                                 .deliveries
                                 .iter()
                                 .any(|d| d.message_id == o.message_id && d.handle == handle);
-                            (with_take(st, o), queued)
+                            (o.clone(), queued)
                         })
                         .collect()
                 }))
             }
 
-            fn take_offer(
-                &self,
-                notice: &StewardNotice<'_>,
-                handle: &str,
-                now: i64,
-            ) -> Result<PullTake> {
-                Ok(self.with(|st| {
-                    st.pull_takes
-                        .entry(key(notice))
-                        .or_insert_with(|| PullTake {
+            fn take_offer(&self, message_id: i64, handle: &str, now: i64) -> Result<bool> {
+                Ok(self.with(|st| match st.pull_offers.get_mut(&message_id) {
+                    Some(o) if o.take.is_none() && o.fell_back_at.is_none() => {
+                        o.take = Some(PullTake {
                             handle: handle.to_string(),
                             at: now,
-                        })
-                        .clone()
+                        });
+                        true
+                    }
+                    _ => false,
                 }))
             }
 
@@ -107,9 +82,17 @@ macro_rules! pull_over_state {
                 }))
             }
 
-            fn mark_fell_back(&self, message_id: i64, now: i64) -> Result<bool> {
+            fn mark_fell_back(
+                &self,
+                message_id: i64,
+                taker: Option<&str>,
+                now: i64,
+            ) -> Result<bool> {
                 Ok(self.with(|st| match st.pull_offers.get_mut(&message_id) {
-                    Some(o) if o.fell_back_at.is_none() => {
+                    Some(o)
+                        if o.fell_back_at.is_none()
+                            && o.take.as_ref().map(|t| t.handle.as_str()) == taker =>
+                    {
                         o.fell_back_at = Some(now);
                         true
                     }

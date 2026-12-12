@@ -4,17 +4,15 @@
 use rusqlite::{Connection, Row, params};
 
 use super::OnConn;
-use crate::storage::StewardNotice;
 use crate::storage::pull::{NewOffer, Offer, PullStore, PullTake};
 use crate::store::Result;
 
 /// The columns [`row`] reads, in its order: the offer, then its take.
 const COLUMNS: &str = "o.message_id, o.agent, o.pull, o.head, o.reason, o.project, o.topic,
-    o.sender, o.text, o.at, o.fell_back_at, t.handle, t.at";
+    o.sender, o.text, o.at, o.fell_back_at, o.taken_by, o.taken_at";
 
-/// The offers with their takes.
-const FROM: &str = "pull_offers o LEFT JOIN pull_takes t
-    ON t.agent = o.agent AND t.pull = o.pull AND t.head = o.head AND t.reason = o.reason";
+/// The offers, each with its take on its own row.
+const FROM: &str = "pull_offers o";
 
 fn row(r: &Row<'_>) -> rusqlite::Result<Offer> {
     let taker: Option<String> = r.get(11)?;
@@ -76,28 +74,20 @@ fn offers_of(conn: &Connection, pull: &str, handle: &str) -> rusqlite::Result<Ve
         .collect()
 }
 
+/// One statement on the offer's row: it wins only while the row is neither taken nor fallen
+/// back, so a racing fallback or take of the same row loses.
 fn take_offer(
     conn: &Connection,
-    n: &StewardNotice<'_>,
+    message_id: i64,
     handle: &str,
     now: i64,
-) -> rusqlite::Result<PullTake> {
-    conn.execute(
-        "INSERT INTO pull_takes (agent, pull, head, reason, handle, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
-        params![n.agent, n.pull, n.head, n.reason, handle, now],
+) -> rusqlite::Result<bool> {
+    let n = conn.execute(
+        "UPDATE pull_offers SET taken_by = ?2, taken_at = ?3
+         WHERE message_id = ?1 AND taken_by IS NULL AND fell_back_at IS NULL",
+        params![message_id, handle, now],
     )?;
-    conn.query_row(
-        "SELECT handle, at FROM pull_takes
-         WHERE agent = ?1 AND pull = ?2 AND head = ?3 AND reason = ?4",
-        params![n.agent, n.pull, n.head, n.reason],
-        |r| {
-            Ok(PullTake {
-                handle: r.get(0)?,
-                at: r.get(1)?,
-            })
-        },
-    )
+    Ok(n == 1)
 }
 
 fn withdraw_offer(conn: &Connection, message_id: i64, keep: &str) -> rusqlite::Result<usize> {
@@ -108,13 +98,20 @@ fn withdraw_offer(conn: &Connection, message_id: i64, keep: &str) -> rusqlite::R
     )
 }
 
-fn mark_fell_back(conn: &Connection, message_id: i64, now: i64) -> rusqlite::Result<bool> {
-    let changed = conn.execute(
+/// One statement on the offer's row: unclaimed (`taker` none) only while nobody took it,
+/// for a silent taker only while that session still holds it; never twice.
+fn mark_fell_back(
+    conn: &Connection,
+    message_id: i64,
+    taker: Option<&str>,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let n = conn.execute(
         "UPDATE pull_offers SET fell_back_at = ?2
-         WHERE message_id = ?1 AND fell_back_at IS NULL",
-        params![message_id, now],
+         WHERE message_id = ?1 AND fell_back_at IS NULL AND taken_by IS ?3",
+        params![message_id, now, taker],
     )?;
-    Ok(changed == 1)
+    Ok(n == 1)
 }
 
 impl<T: OnConn> PullStore for T {
@@ -127,13 +124,13 @@ impl<T: OnConn> PullStore for T {
     fn offers_of(&self, pull: &str, handle: &str) -> Result<Vec<(Offer, bool)>> {
         self.on(|c| offers_of(c, pull, handle))
     }
-    fn take_offer(&self, notice: &StewardNotice<'_>, handle: &str, now: i64) -> Result<PullTake> {
-        self.in_tx(|c| take_offer(c, notice, handle, now))
+    fn take_offer(&self, message_id: i64, handle: &str, now: i64) -> Result<bool> {
+        self.on(|c| take_offer(c, message_id, handle, now))
     }
     fn withdraw_offer(&self, message_id: i64, keep: &str) -> Result<usize> {
         self.on(|c| withdraw_offer(c, message_id, keep))
     }
-    fn mark_fell_back(&self, message_id: i64, now: i64) -> Result<bool> {
-        self.on(|c| mark_fell_back(c, message_id, now))
+    fn mark_fell_back(&self, message_id: i64, taker: Option<&str>, now: i64) -> Result<bool> {
+        self.on(|c| mark_fell_back(c, message_id, taker, now))
     }
 }

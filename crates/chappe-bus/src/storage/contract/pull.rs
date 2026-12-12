@@ -119,16 +119,40 @@ contract_tests! {
 
     the_first_take_wins_and_later_ones_read_it => |s| {
         s.pull_ways(notices, |p, n| {
-            let k = key("acme/app#7", "checks-red");
-            p.add_offer(&new_offer(n[0], k, T0)).unwrap();
+            assert!(!p.take_offer(n[0], "dev-2", T0 + 5).unwrap(), "no such offer");
+            p.add_offer(&new_offer(n[0], key("acme/app#7", "checks-red"), T0)).unwrap();
+            assert!(p.take_offer(n[0], "dev-2", T0 + 5).unwrap());
+            assert!(!p.take_offer(n[0], "dev-1", T0 + 6).unwrap(), "the second caller loses");
+            assert!(!p.take_offer(n[0], "dev-2", T0 + 7).unwrap(), "taken already, even by itself");
             let first = PullTake { handle: "dev-2".into(), at: T0 + 5 };
-            assert_eq!(p.take_offer(&k, "dev-2", T0 + 5).unwrap(), first);
-            assert_eq!(p.take_offer(&k, "dev-1", T0 + 6).unwrap(), first, "the second caller loses");
-            assert_eq!(p.take_offer(&k, "dev-2", T0 + 7).unwrap(), first, "taking again changes nothing");
             assert_eq!(p.open_offers(T0 - 1).unwrap()[0].take, Some(first));
-            // Another key is another notice.
-            let other = key("acme/app#7", "review-threads");
-            assert_eq!(p.take_offer(&other, "dev-1", T0 + 8).unwrap().handle, "dev-1");
+            // Another offer is taken on its own.
+            p.add_offer(&new_offer(n[1], key("acme/app#7", "review-threads"), T0)).unwrap();
+            assert!(p.take_offer(n[1], "dev-1", T0 + 8).unwrap());
+        });
+    }
+
+    a_take_then_a_fallback_only_the_one_for_the_silent_taker_wins => |s| {
+        s.pull_ways(notices, |p, n| {
+            p.add_offer(&new_offer(n[0], key("acme/app#7", "checks-red"), T0)).unwrap();
+            assert!(p.take_offer(n[0], "dev-2", T0 + 5).unwrap());
+            assert!(!p.mark_fell_back(n[0], None, T0 + 900).unwrap(), "taken: not unclaimed");
+            assert!(!p.mark_fell_back(n[0], Some("dev-1"), T0 + 900).unwrap(), "not that taker");
+            assert!(p.open_offers(T0 - 1).unwrap()[0].fell_back_at.is_none());
+            assert!(p.mark_fell_back(n[0], Some("dev-2"), T0 + 8000).unwrap(), "the taker went silent");
+            assert!(!p.mark_fell_back(n[0], Some("dev-2"), T0 + 8001).unwrap(), "once");
+            assert!(p.open_offers(T0 - 1).unwrap().is_empty());
+        });
+    }
+
+    a_fallback_then_a_take_the_take_is_refused => |s| {
+        s.pull_ways(notices, |p, n| {
+            p.add_offer(&new_offer(n[0], key("acme/app#7", "checks-red"), T0)).unwrap();
+            assert!(p.mark_fell_back(n[0], None, T0 + 900).unwrap());
+            assert!(!p.mark_fell_back(n[0], None, T0 + 901).unwrap(), "once");
+            assert!(!p.take_offer(n[0], "dev-1", T0 + 902).unwrap(), "it went to the owner");
+            let (o, _) = p.offers_of("acme/app#7", "dev-1").unwrap().remove(0);
+            assert_eq!((o.fell_back_at, o.take), (Some(T0 + 900), None));
         });
     }
 
@@ -167,18 +191,6 @@ contract_tests! {
         assert_eq!(queued("dev-2"), [n[0]]);
     }
 
-    an_offer_falls_back_once => |s| {
-        s.pull_ways(notices, |p, n| {
-            assert!(!p.mark_fell_back(n[0], T0 + 900).unwrap(), "no such offer");
-            p.add_offer(&new_offer(n[0], key("acme/app#7", "checks-red"), T0)).unwrap();
-            assert!(p.mark_fell_back(n[0], T0 + 900).unwrap());
-            assert!(!p.mark_fell_back(n[0], T0 + 1000).unwrap(), "once");
-            assert!(p.open_offers(T0 - 1).unwrap().is_empty(), "no longer open");
-            let (o, _) = p.offers_of("acme/app#7", "dev-1").unwrap().remove(0);
-            assert_eq!(o.fell_back_at, Some(T0 + 900));
-        });
-    }
-
     an_offer_inside_a_failed_atomic_leaves_nothing => |s| {
         let n = notices(s.messages());
         let err = s
@@ -214,4 +226,60 @@ fn every_pull_store_method_has_a_contract_test() {
         .filter(|m| !tests.contains(&format!(".{m}(")))
         .collect();
     assert!(untested.is_empty(), "no contract test calls {untested:?}");
+}
+
+/// On PostgreSQL, two connections race a take and a fallback (and two takes) of one offer
+/// many times, each in a transaction of its own: exactly one of each pair wins. The backend
+/// holds one connection per database, so the race runs the backend's own statements on two
+/// connections of the test.
+#[test]
+fn concurrent_transitions_on_postgres_have_exactly_one_winner() {
+    use crate::storage::postgres::pull::{mark_fell_back, take_offer};
+    let Some(Backend::Postgres(PgBackend { pg, db })) = Backend::new_postgres() else {
+        return;
+    };
+    pg.ensure_project("demo").unwrap();
+    let (mut one, mut two) = (db.client(), db.client());
+    for round in 0..40 {
+        let id = pg
+            .add_message(&NewRecord::plain(
+                "demo",
+                GENERAL,
+                "steward-1",
+                Kind::Notice,
+                "red",
+                T0,
+            ))
+            .unwrap();
+        let pull = format!("acme/app#{round}");
+        pg.add_offer(&new_offer(id, key(&pull, "checks-red"), T0))
+            .unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        let in_tx = |c: &mut ::postgres::Client, f: &dyn Fn(&mut ::postgres::Client) -> bool| {
+            c.batch_execute("BEGIN").unwrap();
+            barrier.wait();
+            let won = f(c);
+            c.batch_execute("COMMIT").unwrap();
+            won
+        };
+        let (a, b) = std::thread::scope(|sc| {
+            let a =
+                sc.spawn(|| in_tx(&mut one, &|c| take_offer(c, id, "dev-1", T0 + 900).unwrap()));
+            let b = sc.spawn(|| {
+                in_tx(&mut two, &|c| match round % 2 {
+                    0 => mark_fell_back(c, id, None, T0 + 900).unwrap(),
+                    _ => take_offer(c, id, "dev-2", T0 + 900).unwrap(),
+                })
+            });
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert!(a ^ b, "round {round}: take {a}, other {b}");
+        let (o, _) = pg.offers_of(&pull, "dev-1").unwrap().remove(0);
+        assert_eq!(o.take.is_some(), a || round % 2 == 1, "round {round}");
+        assert_eq!(
+            o.fell_back_at.is_some(),
+            round % 2 == 0 && b,
+            "round {round}"
+        );
+    }
 }

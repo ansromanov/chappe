@@ -79,9 +79,6 @@ index sqlite_autoindex_projects_1 projects
 index sqlite_autoindex_pull_offers_1 pull_offers
 
 
-index sqlite_autoindex_pull_takes_1 pull_takes
-
-
 index sqlite_autoindex_sessions_1 sessions
 
 
@@ -260,19 +257,10 @@ CREATE TABLE pull_offers (
         sender TEXT NOT NULL,
         text TEXT NOT NULL,
         at INTEGER NOT NULL,
+        taken_by TEXT,
+        taken_at INTEGER,
         fell_back_at INTEGER,
         UNIQUE (agent, pull, head, reason)
-    ) STRICT
-
-table pull_takes pull_takes
-CREATE TABLE pull_takes (
-        agent TEXT NOT NULL,
-        pull TEXT NOT NULL,
-        head TEXT NOT NULL,
-        reason TEXT NOT NULL,
-        handle TEXT NOT NULL,
-        at INTEGER NOT NULL,
-        PRIMARY KEY (agent, pull, head, reason)
     ) STRICT
 
 table rejections rejections

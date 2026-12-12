@@ -271,11 +271,9 @@ fn fill_the_rest(c: &Connection) {
                      1800000000, 1800000000);
          INSERT OR IGNORE INTO ask_closed (message_id, at) VALUES (2, 1800000000);
          INSERT OR IGNORE INTO pull_offers (message_id, agent, pull, head, reason, project, topic,
-                                            sender, text, at, fell_back_at)
+                                            sender, text, at, taken_by, taken_at, fell_back_at)
              VALUES (1, 'lineworker', 'acme/demo#4', 'abc', 'checks-red', 'demo', 'general',
-                     'steward-1', 'a check is red', 1800000000, NULL);
-         INSERT OR IGNORE INTO pull_takes (agent, pull, head, reason, handle, at)
-             VALUES ('lineworker', 'acme/demo#4', 'abc', 'checks-red', 'dev@host-a', 1800000000);",
+                     'steward-1', 'a check is red', 1800000000, 'dev@host-a', 1800000060, NULL);",
     )
     .unwrap();
 }
