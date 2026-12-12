@@ -1,3 +1,6 @@
+{{- if and .Values.database.rootCert.existingSecret (not .Values.database.existingSecret) }}
+{{- fail "database.rootCert.existingSecret needs database.existingSecret: the CA file is for the PostgreSQL connection" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -81,6 +84,10 @@ spec:
                   name: {{ include "chappe-bus.webhookSecret" . }}
                   key: {{ .Values.webhook.secretKey }}
             {{- end }}
+            {{- if .Values.database.rootCert.existingSecret }}
+            - name: PGSSLROOTCERT
+              value: /etc/chappe/db-ca/ca.crt
+            {{- end }}
             {{- with .Values.config.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -92,6 +99,11 @@ spec:
             - name: tokens
               mountPath: /etc/chappe/tokens
               readOnly: true
+            {{- if .Values.database.rootCert.existingSecret }}
+            - name: db-ca
+              mountPath: /etc/chappe/db-ca
+              readOnly: true
+            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
@@ -123,6 +135,15 @@ spec:
           secret:
             secretName: {{ include "chappe-bus.tokensSecret" . }}
             defaultMode: 0440
+        {{- if .Values.database.rootCert.existingSecret }}
+        - name: db-ca
+          secret:
+            secretName: {{ .Values.database.rootCert.existingSecret }}
+            items:
+              - key: {{ .Values.database.rootCert.key }}
+                path: ca.crt
+            defaultMode: 0440
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

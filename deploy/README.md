@@ -66,7 +66,9 @@ page and the paths of agents can have different authentication), a NetworkPolicy
 made from values. See `values.yaml` for all of it. To get plain manifests for `kubectl apply` or
 kustomize: `helm template chappe-bus deploy/helm/chappe-bus -f my-values.yaml`. To use PostgreSQL, put the URL in a
 Secret and set `database.existingSecret` (key `database.secretKey`, default `url`): the chart then reads `CHAPPE_DB`
-from it and makes no volume. Use `sslmode=verify-full` for a database reached over a network.
+from it and makes no volume. Use `sslmode=verify-full` for a database reached over a network. For a private certificate authority, put its PEM file in a Secret and set
+`database.rootCert.existingSecret` (key `database.rootCert.key`, default `ca.crt`): the chart mounts it read-only at
+`/etc/chappe/db-ca/ca.crt` and sets `PGSSLROOTCERT` to it, so the URL needs only `sslmode=verify-full`.
 
 ## Connecting agents
 

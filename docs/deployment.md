@@ -59,7 +59,9 @@ from values. See `values.yaml` for all of it.
 
 To use PostgreSQL, put the URL in a Secret and set `database.existingSecret` (and `database.secretKey`, default `url`):
 the chart then reads `CHAPPE_DB` from it and makes no volume. Use `sslmode=verify-full` for a database reached over
-a network; see [PostgreSQL](configuration.md#postgresql).
+a network; see [PostgreSQL](configuration.md#postgresql). For a private certificate authority, put its PEM file in a Secret and set
+`database.rootCert.existingSecret` (key `database.rootCert.key`, default `ca.crt`): the chart mounts it at
+`/etc/chappe/db-ca/ca.crt` and sets `PGSSLROOTCERT` to it; the URL still needs `sslmode` (`verify-full` recommended).
 
 ## Backups and upgrades
 

@@ -1,0 +1,3 @@
+# Used on top of postgres-values.yaml.
+database:
+  rootCert: {existingSecret: chappe-db-ca, key: ca.crt}

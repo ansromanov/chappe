@@ -60,13 +60,22 @@ webhook:
 # For a database reached over a network use `sslmode=verify-full` in the URL. The default,
 # `sslmode=prefer`, does not check the server's certificate, so anyone on the way can answer
 # in the server's place. A private certificate authority is named by `sslrootcert=<PEM file>`
-# in the URL, but the chart has no value to mount that file yet (there is no extra volume
-# value; `config.extraEnv` only adds environment variables), so for now use a server
-# certificate from an authority in the built-in Mozilla roots.
+# in the URL or in `PGSSLROOTCERT`: give such a file in `rootCert` below. Without `rootCert`
+# only a server certificate from an authority in the built-in Mozilla roots can be verified.
 database:
   # A Secret that holds the PostgreSQL URL under `secretKey`. Empty: SQLite.
   existingSecret: ""
   secretKey: url
+  # A CA certificate (PEM) for the PostgreSQL server, from a Secret you made yourself, for
+  # example `kubectl -n chappe create secret generic chappe-db-ca --from-file=ca.crt=./ca.pem`.
+  # Needs `existingSecret` above (the render fails without it). The key is mounted read-only
+  # as the file `/etc/chappe/db-ca/ca.crt` and the chart sets `PGSSLROOTCERT` to it, so the
+  # URL needs no change, but it must still say `sslmode`: `verify-full` is recommended (the
+  # chain and the host name are checked); with `require` and a root file the chain is checked
+  # but not the name. A `sslrootcert` in the URL takes precedence over `PGSSLROOTCERT`.
+  rootCert:
+    existingSecret: ""
+    key: ca.crt
 
 persistence:
   # Used with SQLite only (`database.existingSecret` empty). The database is one SQLite
@@ -105,6 +114,8 @@ networkPolicy:
   # controller. Empty with the policy enabled: nobody.
   from: []
 
+# The limit of 64Mi was chosen for the SQLite build. The bus on PostgreSQL with TLS was not
+# measured for this chart and may need more: raise `limits.memory` if the pod is OOM-killed.
 resources:
   requests:
     cpu: 10m
