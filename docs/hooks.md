@@ -57,9 +57,16 @@ taken from its tool calls, because the `cwd` the tool reports need not follow a 
 The worktree is the top directory of the git checkout that holds that directory, and the branch
 the one checked out there. Nothing is guessed: a `cd` to a variable, a command substitution, a
 glob, `cd -`, a directory that does not exist or one outside a git checkout changes nothing, and
-neither does `git -C <path>` or a Windows path. A detached head keeps the registered branch.
+neither does `git -C <path>`. A detached head keeps the registered branch.
 A `cd` into another repository counts as the new place, even for a quick look, until an edit or
 another `cd` points elsewhere.
+
+On Windows the shell of Claude Code is Git Bash. When the session's directory starts with a drive,
+the paths of its commands and edited files may be written `C:\Users\me\x`, `C:/Users/me/x`,
+`c:/Users/me/x` or `/c/Users/me/x` (quoted where a backslash needs it), relative to that directory,
+or from `~`; all of them are the same directory, `C:/Users/me/x`. What bash would change is not
+guessed either: an unquoted `cd C:\Users\me` reaches bash as `C:Usersme`, a path such as `/usr` or
+`/tmp` is inside Git Bash's own tree, and `cd -`, variables and `$(...)` are not resolved.
 
 The place is sent only when it differs from the one sent last: with the next inbox check, or at
 once when the branch is new, even inside the three-second limit. Several branches in one session:

@@ -3,6 +3,10 @@
 //! files there; the `cwd` of the hook's payload need not follow it. These pure functions infer the
 //! directory from the tool calls of the payload, and decide whether the place the bus knows is
 //! out of date. The hook asks git and the file system at its edge.
+//!
+//! On Windows (a payload whose `cwd` starts with a drive) the shell is Git Bash: a path is
+//! `C:\x`, `C:/x` or `/c/x`, and every form of one directory comes out as `C:/x`, which git and
+//! the file system of Windows take as it is.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -39,8 +43,8 @@ pub(crate) struct Place {
 
 /// The directory the session works in, by the last tool call of the payload that tells: a `cd`
 /// (or `pushd`) of a shell command, else the directory of a file an editing tool names
-/// (reading a file elsewhere does not move the session); failing both, the payload's `cwd`. Relative paths are taken from the `cwd`, `~` from
-/// `home`. What cannot be resolved without running the shell (a variable, a command substitution,
+/// (reading a file elsewhere does not move the session); failing both, the payload's `cwd`.
+/// Relative paths are taken from the `cwd`, `~` from `home`. What cannot be resolved without running the shell (a variable, a command substitution,
 /// a glob, `cd -`), and a directory that `is_dir` does not know, count for nothing.
 pub(crate) fn working_dir(
     payload: &Value,
@@ -48,14 +52,15 @@ pub(crate) fn working_dir(
     is_dir: &dyn Fn(&str) -> bool,
 ) -> Option<Located> {
     let cwd = payload["cwd"].as_str();
+    let windows = cwd.or(home).is_some_and(|p| drive(p, false).is_some());
     let mut found = None;
     for (name, input) in tool_calls(payload).unwrap_or_default() {
         let dir = match name {
             "Bash" => input["command"]
                 .as_str()
-                .and_then(|c| cd_dir(c, cwd, home, is_dir)),
+                .and_then(|c| cd_dir(c, cwd, home, windows, is_dir)),
             "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => file_of(input)
-                .and_then(|f| absolute(f, cwd))
+                .and_then(|f| absolute(f, cwd, windows))
                 .map(|f| parent(&f))
                 .filter(|d| is_dir(d)),
             _ => None,
@@ -246,9 +251,10 @@ fn cd_dir(
     line: &str,
     cwd: Option<&str>,
     home: Option<&str>,
+    windows: bool,
     is_dir: &dyn Fn(&str) -> bool,
 ) -> Option<String> {
-    let mut here = cwd.and_then(|c| absolute(c, None));
+    let mut here = cwd.and_then(|c| absolute(c, None, windows));
     let mut outer = Vec::new();
     let mut found = None;
     for item in parse(line) {
@@ -273,7 +279,7 @@ fn cd_dir(
             continue;
         }
         here = cd_target(&name.text, args, home)
-            .and_then(|t| absolute(&t, here.as_deref()))
+            .and_then(|t| absolute(&t, here.as_deref(), windows))
             .filter(|d| is_dir(d));
         if here.is_some() {
             found.clone_from(&here);
@@ -322,30 +328,62 @@ fn cd_target(command: &str, args: &[&Word], home: Option<&str>) -> Option<String
 }
 
 /// `path` made absolute against `base` (a relative path needs one) with `.` and `..` resolved by
-/// name. Only paths with forward slashes from the root count.
-fn absolute(path: &str, base: Option<&str>) -> Option<String> {
+/// name. Only paths from the root count: with forward slashes, or on Windows from a drive.
+fn absolute(path: &str, base: Option<&str>, windows: bool) -> Option<String> {
+    if let Some((letter, rest)) = drive(path, windows) {
+        return Some(format!("{letter}:/{}", resolve(rest.split(['/', '\\']))));
+    }
+    if windows {
+        // `/x` is in Git Bash's own tree, `\x` on the current drive, `C:x` in the current
+        // directory of a drive (or an unquoted `C:\x` that bash turned into `C:x`): not guessed.
+        if path.starts_with(['/', '\\']) || path.contains(':') {
+            return None;
+        }
+        let (letter, root) = drive(base?, true)?;
+        let full = format!("{root}/{path}");
+        return Some(format!("{letter}:/{}", resolve(full.split(['/', '\\']))));
+    }
     let full = if path.starts_with('/') {
         path.to_string()
     } else {
         format!("{}/{path}", base.filter(|b| b.starts_with('/'))?)
     };
-    let mut parts: Vec<&str> = Vec::new();
-    for part in full.split('/') {
+    Some(format!("/{}", resolve(full.split('/'))))
+}
+
+/// The drive of a path that starts with one (`C:\x`, `c:/x`; on Windows also `/c/x`, as Git
+/// Bash writes it), uppercase, and the rest of the path.
+fn drive(path: &str, windows: bool) -> Option<(char, &str)> {
+    let letter = match path.as_bytes() {
+        [l, b':', b'/' | b'\\', ..] => l,
+        [b'/', l] | [b'/', l, b'/', ..] if windows => l,
+        _ => return None,
+    };
+    letter
+        .is_ascii_alphabetic()
+        .then(|| (char::from(letter.to_ascii_uppercase()), &path[2..]))
+}
+
+/// The parts of a path from the root, with `.` and `..` resolved, joined by `/`.
+fn resolve<'a>(parts: impl Iterator<Item = &'a str>) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    for part in parts {
         match part {
             "" | "." => {}
             ".." => {
-                parts.pop();
+                kept.pop();
             }
-            p => parts.push(p),
+            p => kept.push(p),
         }
     }
-    Some(format!("/{}", parts.join("/")))
+    kept.join("/")
 }
 
 /// The directory of an absolute path.
 fn parent(path: &str) -> String {
     match path.rsplit_once('/') {
         Some(("", _)) | None => "/".to_string(),
+        Some((dir, _)) if !dir.starts_with('/') && dir.ends_with(':') => format!("{dir}/"),
         Some((dir, _)) => dir.to_string(),
     }
 }
