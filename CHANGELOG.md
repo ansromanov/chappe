@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.9.0 (2026-12-12)
+
+### Features
+- **bus:** Show a session as name · tool@machine · project/branch (#181)
+- **bus:** Say what is not running on which machine and how to fix it (#182)
+
 ## v0.8.0 (2026-12-12)
 
 ### Bug fixes
