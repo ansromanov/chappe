@@ -343,7 +343,7 @@ fn reads(s: &Store) -> Vec<String> {
     };
     let mut out = vec![
         format!("{:?}", s.sessions(all, NOW).unwrap()),
-        format!("{:?}", s.nav().unwrap()),
+        format!("{:?}", s.nav_at(NOW).unwrap()),
         format!("{:?}", s.pending_approvals(NOW).unwrap()),
         format!("{:?}", s.notifications(NOW).unwrap()),
         format!(
