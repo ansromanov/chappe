@@ -8,6 +8,7 @@
 
 pub mod claude;
 pub mod codex;
+mod http;
 pub mod runner;
 
 use std::collections::HashMap;
@@ -17,6 +18,8 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::json;
+
+use http::{HttpClient, Post, UreqClient};
 
 /// How long one request to the service may take; a poll waits up to 25 s of it.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
@@ -163,7 +166,7 @@ impl Config {
 pub struct Host {
     base: String,
     token: String,
-    agent: ureq::Agent,
+    http: Box<dyn HttpClient>,
     adapters: HashMap<String, Box<dyn Adapter>>,
     /// When the processes of the sessions were last reported to the service.
     reported_at: std::sync::Mutex<Option<Instant>>,
@@ -171,15 +174,20 @@ pub struct Host {
 
 impl Host {
     pub fn new(base: &str, token: String, adapters: Vec<Box<dyn Adapter>>) -> Host {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(REQUEST_TIMEOUT))
-            .http_status_as_error(false)
-            .build()
-            .into();
+        let http = Box::new(UreqClient::new(REQUEST_TIMEOUT));
+        Host::with_http(base, token, adapters, http)
+    }
+
+    pub(crate) fn with_http(
+        base: &str,
+        token: String,
+        adapters: Vec<Box<dyn Adapter>>,
+        http: Box<dyn HttpClient>,
+    ) -> Host {
         Host {
             base: base.trim_end_matches('/').to_string(),
             token,
-            agent,
+            http,
             adapters: adapters
                 .into_iter()
                 .map(|a| (a.tool().to_string(), a))
@@ -207,14 +215,20 @@ impl Host {
     }
 
     fn post(&self, path: &str, body: serde_json::Value) -> Result<String, String> {
-        let mut response = self
-            .agent
-            .post(format!("{}{path}", self.base))
-            .header("Authorization", format!("Bearer {}", self.token))
-            .send_json(body)
-            .map_err(|e| e.to_string())?;
-        let status = response.status().as_u16();
-        let text = response.body_mut().read_to_string().unwrap_or_default();
+        // As `ureq`'s `send_json` did: pretty JSON, UTF-8.
+        let body = serde_json::to_string_pretty(&body).map_err(|e| e.to_string())?;
+        let response = self.http.send(&Post {
+            url: format!("{}{path}", self.base),
+            headers: vec![
+                ("Authorization".into(), format!("Bearer {}", self.token)),
+                (
+                    "Content-Type".into(),
+                    "application/json; charset=utf-8".into(),
+                ),
+            ],
+            body,
+        })?;
+        let (status, text) = (response.status, response.body);
         match status {
             200..=299 => Ok(text),
             401 | 403 => Err(format!(
@@ -295,6 +309,7 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use http::FakeHttp;
 
     fn config(pairs: &'static [(&str, &str)]) -> Result<Config, String> {
         Config::from_lookup(|k| {
@@ -420,6 +435,131 @@ mod tests {
             vec![Box::new(Lister("codex", None))],
         );
         assert_eq!(silent.running(), None);
+    }
+
+    fn faked(fake: &std::sync::Arc<FakeHttp>, adapters: Vec<Box<dyn Adapter>>) -> Host {
+        Host::with_http(
+            "http://bus.invalid/",
+            "tok".into(),
+            adapters,
+            Box::new(fake.clone()),
+        )
+    }
+
+    fn json_body(request: &http::Post) -> serde_json::Value {
+        serde_json::from_str(&request.body).unwrap()
+    }
+
+    #[test]
+    fn a_round_claims_with_the_token_wakes_and_reports_each_job() {
+        let job = json!([{
+            "id": 7, "handle": "a-1", "tool": "opencode", "session_id": null,
+            "worktree": null, "transcript": null, "text": "x", "message_ids": [3]
+        }]);
+        let fake = std::sync::Arc::new(
+            FakeHttp::default()
+                .answer(200, &job.to_string())
+                .answer(200, "{}"),
+        );
+        let host = faked(&fake, vec![Box::new(Lister("opencode", Some(vec![])))]);
+        assert_eq!(host.work_once(5).unwrap(), 1);
+        let sent = fake.sent();
+        assert_eq!(
+            sent.iter().map(|r| r.url.as_str()).collect::<Vec<_>>(),
+            vec![
+                "http://bus.invalid/v1/host/claim",
+                "http://bus.invalid/v1/host/wakes/7",
+            ]
+        );
+        for r in &sent {
+            assert!(
+                r.headers
+                    .contains(&("Authorization".into(), "Bearer tok".into()))
+            );
+            assert!(
+                r.headers
+                    .iter()
+                    .any(|(n, v)| n == "Content-Type" && v.starts_with("application/json"))
+            );
+        }
+        assert_eq!(
+            json_body(&sent[0]),
+            json!({"wait_secs": 5, "running": {"opencode": []}})
+        );
+        assert_eq!(
+            json_body(&sent[1]),
+            json!({"outcome": "failed", "reason": "not here"})
+        );
+    }
+
+    #[test]
+    fn each_outcome_is_reported_in_its_shape() {
+        let fake = std::sync::Arc::new(
+            FakeHttp::default()
+                .answer(200, "")
+                .answer(200, "")
+                .answer(200, "")
+                .answer(200, ""),
+        );
+        let host = faked(&fake, vec![]);
+        let job = Job {
+            id: 2,
+            handle: "a-1".into(),
+            tool: "claude".into(),
+            session_id: None,
+            worktree: None,
+            transcript: None,
+            text: "x".into(),
+            message_ids: vec![4, 5],
+        };
+        for outcome in [
+            Outcome::Delivered("ok".into()),
+            Outcome::Deferred("busy".into()),
+            Outcome::Unsupported("no".into()),
+            Outcome::Failed("bad".into()),
+        ] {
+            host.report(&job, &outcome).unwrap();
+        }
+        let bodies: Vec<_> = fake.sent().iter().map(json_body).collect();
+        assert_eq!(
+            bodies,
+            vec![
+                json!({"outcome": "delivered", "message_ids": [4, 5]}),
+                json!({"outcome": "deferred", "reason": "busy"}),
+                json!({"outcome": "unsupported", "reason": "no"}),
+                json!({"outcome": "failed", "reason": "bad"}),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refused_token_a_failing_service_and_no_answer_are_errors() {
+        let fake = std::sync::Arc::new(
+            FakeHttp::default()
+                .answer(401, "who")
+                .answer(403, "no")
+                .answer(500, "boom")
+                .fail("connection refused")
+                .answer(200, "not json"),
+        );
+        let host = faked(&fake, vec![]);
+        assert_eq!(
+            host.claim(0).unwrap_err(),
+            "the service refused the host token (401): who"
+        );
+        assert_eq!(
+            host.claim(0).unwrap_err(),
+            "the service refused the host token (403): no"
+        );
+        assert_eq!(host.claim(0).unwrap_err(), "the service answered 500: boom");
+        assert_eq!(host.claim(0).unwrap_err(), "connection refused");
+        assert!(
+            host.claim(0)
+                .unwrap_err()
+                .starts_with("an unexpected answer to the claim: ")
+        );
+        // A round whose claim fails reports nothing.
+        assert_eq!(fake.sent().len(), 5);
     }
 
     #[test]

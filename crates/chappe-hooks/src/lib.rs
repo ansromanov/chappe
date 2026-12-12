@@ -19,6 +19,7 @@ use args::{Command, KINDS, Message, Register, USAGE};
 
 mod activity;
 mod client;
+mod http;
 use client::*;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
