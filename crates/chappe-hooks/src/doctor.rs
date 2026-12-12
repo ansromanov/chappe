@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::{Client, Env, Reply, hook};
 
+mod antigravity;
 mod waiter;
 
 /// The commands of the bus that a session or a machine needs; only the first is
@@ -239,7 +240,12 @@ fn resolve_program(program: &str, path: &str, windows: bool) -> Option<PathBuf> 
 /// Whether a hook command runs `chappe hook claude`, not another tool's `hook claude`
 /// (`rtk hook claude`, say): the program is `chappe`, bare or by its path.
 fn is_chappe_hook(command: &str) -> bool {
-    command.contains("hook claude")
+    is_chappe_hook_of(command, "claude")
+}
+
+/// Whether a hook command runs `chappe hook <tool>`.
+fn is_chappe_hook_of(command: &str, tool: &str) -> bool {
+    command.contains(&format!("hook {tool}"))
         && command.split_whitespace().any(|w| {
             let w = w.trim_matches(|c| c == '"' || c == '\'');
             let name = w.rsplit(['/', '\\']).next().unwrap_or(w);
@@ -319,7 +325,7 @@ fn as_a_session_would_see(env: &Env) -> (Env, HashMap<&'static str, String>) {
         && seen.get("CHAPPE_TOKEN_FILE").is_none()
         && let Some(plain) = seen.default_token_file()
         && !Path::new(&plain).exists()
-        && let Some((tool, file)) = ["claude", "codex"]
+        && let Some((tool, file)) = ["claude", "codex", "antigravity"]
             .into_iter()
             .map(|t| (t, format!("{plain}.{t}")))
             .find(|(_, f)| Path::new(f).exists())
@@ -728,6 +734,7 @@ pub fn run(env: &Env, out: &mut dyn Write) -> i32 {
     let env = &seen;
     commands(&mut report, env);
     waiter::check(&mut report, env);
+    antigravity::check(&mut report, env);
     report.heading("Tokens");
     let token_ok = agent_token(&mut report, env);
     if let Some(why) = from.get("CHAPPE_TOKEN_FILE") {

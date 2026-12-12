@@ -57,8 +57,19 @@ pub fn run_hook(
     let event = match tool {
         Tool::Claude => event.as_str(),
         Tool::Antigravity => {
+            if antigravity::is_subagent(&payload) {
+                return 0;
+            }
             payload = antigravity::as_claude(&payload);
-            match antigravity::checkpoint(event) {
+            let id = payload["session_id"].as_str().filter(|s| safe_name(s));
+            let registered = id.is_some_and(|id| env.remembered_handle(id).is_some());
+            match antigravity::checkpoint(event, registered) {
+                // A model call registers at most every three seconds, as it asks the inbox.
+                Some("SessionStart")
+                    if event != "SessionStart" && !id.is_some_and(|id| due(env, id)) =>
+                {
+                    return 0;
+                }
                 Some(e) => e,
                 None => return 0,
             }

@@ -275,6 +275,17 @@ fn token_comes_from_the_environment_or_a_file_and_is_trimmed() {
             .unwrap(),
         "claude-token"
     );
+    // `agy` puts the conversation id in the environment of its hooks.
+    std::fs::write(dir.join("chappe/token.antigravity"), "agy-token\n").unwrap();
+    assert_eq!(
+        env(&[
+            ("XDG_CONFIG_HOME", &cfg),
+            ("ANTIGRAVITY_CONVERSATION_ID", "c-1")
+        ])
+        .token()
+        .unwrap(),
+        "agy-token"
+    );
     let explicit = dir.join("chappe/token").display().to_string();
     assert_eq!(
         env(&[("CHAPPE_TOKEN_FILE", &explicit)]).token().unwrap(),

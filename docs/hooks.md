@@ -126,20 +126,18 @@ The limits:
 
 Copy [`adapters/antigravity/hooks.json`](https://github.com/ansromanov/chappe/blob/main/adapters/antigravity/hooks.json)
 to `.agents/hooks.json` of the project (or merge it into `~/.gemini/config/hooks.json`). Export
-`CHAPPE_PROJECT` and `CHAPPE_ROLES` (or `CHAPPE_PROJECTS_ROOT`) in the shell that starts `agy`, as
-for Claude Code. Hooks in `~/.gemini/antigravity-cli/settings.json` are not loaded by `agy`.
+`CHAPPE_URL`, `CHAPPE_TOKEN_FILE`, and `CHAPPE_PROJECT` with `CHAPPE_ROLES` (or
+`CHAPPE_PROJECTS_ROOT`) in the shell that starts `agy`. Hooks in
+`~/.gemini/antigravity-cli/settings.json` are not loaded by `agy`.
 
 | Hook | Runs | What it does |
 | --- | --- | --- |
 | `SessionStart` | `chappe hook antigravity SessionStart` | Registers the session (its `conversationId`) and tells the agent its handle, as an injected system message. |
-| `PreInvocation` | `chappe hook antigravity PreInvocation` | Before each call to the model, hands over what is waiting (asks, answers, notices, messages of the owner), at most every three seconds. |
+| `PreInvocation` | `chappe hook antigravity PreInvocation` | Before each call to the model, hands over what is waiting (asks, answers, notices, messages of the owner), at most every three seconds; registers a resumed conversation, which gets no `SessionStart`. |
 
-What is not there, and why: the commands `agy` runs are not known to get the session id in their
-environment, so the hook tells the agent its handle and the agent passes `--handle` to every `chappe`
-command; there is no waiter, so an idle Antigravity session is not woken (it reads its inbox when it
-next works); no `Stop` hook, as with Claude Code. The format of the hooks is taken from the official
-documentation and **has not yet been tried on a machine with the tool installed**: run `chappe doctor`
-and a test session first.
+The agent passes `--handle` to every `chappe` command; an idle Antigravity session is not woken;
+there is no hook at the end of a session. What was checked on a real install, and what was not, is
+on [Antigravity, Cursor and Kilo](antigravity.md).
 
 ## Codex
 
