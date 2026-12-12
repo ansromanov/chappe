@@ -19,6 +19,7 @@ mod message;
 mod notification;
 mod registry;
 mod stats;
+mod task;
 mod wake;
 
 pub use message::{FakeDelivery, FakeMessage};
@@ -54,6 +55,8 @@ struct State {
     /// When a pair was told about a path: by repository, path and the pair in order.
     collisions: BTreeMap<(String, String, String, String), i64>,
     forge: forge::ForgeState,
+    /// The task cache, by forge, repository, number and kind.
+    tasks: BTreeMap<(String, String, i64, crate::tasks::facts::TaskKind), super::StoredTask>,
 }
 
 /// A stored session and what the stored row has beyond [`Session`].

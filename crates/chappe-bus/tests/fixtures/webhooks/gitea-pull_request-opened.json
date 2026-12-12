@@ -1,0 +1,33 @@
+{
+  "action": "opened",
+  "number": 22,
+  "pull_request": {
+    "id": 106,
+    "url": "https://git.example.com/acme/web/pulls/22",
+    "number": 22,
+    "user": {"id": 2, "login": "bob", "username": "bob"},
+    "title": "Fix the login page (fixes #21)",
+    "body": "Narrow screens wrap the form now.",
+    "labels": [],
+    "milestone": null,
+    "assignee": null,
+    "assignees": null,
+    "state": "open",
+    "is_locked": false,
+    "html_url": "https://git.example.com/acme/web/pulls/22",
+    "mergeable": true,
+    "merged": false,
+    "merged_at": null,
+    "merge_commit_sha": null,
+    "base": {"label": "main", "ref": "main", "sha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904"},
+    "head": {"label": "fix/login", "ref": "fix/login", "sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"},
+    "created_at": "2026-12-01T11:00:00+01:00",
+    "updated_at": "2026-12-01T11:00:00+01:00",
+    "closed_at": null
+  },
+  "requested_reviewer": null,
+  "repository": {"id": 7, "name": "web", "full_name": "acme/web", "default_branch": "main"},
+  "sender": {"id": 2, "login": "bob", "username": "bob"},
+  "commit_id": "",
+  "review": null
+}

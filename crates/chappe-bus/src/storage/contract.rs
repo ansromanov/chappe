@@ -98,4 +98,5 @@ mod message_threads;
 mod notification;
 mod registry;
 mod stats;
+mod task;
 mod wake;

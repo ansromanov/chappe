@@ -279,7 +279,7 @@ fn leases_in_force(c: &mut Client, now: i64) -> Result<Vec<Lease>> {
 
 fn open_claims(c: &mut Client) -> Result<Vec<Claim>> {
     c.query(
-        "SELECT repo, issue, title, worktree, branch, state = 'merged' FROM claims
+        "SELECT repo, issue, title, worktree, branch, state = 'merged', agent, at FROM claims
          WHERE state IN ('claimed', 'merged') ORDER BY at, comment_id, repo COLLATE \"C\"",
         &[],
     )?
@@ -289,9 +289,11 @@ fn open_claims(c: &mut Client) -> Result<Vec<Claim>> {
             repo: r.try_get(0)?,
             issue: r.try_get(1)?,
             title: r.try_get(2)?,
+            agent: r.try_get(6)?,
             worktree: r.try_get(3)?,
             branch: r.try_get(4)?,
             merged: r.try_get(5)?,
+            at: r.try_get(7)?,
         })
     })
     .collect()

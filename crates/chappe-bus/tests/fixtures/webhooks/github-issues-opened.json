@@ -1,0 +1,37 @@
+{
+  "action": "opened",
+  "issue": {
+    "url": "https://api.github.com/repos/acme/app/issues/1347",
+    "html_url": "https://github.com/acme/app/issues/1347",
+    "id": 1,
+    "node_id": "MDU6SXNzdWUx",
+    "number": 1347,
+    "title": "Found a bug",
+    "user": {"login": "alice", "id": 1, "type": "User"},
+    "labels": [
+      {"id": 208045946, "name": "bug", "color": "f29513", "default": true},
+      {"id": 208045947, "name": "good first issue", "color": "7057ff", "default": true}
+    ],
+    "state": "open",
+    "locked": false,
+    "assignee": {"login": "bob", "id": 2, "type": "User"},
+    "assignees": [{"login": "bob", "id": 2, "type": "User"}],
+    "milestone": null,
+    "comments": 0,
+    "created_at": "2026-12-01T10:00:00Z",
+    "updated_at": "2026-12-01T10:00:00Z",
+    "closed_at": null,
+    "author_association": "OWNER",
+    "body": "I'm having a problem with this."
+  },
+  "repository": {
+    "id": 1296269,
+    "name": "app",
+    "full_name": "acme/app",
+    "private": false,
+    "owner": {"login": "acme", "id": 3, "type": "Organization"},
+    "html_url": "https://github.com/acme/app",
+    "default_branch": "main"
+  },
+  "sender": {"login": "alice", "id": 1, "type": "User"}
+}

@@ -265,6 +265,10 @@ fn fill_the_rest(c: &Connection) {
          INSERT OR IGNORE INTO hosts (machine, last_poll) VALUES ('host-b', 1800000000);
          INSERT OR IGNORE INTO host_report (machine, reported_at, body)
              VALUES ('host-b', 1800000000, '{\"version\":\"0.0.0\",\"os\":\"linux\"}');
+         INSERT OR IGNORE INTO tasks (forge, repo, number, kind, title, state, assignees, labels,
+                                      closes, first_seen, updated_at)
+             VALUES ('github', 'acme/demo', 12, 'pull', 'Fix', 'open', 'alice', 'bug\nui', '3,4',
+                     1800000000, 1800000000);
          INSERT OR IGNORE INTO ask_closed (message_id, at) VALUES (2, 1800000000);",
     )
     .unwrap();

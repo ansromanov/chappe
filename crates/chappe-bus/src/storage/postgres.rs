@@ -33,6 +33,7 @@ mod message;
 mod notification;
 mod registry;
 mod stats;
+mod task;
 mod wake;
 
 /// The key of the session-level advisory lock that keeps a second bus off the database

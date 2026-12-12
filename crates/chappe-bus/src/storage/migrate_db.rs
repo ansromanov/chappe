@@ -90,6 +90,10 @@ pub(crate) const TABLES: &[Table] = &[
     table("webhook_log", &["at", "forge", "repo", "event", "outcome"]),
     table("wake_log", &["at", "machine", "outcome"]),
     table("host_report", &["machine", "reported_at", "body"]),
+    table("tasks", &[
+        "forge", "repo", "number", "kind", "title", "state", "assignees", "labels", "closes",
+        "first_seen", "updated_at",
+    ]),
 ];
 
 /// What was found before (and, for the rows, after) the target's migrations ran.

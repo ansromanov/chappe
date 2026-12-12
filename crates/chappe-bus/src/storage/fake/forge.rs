@@ -125,9 +125,11 @@ fn open_claims(f: &ForgeState) -> Vec<Claim> {
             repo: repo.clone(),
             issue: c.issue,
             title: c.title.clone(),
+            agent: c.agent.clone(),
             worktree: c.worktree.clone(),
             branch: c.branch.clone(),
             merged: c.state == ClaimState::Merged,
+            at: c.at,
         })
         .collect()
 }

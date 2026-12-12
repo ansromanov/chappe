@@ -176,10 +176,14 @@ pub struct Claim {
     pub repo: String,
     pub issue: i64,
     pub title: String,
+    /// The agent the claim names, if any.
+    pub agent: Option<String>,
     pub worktree: Option<String>,
     pub branch: Option<String>,
     /// The pull request of the branch was merged.
     pub merged: bool,
+    /// When the claim was first written (an edit keeps it).
+    pub at: i64,
 }
 
 /// The latest claim that names the branch or the worktree of a session. The

@@ -1,0 +1,23 @@
+{
+  "action": "closed",
+  "number": 1348,
+  "pull_request": {
+    "html_url": "https://github.com/acme/app/pull/1348",
+    "id": 2,
+    "number": 1348,
+    "state": "closed",
+    "title": "Fix the bug",
+    "user": {"login": "bob", "id": 2, "type": "User"},
+    "body": "The parser read one byte too far.\r\n\r\nCloses #1347\r\nSee also #1200",
+    "labels": [],
+    "assignees": [],
+    "draft": false,
+    "head": {"label": "acme:fix/parser", "ref": "fix/parser", "sha": "0d1a26e67d8f5eaf1f6ba5c57fc3c7d91ac0fd1c"},
+    "base": {"label": "acme:main", "ref": "main", "sha": "9049f1265b7d61be4a8904a9a27120d2064dab3b"},
+    "merged": true,
+    "merged_at": "2026-12-02T08:59:00Z",
+    "closed_at": "2026-12-02T08:59:00Z"
+  },
+  "repository": {"id": 1296269, "name": "app", "full_name": "acme/app", "default_branch": "main"},
+  "sender": {"login": "bob", "id": 2, "type": "User"}
+}

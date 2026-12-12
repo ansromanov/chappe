@@ -364,3 +364,167 @@ async fn webhooks_are_counted_by_forge_event_and_outcome_and_never_by_what_they_
         .unwrap();
     assert_eq!(log, 2, "the unsigned request leaves no row");
 }
+
+// ------------------------------------------------------------- the task board (ADR 0002)
+
+const ISSUE_OPENED: &str = include_str!("../../tests/fixtures/webhooks/github-issues-opened.json");
+const GITEA_ISSUE_OPENED: &str =
+    include_str!("../../tests/fixtures/webhooks/gitea-issues-opened.json");
+
+fn task_rows(st: &Shared) -> Vec<(String, String, i64, String)> {
+    st.store
+        .task_area()
+        .tasks()
+        .unwrap()
+        .into_iter()
+        .map(|t| (t.fact.forge, t.fact.repo, t.fact.number, t.fact.title))
+        .collect()
+}
+
+fn github_headers<'a>(sig: &'a str, delivery: &'a str) -> [(&'a str, &'a str); 3] {
+    [
+        ("x-hub-signature-256", sig),
+        ("x-github-event", "issues"),
+        ("x-github-delivery", delivery),
+    ]
+}
+
+#[tokio::test]
+async fn a_signed_issues_event_of_github_puts_its_issue_in_the_task_cache() {
+    let st = state(Some(SECRET));
+    let body = ISSUE_OPENED.as_bytes();
+    let sig = format!("sha256={}", sign(SECRET, body));
+    assert_eq!(
+        post_to(&st, "/hooks/github", &github_headers(&sig, "t1"), body).await,
+        StatusCode::OK
+    );
+    let want = vec![(
+        "github".to_string(),
+        "acme/app".to_string(),
+        1347,
+        "Found a bug".to_string(),
+    )];
+    assert_eq!(task_rows(&st), want);
+    // The same delivery again, even with another (signed) body, changes nothing.
+    let renamed = ISSUE_OPENED.replace("Found a bug", "Renamed");
+    let sig2 = format!("sha256={}", sign(SECRET, renamed.as_bytes()));
+    assert_eq!(
+        post_to(
+            &st,
+            "/hooks/github",
+            &github_headers(&sig2, "t1"),
+            renamed.as_bytes()
+        )
+        .await,
+        StatusCode::OK
+    );
+    assert_eq!(task_rows(&st), want, "a replayed delivery has one effect");
+    // A new delivery of it does.
+    assert_eq!(
+        post_to(
+            &st,
+            "/hooks/github",
+            &github_headers(&sig2, "t2"),
+            renamed.as_bytes()
+        )
+        .await,
+        StatusCode::OK
+    );
+    assert_eq!(task_rows(&st)[0].3, "Renamed");
+}
+
+#[tokio::test]
+async fn an_unsigned_or_badly_signed_issues_event_writes_no_task() {
+    let st = state(Some(SECRET));
+    let body = ISSUE_OPENED.as_bytes();
+    let wrong = format!("sha256={}", sign("another-secret-0123456", body));
+    let other_body = format!("sha256={}", sign(SECRET, b"{}"));
+    for (name, headers) in [
+        (
+            "no signature",
+            vec![("x-github-event", "issues"), ("x-github-delivery", "u1")],
+        ),
+        ("another secret", github_headers(&wrong, "u2").to_vec()),
+        (
+            "the signature of another body",
+            github_headers(&other_body, "u3").to_vec(),
+        ),
+    ] {
+        assert_eq!(
+            post_to(&st, "/hooks/github", &headers, body).await,
+            StatusCode::UNAUTHORIZED,
+            "{name}"
+        );
+    }
+    let gitea_wrong = sign("another-secret-0123456", GITEA_ISSUE_OPENED.as_bytes());
+    assert_eq!(
+        send(
+            &st,
+            Some(&gitea_wrong),
+            Some("issues"),
+            "u4",
+            GITEA_ISSUE_OPENED.as_bytes()
+        )
+        .await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send(
+            &st,
+            None,
+            Some("issues"),
+            "u5",
+            GITEA_ISSUE_OPENED.as_bytes()
+        )
+        .await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(task_rows(&st).is_empty());
+    // A refused delivery is not noted either: the real one with its id is still taken.
+    let sig = format!("sha256={}", sign(SECRET, body));
+    assert_eq!(
+        post_to(&st, "/hooks/github", &github_headers(&sig, "u2"), body).await,
+        StatusCode::OK
+    );
+    assert_eq!(task_rows(&st).len(), 1);
+}
+
+#[tokio::test]
+async fn without_a_secret_no_task_is_taken_and_a_huge_body_is_refused() {
+    let off = state(None);
+    let body = ISSUE_OPENED.as_bytes();
+    let sig = format!("sha256={}", sign(SECRET, body));
+    assert_eq!(
+        post_to(&off, "/hooks/github", &github_headers(&sig, "o1"), body).await,
+        StatusCode::NOT_FOUND
+    );
+    assert!(task_rows(&off).is_empty());
+
+    let st = state(Some(SECRET));
+    let huge = vec![b' '; 3 * 1024 * 1024];
+    let sig = format!("sha256={}", sign(SECRET, &huge));
+    assert_eq!(
+        post_to(&st, "/hooks/github", &github_headers(&sig, "o2"), &huge).await,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    assert!(task_rows(&st).is_empty());
+}
+
+#[tokio::test]
+async fn a_signed_issues_event_of_gitea_puts_its_issue_in_the_task_cache() {
+    let st = state(Some(SECRET));
+    let body = GITEA_ISSUE_OPENED.as_bytes();
+    assert_eq!(
+        send(&st, Some(&sign(SECRET, body)), Some("issues"), "g-t1", body).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        task_rows(&st),
+        vec![(
+            "gitea".to_string(),
+            "acme/web".to_string(),
+            21,
+            "Login page breaks on narrow screens".to_string()
+        )]
+    );
+}
