@@ -78,8 +78,8 @@ fn migrations_are_applied_once_and_survive_reopen() {
 fn old_database(path: &Path, version: usize) -> Connection {
     let conn = Connection::open(path).unwrap();
     conn.pragma_update(None, "foreign_keys", "ON").unwrap();
-    for sql in &MIGRATIONS[..version] {
-        conn.execute_batch(sql).unwrap();
+    for step in &MIGRATIONS[..version] {
+        conn.execute_batch(step.sqlite).unwrap();
     }
     conn.pragma_update(None, "user_version", version as i64)
         .unwrap();

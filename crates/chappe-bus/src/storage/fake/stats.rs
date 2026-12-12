@@ -233,7 +233,7 @@ macro_rules! stats_over_state {
             fn database_facts(&self) -> Result<DatabaseFacts> {
                 Ok(DatabaseFacts {
                     size_bytes: NOMINAL_SIZE_BYTES,
-                    schema_version: crate::storage::sqlite::MIGRATIONS.len() as i64,
+                    schema_version: crate::storage::schema::MIGRATIONS.len() as i64,
                 })
             }
 

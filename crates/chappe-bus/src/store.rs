@@ -16,9 +16,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 )]
 use rusqlite::Connection;
 
+use crate::config::Database;
 #[cfg(test)]
 use crate::storage::MIGRATIONS;
-use crate::storage::{ForgeStore, MessageStore, RegistryStore, Sqlite, StoredToken, WakeStore};
+use crate::storage::{
+    Engine, ForgeStore, MessageStore, Postgres, RegistryStore, Sqlite, StoredToken, WakeStore,
+};
 pub use crate::storage::{Result, StoreError};
 
 /// `last_used_at` is refreshed at most this often, so polling does not write.
@@ -47,7 +50,7 @@ pub struct TokenSync {
 }
 
 pub struct Store {
-    db: Sqlite,
+    db: Engine,
     /// Tools whose tokens may register a `steward` session (`CHAPPE_STEWARD_TOOLS`).
     steward_tools: Vec<String>,
     /// What is counted in the process (see `metrics.rs`).
@@ -63,15 +66,26 @@ pub fn now() -> i64 {
 }
 
 impl Store {
+    /// Opens the database `CHAPPE_DB` names: a SQLite file, or PostgreSQL (in progress, #126:
+    /// it connects and creates the schema, and the storage methods fail until they are there).
+    pub fn open_db(db: &Database) -> Result<Store> {
+        match db {
+            Database::Sqlite(path) => Store::open(path),
+            Database::Postgres(url) => {
+                Ok(Store::with(Engine::Postgres(Postgres::open(url.expose())?)))
+            }
+        }
+    }
+
     pub fn open(path: &Path) -> Result<Store> {
-        Ok(Store::with(Sqlite::open(path)?))
+        Ok(Store::with(Engine::Sqlite(Sqlite::open(path)?)))
     }
 
     pub fn open_in_memory() -> Result<Store> {
-        Ok(Store::with(Sqlite::open_in_memory()?))
+        Ok(Store::with(Engine::Sqlite(Sqlite::open_in_memory()?)))
     }
 
-    fn with(db: Sqlite) -> Store {
+    fn with(db: Engine) -> Store {
         Store {
             db,
             steward_tools: Vec::new(),
@@ -119,25 +133,25 @@ impl Store {
     /// Sessions and tokens, each call its own transaction. It locks the
     /// connection: calling it inside `atomic` deadlocks; use the `Tx` the closure gets.
     pub(crate) fn registry(&self) -> &dyn RegistryStore {
-        &self.db
+        self.db.areas()
     }
 
     /// Wakes, hosts, waiters and processes, each call its own transaction. Like
     /// `registry`, calling it inside `atomic` deadlocks; use the `Tx` the closure gets.
     pub(crate) fn wakes(&self) -> &dyn WakeStore {
-        &self.db
+        self.db.areas()
     }
 
     /// Projects, topics, messages and their queues, each call its own transaction. Like
     /// `registry`, calling it inside `atomic` deadlocks; use the `Tx` the closure gets.
     pub(crate) fn messages(&self) -> &dyn MessageStore {
-        &self.db
+        self.db.areas()
     }
 
     /// The forge's ledgers, each call its own transaction. Like `registry`, calling it
     /// inside `atomic` deadlocks; use the `Tx` the closure gets.
     pub(crate) fn forge(&self) -> &dyn ForgeStore {
-        &self.db
+        self.db.areas()
     }
 
     /// The raw connection, for the existing tests that seed or read rows directly.

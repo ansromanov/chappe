@@ -2,8 +2,9 @@
 
 Status: accepted (2026-12). Issues: [#128](https://github.com/ansromanov/chappe/issues/128) (storage
 interface, first) and [#126](https://github.com/ansromanov/chappe/issues/126) (PostgreSQL, builds on it).
-#128 is implemented (plan steps 1 to 4, including the guard); #126 is next. See
-[Implementation](#implementation).
+#128 is implemented (plan steps 1 to 4, including the guard); #126 is in progress: the
+`storage::postgres` connection, lock, schema and paired migrations are in, the area traits are next.
+See [Implementation](#implementation).
 
 ## Context
 
@@ -109,9 +110,15 @@ behind an interface that has an in-memory fake. This is enforced, not hoped for:
 - `crates/chappe-bus/src/storage/mod.rs`: the `Tx` supertrait and the re-exports.
 - `storage/{registry,wake,message,approval,notification,activity,forge,stats}.rs`: one area trait
   each, with the plain data it reads and writes. `storage/error.rs`: `StoreError`.
-- `storage/sqlite.rs` and `storage/sqlite/`: the SQLite backend, all SQL, and the migrations
-  (`sqlite/schema.rs`). With `StoreError`, which wraps `rusqlite::Error`, the only production code
-  that uses `rusqlite`.
+- `storage/sqlite.rs` and `storage/sqlite/`: the SQLite backend and all its SQL. With `StoreError`, which wraps `rusqlite::Error`, the only production code that uses `rusqlite`.
+- `storage/schema.rs`: the migrations, one list of steps each with its SQLite and its PostgreSQL DDL.
+  The steps that shipped before the PostgreSQL backend have an empty PostgreSQL side; the last of them
+  creates the whole PostgreSQL schema (`schema/postgres.rs`).
+- `storage/postgres.rs` and `storage/postgres/` (#126, in progress): the connection (on a thread of its
+  own, because the synchronous `postgres` client cannot be called from inside the service's Tokio
+  runtime), the advisory lock, the `schema_version` table and the migrations. The area traits are
+  stubs in `postgres/pending/` that fail with `StoreError::NotImplemented`; each later step replaces
+  one. `storage/engine.rs`: the backend `Store` runs on, chosen by `CHAPPE_DB`.
 - `storage/fake.rs` and `storage/fake/`: the in-memory fake.
 - `storage/contract.rs` and `storage/contract/`: the contract suite, run on both (tests only).
 - `crates/chappe-hooks/src/http.rs`, `crates/chappe-host/src/http.rs`: the `HttpClient` trait, its
@@ -119,9 +126,9 @@ behind an interface that has an in-memory fake. This is enforced, not hoped for:
 
 The guard is `clippy.toml` at the workspace root (`disallowed-types`, `disallowed-methods`,
 `disallowed-macros`). Exemptions are `#[allow]` on the narrowest item, each with a reason: the
-`sqlite` module, the two `UreqClient` adapters, and test code that seeds or reads rows directly or
-calls a running server (test modules, the contract suite, two end-to-end helpers). The `postgres`
-types are added to the guard with #126.
+`sqlite` and `postgres` modules, the two `UreqClient` adapters, and test code that seeds or reads rows
+directly or calls a running server (test modules, the contract suite, two end-to-end helpers). The `postgres`
+client types are in the guard.
 
 ## Plan: separate pull requests
 

@@ -8,6 +8,7 @@ use std::time::Duration;
 use rusqlite::Connection;
 
 use super::Tx;
+use super::schema::MIGRATIONS;
 use crate::store::{Result, StoreError};
 
 mod activity;
@@ -16,10 +17,8 @@ mod forge;
 mod message;
 mod notification;
 pub(crate) mod registry;
-mod schema;
 mod stats;
 mod wake;
-pub(crate) use schema::MIGRATIONS;
 
 pub struct Sqlite {
     conn: Mutex<Connection>,
@@ -31,6 +30,9 @@ pub struct SqliteTx<'a> {
 }
 
 impl Tx for SqliteTx<'_> {}
+
+/// Outside `atomic`, each method is its own transaction.
+impl Tx for Sqlite {}
 
 /// Where the SQL of an area runs: the store's connection, or an open transaction.
 /// The area traits are implemented once over it, for both.
@@ -133,9 +135,9 @@ fn migrate(conn: &mut Connection) -> Result<()> {
             known: MIGRATIONS.len(),
         });
     }
-    for (i, sql) in MIGRATIONS.iter().enumerate().skip(found) {
+    for (i, step) in MIGRATIONS.iter().enumerate().skip(found) {
         let tx = conn.transaction()?;
-        tx.execute_batch(sql)?;
+        tx.execute_batch(step.sqlite)?;
         tx.pragma_update(None, "user_version", (i + 1) as i64)?;
         tx.commit()?;
     }

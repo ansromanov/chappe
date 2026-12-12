@@ -1,7 +1,7 @@
 # Guard for docs/adr/0004-storage-interface.md, decision 10: database and HTTP client types
-# stay inside their adapters (`chappe-bus` `storage::sqlite`, the `http.rs` adapters in
-# `chappe-hooks` and `chappe-host`). Each exemption is an `#[allow]` on the narrowest item.
-# TODO(#126): add the `postgres` client types when that crate becomes a dependency.
+# stay inside their adapters (`chappe-bus` `storage::sqlite` and `storage::postgres`, the
+# `http.rs` adapters in `chappe-hooks` and `chappe-host`). Each exemption is an `#[allow]` on
+# the narrowest item.
 
 disallowed-types = [
     { path = "rusqlite::Connection", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
@@ -11,6 +11,13 @@ disallowed-types = [
     { path = "rusqlite::CachedStatement", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
     { path = "rusqlite::Row", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
     { path = "rusqlite::Rows", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
+    { path = "postgres::Client", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
+    { path = "postgres::Config", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
+    { path = "postgres::Transaction", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
+    { path = "postgres::Statement", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
+    { path = "postgres::Row", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
+    { path = "postgres::RowIter", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
+    { path = "postgres::GenericClient", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
     { path = "ureq::Agent", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
     { path = "ureq::RequestBuilder", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
     { path = "ureq::Body", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
