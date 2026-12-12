@@ -105,15 +105,23 @@ A steward sends only `notice`, always about a pull request:
 
 | Field | Rule |
 | --- | --- |
-| `to` | the author's handle, or `branch:<project>/<branch>` (not `@role` or `project:`) |
+| `to` | the author's handle, or `branch:<project>/<branch>` (not `@role` or `project:`); for `handed-over` only `owner` or `branch:<project>/<branch>`, and `owner` only for `handed-over` |
 | `pull` | `owner/repo#number`; owner and repo of letters, digits, `-`, `_`, `.`; kept as lowercase `owner/repo#N` without leading zeros |
 | `head` | the full head commit id, 40 (SHA-1) or 64 (SHA-256) hex digits, compared lowercase |
-| `reason` | one of `checks-red`, `main-red`, `review-threads`, `not-merging` |
+| `reason` | one of `checks-red`, `main-red`, `review-threads`, `not-merging`, `handed-over` (the steward gives up on the pull request) |
 
 The text gets a line `Pull request: acme/app#7 at 0123456789ab: a check is red`.
 
+A hand-over (`"reason": "handed-over"`) is how a steward gives a pull request up to the owner. It
+always goes to the owner (target `owner`, `"receivers": []`, `"route": "owner"`), whoever works on
+the branch. `to` is `owner`, or `branch:<project>/<branch>` to say which branch it was meant for:
+the service then adds the line `Meant for: branch:<project>/<branch>; a steward's hand-over goes to
+the owner`. Any other `to` is `422`, and so is `"to": "owner"` with another reason. The other
+reasons are routed as below.
+
 Budget: one notice per (bot, `pull`, `head`, `reason`), for good; a new head commit or another
-reason is a new key. At most 60 notices an hour per bot. The ordinary budgets (6 an hour, 4
+reason is a new key, so a hand-over after a `not-merging` notice to the author about the same head
+is still taken. At most 60 notices an hour per bot. The ordinary budgets (6 an hour, 4
 between two sessions, the same text twice) do not apply to a steward. A dry run (`"dry_run":
 true`) checks everything and does not use the key up. A repeat of a used key is refused but not
 counted as noise on the owner's page, since a polling bot repeats itself by design.
@@ -121,7 +129,7 @@ counted as noise on the owner's page, since a polling bot repeats itself by desi
 | Status | When |
 | --- | --- |
 | `201` | sent; the body says who gets it (`receivers`) |
-| `422` | a field is missing or malformed; a steward sending another kind, a notice without the three fields, or a notice to `@role`/`project:`; anyone else using `pull`, `head` or `reason` |
+| `422` | a field is missing or malformed; a steward sending another kind, a notice without the three fields, or a notice to `@role`/`project:`; a hand-over to anything but `owner` or a branch, `owner` with another reason; anyone else using `pull`, `head` or `reason` |
 | `429` | `budget: one notice per pull request, head commit and reason; ... was told at HH:MM UTC`, or the hourly ceiling |
 | `409` | nobody to deliver to (no such session, it ended, nobody holds the role) |
 
@@ -142,8 +150,10 @@ every other form of `to` at most 40. A project that does not exist is `409` (`th
 - If there is none, or the session has ended or its process is gone, the notice goes to the
   owner instead (target `owner`, shown on the owner's page), with no receivers, and the service
   adds the line `Meant for: branch:<project>/<branch>, where nobody works now` to the text.
+- A steward's hand-over (`"reason": "handed-over"`) goes to the owner either way (see
+  [Stewards](#notices-post-v1messages)).
 
-The reply says which happened, in a field present only for branch addresses:
+The reply says which happened, in a field present only for branch addresses and hand-overs:
 
 ```json
 {"id": 41, "project": "demo", "topic": "general", "kind": "notice", "text": "...",

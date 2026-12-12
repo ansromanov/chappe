@@ -39,8 +39,9 @@ and no way to greet, thank, acknowledge or report progress. Add --handle HANDLE
       sessions registered on that branch, or the owner when nobody works there.
       A steward (a bot listed in CHAPPE_STEWARD_TOOLS, registered with the role
       steward) adds --pull OWNER/REPO#N --head SHA --reason REASON (checks-red,
-      main-red, review-threads, not-merging): one notice per pull request, head
-      and reason.
+      main-red, review-threads, not-merging, handed-over): one notice per pull
+      request, head and reason. handed-over (the steward gives up) goes to the
+      owner, with --to owner or branch:PROJECT/BRANCH.
   owner --what TEXT --why TEXT --expect TEXT
       You are blocked on a decision or permission only the owner can give.
   approve --action ACTION --target TEXT --why TEXT [--head SHA] [--by 30m] [--topic NAME]
