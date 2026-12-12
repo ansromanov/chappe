@@ -1,0 +1,46 @@
+[today]
+message project=demo kind=announce count=3
+message project=demo kind=ask count=3
+message project=all kind=announce count=2
+message project=demo kind=owner count=2
+message project=demo kind=answer count=1
+message project=demo kind=notice count=1
+deliveries count=3 median=100 p95=300
+answers count=1 median=200 p95=200
+asks=3 answered=1 expired=0
+rejection reason=duplicate count=1
+rejection reason=secret count=1
+topic project=demo topic=general count=9
+topic project=all topic=build count=1
+topic project=all topic=general count=1
+topic project=demo topic=events count=1
+[week]
+message project=demo kind=ask count=4
+message project=all kind=announce count=3
+message project=demo kind=announce count=3
+message project=demo kind=owner count=2
+message project=demo kind=answer count=1
+message project=demo kind=notice count=1
+deliveries count=3 median=100 p95=300
+answers count=1 median=200 p95=200
+asks=4 answered=1 expired=1
+rejection reason=secret count=2
+rejection reason=duplicate count=1
+topic project=demo topic=general count=10
+topic project=all topic=general count=2
+topic project=all topic=build count=1
+topic project=demo topic=events count=1
+[webhooks]
+webhook repo=? forge=github last_at=1800253430 ok=0 failed=1
+webhook repo=acme/demo forge=gitea last_at=1800253420 ok=1 failed=1
+webhook repo=acme/demo forge=github last_at=1800253400 ok=1 failed=0
+webhook repo=acme/web forge=github last_at=1800253410 ok=1 failed=0
+[wakes]
+wake machine=host-a outcome=woken count=1
+wake machine=mac outcome=woken count=2
+wake machine=mac outcome=failed count=1
+[pairs]
+pair from=claude to=codex count=3
+pair from=owner to=claude count=3
+pair from=claude to=claude count=1
+pair from=codex to=claude count=1
