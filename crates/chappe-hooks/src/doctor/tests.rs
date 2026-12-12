@@ -520,3 +520,137 @@ fn the_doctor_says_the_origin_remote_decided_the_project_and_never_prints_its_ad
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn hooks_of_antigravity_are_found_in_a_hooks_file_with_their_events() {
+    // The shape `agy` reads: a hook name, its events, and for tool events a matcher group.
+    let text = r#"{
+        "chappe": {
+            "SessionStart": [{"type": "command", "command": "PATH=$HOME/.local/bin:$PATH chappe hook antigravity SessionStart"}],
+            "PreInvocation": [{"command": "chappe hook antigravity PreInvocation"}]
+        },
+        "other": {"PreInvocation": [{"type": "command", "command": "bash ./state.sh session"}]},
+        "off": {"enabled": false, "Stop": [{"command": "chappe hook antigravity Stop"}]},
+        "tools": {"PostToolUse": [{"matcher": ".*", "hooks": [{"command": "/opt/bin/chappe hook antigravity PostToolUse"}]}]}
+    }"#;
+    let mut found = antigravity::hooks_in(text);
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            (
+                "PostToolUse".to_string(),
+                "/opt/bin/chappe hook antigravity PostToolUse".to_string()
+            ),
+            (
+                "PreInvocation".to_string(),
+                "chappe hook antigravity PreInvocation".to_string()
+            ),
+            (
+                "SessionStart".to_string(),
+                "PATH=$HOME/.local/bin:$PATH chappe hook antigravity SessionStart".to_string()
+            ),
+        ]
+    );
+    assert!(antigravity::hooks_in("not json").is_empty());
+    // A hook of Claude Code is not one of Antigravity.
+    assert!(
+        antigravity::hooks_in(r#"{"x": {"Stop": [{"command": "chappe hook claude Stop"}]}}"#)
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_events_of_the_template_that_no_antigravity_hook_covers_are_named() {
+    let hook = |e: &str| (e.to_string(), format!("chappe hook antigravity {e}"));
+    let table = [
+        (Vec::new(), vec!["SessionStart", "PreInvocation"]),
+        (vec![hook("SessionStart")], vec!["PreInvocation"]),
+        (vec![hook("PreInvocation")], vec!["SessionStart"]),
+        (vec![hook("SessionStart"), hook("PreInvocation")], vec![]),
+    ];
+    for (found, want) in table {
+        assert_eq!(antigravity::missing_events(&found), want, "{found:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_doctor_checks_the_antigravity_hooks_where_agy_is_installed() {
+    let home = temp_dir("agy-home");
+    let bin = temp_dir("agy-bin");
+    executable(&bin, "agy");
+    executable(&bin, "chappe");
+    let env = Env {
+        vars: [
+            ("HOME".to_string(), home.display().to_string()),
+            ("PATH".into(), bin.display().to_string()),
+            ("CHAPPE_DOCTOR_HOOK_PATH".into(), "/usr/bin:/bin".into()),
+        ]
+        .into(),
+        cwd: Some("/nonexistent-doctor-cwd".into()),
+    };
+    let doctor = |env: &Env| {
+        let mut out = Vec::new();
+        run(env, &mut out);
+        String::from_utf8(out).unwrap()
+    };
+
+    // Installed, no hooks: its sessions do not register by themselves.
+    let text = doctor(&env);
+    assert!(
+        text.contains("warn  hooks of Antigravity CLI")
+            && text.contains("no hook `chappe hook antigravity <Event>`"),
+        "{text}"
+    );
+
+    // A hook whose PATH lacks chappe fails; the missing event is named.
+    std::fs::create_dir_all(home.join(".gemini/config")).unwrap();
+    std::fs::write(
+        home.join(".gemini/config/hooks.json"),
+        r#"{"chappe": {"SessionStart": [{"command": "chappe hook antigravity SessionStart"}]}}"#,
+    )
+    .unwrap();
+    let text = doctor(&env);
+    assert!(
+        text.contains("FAIL  agy hook in ~/.gemini/config/hooks.json")
+            && text.contains("`chappe` is not found with PATH=/usr/bin:/bin"),
+        "{text}"
+    );
+    assert!(text.contains("no hook for PreInvocation"), "{text}");
+
+    // The template's form: the command sets its own PATH.
+    std::fs::write(
+        home.join(".gemini/config/hooks.json"),
+        format!(
+            r#"{{"chappe": {{"SessionStart": [{{"command": "PATH={0}:$PATH chappe hook antigravity SessionStart"}}],
+                "PreInvocation": [{{"command": "PATH={0}:$PATH chappe hook antigravity PreInvocation"}}]}}}}"#,
+            bin.display()
+        ),
+    )
+    .unwrap();
+    let text = doctor(&env);
+    assert!(
+        text.contains("ok    agy hook in ~/.gemini/config/hooks.json"),
+        "{text}"
+    );
+    assert!(!text.contains("hooks of Antigravity CLI"), "{text}");
+}
+
+#[test]
+fn without_agy_and_its_hooks_the_doctor_says_nothing_about_it() {
+    let home = temp_dir("no-agy");
+    let env = Env {
+        vars: [
+            ("HOME".to_string(), home.display().to_string()),
+            ("PATH".into(), String::new()),
+            ("CHAPPE_DOCTOR_HOOK_PATH".into(), "/nonexistent".into()),
+        ]
+        .into(),
+        cwd: Some("/nonexistent-doctor-cwd".into()),
+    };
+    let mut out = Vec::new();
+    run(&env, &mut out);
+    let text = String::from_utf8(out).unwrap();
+    assert!(!text.contains("Antigravity"), "{text}");
+}

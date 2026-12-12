@@ -168,6 +168,8 @@ impl Env {
             Some("codex")
         } else if self.get("CLAUDECODE").is_some() || self.get("CLAUDE_CODE_SESSION_ID").is_some() {
             Some("claude")
+        } else if self.get("ANTIGRAVITY_CONVERSATION_ID").is_some() {
+            Some("antigravity")
         } else {
             None
         }

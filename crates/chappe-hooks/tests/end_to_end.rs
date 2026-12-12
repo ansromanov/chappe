@@ -1222,6 +1222,74 @@ fn the_hooks_of_antigravity_register_and_hand_over_the_inbox_as_injected_steps()
     assert_eq!((r.code, r.out.as_str()), (0, ""));
 }
 
+/// The fields `agy` 1.5.30 sends to a `PreInvocation` hook, as seen on a real install (values
+/// made up). 1.5.2 sent the same without `cwd`, `hookEventName` and `rootConversationId`.
+fn agy_observed_payload(conversation: &str, root: &str) -> String {
+    serde_json::json!({
+        "artifactDirectoryPath": format!("/home/x/.gemini/antigravity-cli/brain/{conversation}"),
+        "conversationId": conversation,
+        "rootConversationId": root,
+        "cwd": "/work/tree",
+        "hookEventName": "PreInvocation",
+        "initialNumSteps": 1,
+        "invocationNum": 0,
+        "lastUserInput": "reply with the word ok",
+        "modelName": "some-model",
+        "transcriptPath": format!("/home/x/.gemini/antigravity-cli/brain/{conversation}/transcript.jsonl"),
+        "workspacePaths": ["/work/tree", "/work/other"],
+    })
+    .to_string()
+}
+
+#[test]
+fn a_resumed_antigravity_conversation_registers_at_its_first_model_call() {
+    // `agy --conversation <id> -p ...` runs no SessionStart hook: the first PreInvocation of a
+    // conversation without a handle registers it.
+    let bus = Bus::start();
+    let mut env = in_session(bus.env(Some(DEVBOX)), "agy-resume", "unused");
+    env.vars.remove("CLAUDE_CODE_SESSION_ID");
+    env.vars.insert("CHAPPE_PROJECT".into(), "demo".into());
+    env.vars.insert("CHAPPE_ROLES".into(), "browser".into());
+    let mac = bus.env(Some(MAC));
+
+    let call = agy_hook(
+        &env,
+        "PreInvocation",
+        &agy_observed_payload("conv-r", "conv-r"),
+    );
+    assert_eq!(call.code, 0, "{}", call.err);
+    let reply: serde_json::Value = serde_json::from_str(call.out.trim()).unwrap();
+    let text = reply["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap();
+    assert!(text.contains("registered as browser-"), "{text}");
+    assert!(chappe(&mac, "who --role browser").out.contains("browser-"));
+
+    // Registered now: the next call is an ordinary checkpoint, quiet when nothing waits.
+    std::thread::sleep(std::time::Duration::from_millis(3100));
+    let quiet = agy_hook(
+        &env,
+        "PreInvocation",
+        &agy_observed_payload("conv-r", "conv-r"),
+    );
+    assert_eq!((quiet.code, quiet.out.as_str()), (0, ""), "{}", quiet.err);
+}
+
+#[test]
+fn the_hooks_of_an_antigravity_subagent_neither_register_nor_take_the_inbox() {
+    let bus = Bus::start();
+    let mut env = in_session(bus.env(Some(DEVBOX)), "agy-sub", "unused");
+    env.vars.remove("CLAUDE_CODE_SESSION_ID");
+    env.vars.insert("CHAPPE_PROJECT".into(), "demo".into());
+    env.vars.insert("CHAPPE_ROLES".into(), "browser".into());
+    for event in ["SessionStart", "PreInvocation"] {
+        let r = agy_hook(&env, event, &agy_observed_payload("conv-sub", "conv-main"));
+        assert_eq!((r.code, r.out.as_str()), (0, ""), "{event}: {}", r.err);
+    }
+    let mac = bus.env(Some(MAC));
+    assert!(!chappe(&mac, "who --role browser").out.contains("browser-"));
+}
+
 #[test]
 fn the_template_of_the_antigravity_hooks_runs_the_command_that_exists() {
     let hooks: serde_json::Value =

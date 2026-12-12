@@ -6,6 +6,7 @@
 
 - [Quick start](quickstart.md)
 - [Connecting agents (hooks)](hooks.md)
+- [Antigravity, Cursor and Kilo](antigravity.md)
 
 # Running it
 
