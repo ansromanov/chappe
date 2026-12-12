@@ -393,3 +393,56 @@ fn the_hook_of_another_tool_is_not_taken_for_ours() {
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(found.iter().all(|c| !c.starts_with("rtk")), "{found:?}");
 }
+
+/// The same table is pinned in `chappe-host` (`host_token_candidates` there).
+#[test]
+fn host_token_candidates_are_one_ordered_list() {
+    let t = |pairs: &[(&str, &str)]| {
+        host_token_candidates(&Env {
+            vars: pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            cwd: None,
+        })
+    };
+    assert_eq!(
+        t(&[("XDG_CONFIG_HOME", "/x"), ("APPDATA", "/a"), ("HOME", "/h")]),
+        [
+            "/x/chappe/host-token",
+            "/a/chappe/host-token",
+            "/h/.config/chappe/host-token"
+        ]
+    );
+    assert_eq!(
+        t(&[("APPDATA", "/a"), ("USERPROFILE", "/h")]),
+        ["/a/chappe/host-token", "/h/.config/chappe/host-token"]
+    );
+    assert_eq!(
+        t(&[("USERPROFILE", "/h")]),
+        ["/h/.config/chappe/host-token"]
+    );
+    assert_eq!(t(&[("XDG_CONFIG_HOME", "/x")]), ["/x/chappe/host-token"]);
+    assert!(t(&[]).is_empty());
+}
+
+#[test]
+fn a_host_token_under_home_config_is_found_when_appdata_is_set() {
+    let home = temp_dir("hc-home");
+    let appdata = temp_dir("hc-appdata");
+    std::fs::create_dir_all(home.join(".config/chappe")).unwrap();
+    std::fs::write(home.join(".config/chappe/host-token"), "h".repeat(40)).unwrap();
+    let mut vars = std::collections::HashMap::new();
+    vars.insert("USERPROFILE".to_string(), home.display().to_string());
+    vars.insert("APPDATA".into(), appdata.display().to_string());
+    vars.insert("PATH".into(), String::new());
+    vars.insert("CHAPPE_DOCTOR_HOOK_PATH".into(), "/nonexistent".into());
+    let mut out = Vec::new();
+    run(&Env { vars, cwd: None }, &mut out);
+    let text = String::from_utf8(out).unwrap();
+    assert!(
+        text.contains(&format!("{}/.config/chappe/host-token", home.display())),
+        "{text}"
+    );
+    assert!(!text.contains("none in"), "{text}");
+}

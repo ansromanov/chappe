@@ -14,8 +14,12 @@ them. A machine without it works: its sessions read messages at their checkpoint
 `install.sh` and `install.ps1` install `chappe-host` with `chappe` by default. Then:
 
 1. Issue a token for the machine's daemon like for any agent (a file `<machine>.host` in the service's token
-   directory) and save it on the machine as `~/.config/chappe/host-token`, mode 0600
-   (`%APPDATA%\chappe\host-token` on Windows), or point `CHAPPE_HOST_TOKEN_FILE` at it.
+   directory) and save it on the machine as `host-token` in the config directory (mode 0600 where the
+   system has modes), or point `CHAPPE_HOST_TOKEN_FILE` at it. Without that variable the daemon and
+   `chappe doctor` look, in this order, at `$XDG_CONFIG_HOME/chappe/host-token`,
+   `%APPDATA%\chappe\host-token` (Windows), `~/.config/chappe/host-token` (`~` is `HOME`, else
+   `USERPROFILE`), and use the first file that exists. On Windows the usual place is
+   `%APPDATA%\chappe\host-token`; a token kept under `~/.config` is found too.
 2. Set `CHAPPE_URL`, and `CHAPPE_HOST_CLAUDE` and `CHAPPE_HOST_CODEX` if `claude` or `codex` are not
    on the `PATH` of a service.
 3. Run it as a service of the user:
@@ -24,7 +28,19 @@ them. A machine without it works: its sessions read messages at their checkpoint
 | --- | --- |
 | Linux | [`chappe-host.service`](https://github.com/ansromanov/chappe/blob/main/adapters/host/chappe-host.service), a systemd user unit; commands at the top of the file |
 | macOS | [`com.example.chappe-host.plist`](https://github.com/ansromanov/chappe/blob/main/adapters/host/com.example.chappe-host.plist), a launchd agent; replace `USER` |
-| Windows | `CHAPPE_HOST_TASK=1` with `install.ps1` registers a scheduled task that starts it at logon |
+| Windows | [`chappe-host.ps1`](https://github.com/ansromanov/chappe/blob/main/adapters/host/chappe-host.ps1), a wrapper that sets the environment and restarts the daemon with a back-off, and [`chappe-host-task.ps1`](https://github.com/ansromanov/chappe/blob/main/adapters/host/chappe-host-task.ps1), which registers it as a scheduled task; see below |
+
+On Windows, with both scripts saved in one folder, run in PowerShell as the user who will own the sessions:
+
+```powershell
+.\chappe-host-task.ps1 -Url https://chappe.example.com -StartNow
+```
+
+The task starts at logon in a hidden window, has no time limit and is restarted if it fails; running the
+command again replaces it (`-Claude`, `-Codex`, `-TokenFile` and `-BinDir` set the paths that differ from the
+defaults; without `-TokenFile` the daemon uses the token rule above; remove it with `Unregister-ScheduledTask chappe-host -Confirm:$false`). `CHAPPE_HOST_TASK=1` with
+`install.ps1` registers the same task name with a bare `chappe-host.exe`, which reads its settings from the user's
+environment variables; use the scripts above for a task that needs none, since either replaces the other.
 
 ## What the daemon reports
 

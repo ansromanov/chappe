@@ -72,6 +72,15 @@ jobs:
       - name: Stop PostgreSQL with TLS
         if: always() && matrix.os == 'ubuntu-latest'
         run: docker stop chappe-pg-tls
+      - name: PowerShell scripts parse
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($f in (Get-ChildItem install.ps1, adapters/host/*.ps1)) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $errors | ForEach-Object { Write-Error "$($f.Name): $_" }; throw "$($f.Name) does not parse" }
+          }
       - name: install.ps1 against a local release
         if: runner.os == 'Windows'
         shell: pwsh
