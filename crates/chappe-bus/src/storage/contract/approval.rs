@@ -9,7 +9,7 @@ use crate::storage::approval::METHODS;
 use crate::storage::{ApprovalCounts, ApprovalStore, MessageStore, NewApproval, NewRecord};
 
 impl Backend {
-    fn approvals(&self) -> &dyn ApprovalStore {
+    pub(super) fn approvals(&self) -> &dyn ApprovalStore {
         match self {
             Backend::Sqlite(s) => s,
             Backend::Fake(s) => s,

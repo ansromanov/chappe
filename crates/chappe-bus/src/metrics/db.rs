@@ -2,12 +2,12 @@
 //! restart does not lose it and nothing has to be instrumented (docs/adr/0003-observability.md).
 //! They are counters only while nobody deletes the rows they count.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
-
-use rusqlite::Connection;
 
 use super::{SERIES, escape, num};
 use crate::registry::Filter;
+use crate::storage::{Counted, DatabaseFacts, MetricCounts, MetricTimes, TimeBuckets};
 use crate::store::{Result, Store};
 
 /// One series, written when it has rows.
@@ -40,65 +40,26 @@ fn emit(out: &mut String, name: &str, rows: &[(Vec<String>, i64)]) {
     }
 }
 
-/// Rows of `(label values..., count)`.
-fn grouped(
-    conn: &Connection,
-    sql: &str,
-    labels: usize,
-) -> rusqlite::Result<Vec<(Vec<String>, i64)>> {
-    let mut stmt = conn.prepare(sql)?;
-    let rows = stmt.query_map([], |r| {
-        let mut values = Vec::with_capacity(labels);
-        for i in 0..labels {
-            values.push(r.get::<_, String>(i)?);
-        }
-        Ok((values, r.get::<_, i64>(labels)?))
-    })?;
-    rows.collect()
+/// Rows sorted by their label values.
+fn sorted(mut rows: Counted) -> Counted {
+    rows.sort();
+    rows
 }
 
-/// A histogram of whole seconds, counted by the database: `inner` selects the label columns
-/// (as many as the series has) and `d`, the duration.
-fn emit_hist(conn: &Connection, out: &mut String, name: &str, inner: &str) -> rusqlite::Result<()> {
+/// One histogram series of whole seconds, written when it has rows, sorted by its labels.
+fn histogram(out: &mut String, name: &str, mut rows: Vec<TimeBuckets>) {
     let Some(s) = SERIES.iter().find(|s| s.name == name) else {
-        return Ok(());
+        return;
     };
+    rows.sort_by(|a, b| a.labels.cmp(&b.labels));
     let bounds = s.buckets.bounds();
-    let cols: String = bounds
-        .iter()
-        .map(|b| format!(", COALESCE(SUM(d <= {b}), 0)"))
-        .collect();
-    let labels = s.labels.len();
-    let group = (1..=labels)
-        .map(|i| i.to_string())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let select = (0..labels).map(|i| format!("l{i}, ")).collect::<String>();
-    let sql = format!(
-        "SELECT {select}COUNT(*), COALESCE(SUM(d), 0){cols} FROM ({inner}) {}",
-        if labels == 0 {
-            String::new()
-        } else {
-            format!("GROUP BY {group} ORDER BY {group}")
-        }
-    );
-    let mut stmt = conn.prepare(&sql)?;
     let mut body = String::new();
-    let mut rows = stmt.query([])?;
-    while let Some(r) = rows.next()? {
-        let values: Vec<String> = (0..labels)
-            .map(|i| r.get::<_, String>(i))
-            .collect::<rusqlite::Result<_>>()?;
-        let count: i64 = r.get(labels)?;
-        if count == 0 {
-            continue;
-        }
-        let sum: i64 = r.get(labels + 1)?;
+    for row in rows.iter().filter(|r| r.count > 0) {
         let labelled = |extra: Option<(&str, String)>| {
             let mut parts: Vec<String> = s
                 .labels
                 .iter()
-                .zip(&values)
+                .zip(&row.labels)
                 .map(|(l, v)| format!("{l}=\"{}\"", escape(v)))
                 .collect();
             if let Some((k, v)) = extra {
@@ -110,8 +71,7 @@ fn emit_hist(conn: &Connection, out: &mut String, name: &str, inner: &str) -> ru
                 format!("{{{}}}", parts.join(","))
             }
         };
-        for (i, bound) in bounds.iter().enumerate() {
-            let n: i64 = r.get(labels + 2 + i)?;
+        for (bound, n) in bounds.iter().zip(&row.buckets) {
             let _ = writeln!(
                 body,
                 "{name}_bucket{} {n}",
@@ -120,126 +80,109 @@ fn emit_hist(conn: &Connection, out: &mut String, name: &str, inner: &str) -> ru
         }
         let _ = writeln!(
             body,
-            "{name}_bucket{} {count}",
-            labelled(Some(("le", "+Inf".into())))
+            "{name}_bucket{} {}",
+            labelled(Some(("le", "+Inf".into()))),
+            row.count
         );
-        let _ = writeln!(body, "{name}_sum{} {}", labelled(None), num(sum as f64));
-        let _ = writeln!(body, "{name}_count{} {count}", labelled(None));
+        let _ = writeln!(body, "{name}_sum{} {}", labelled(None), num(row.sum as f64));
+        let _ = writeln!(body, "{name}_count{} {}", labelled(None), row.count);
     }
     if !body.is_empty() {
         let _ = writeln!(out, "# HELP {name} {}", s.help);
         let _ = writeln!(out, "# TYPE {name} histogram");
         out.push_str(&body);
     }
-    Ok(())
 }
 
-fn read(conn: &Connection, now: i64) -> rusqlite::Result<String> {
-    let mut out = String::new();
-    emit(
-        &mut out,
-        "chappe_messages_total",
-        &grouped(
-            conn,
-            "SELECT project, kind,
-                    CASE sender WHEN 'owner' THEN 'owner' WHEN 'forge' THEN 'forge' ELSE 'agent' END,
-                    COUNT(*)
-             FROM messages GROUP BY 1, 2, 3 ORDER BY 1, 2, 3",
-            3,
-        )?,
-    );
-    emit(
-        &mut out,
-        "chappe_rejections_total",
-        &grouped(
-            conn,
-            "SELECT project, reason, COUNT(*) FROM rejections GROUP BY 1, 2 ORDER BY 1, 2",
-            2,
-        )?,
-    );
-    emit(
-        &mut out,
-        "chappe_asks_closed_total",
-        &grouped(
-            conn,
-            "SELECT m.project, COUNT(*) FROM ask_closed c JOIN messages m ON m.id = c.message_id
-             GROUP BY 1 ORDER BY 1",
-            1,
-        )?,
-    );
-    for (name, sql) in [
-        (
-            "chappe_deliveries",
-            "SELECT state, COUNT(*) FROM deliveries GROUP BY 1 ORDER BY 1",
-        ),
-        (
-            "chappe_wakes",
-            "SELECT state, COUNT(*) FROM wakes GROUP BY 1 ORDER BY 1",
-        ),
-        (
-            "chappe_approvals",
-            "SELECT state, COUNT(*) FROM approvals GROUP BY 1 ORDER BY 1",
-        ),
-    ] {
-        emit(&mut out, name, &grouped(conn, sql, 1)?);
+/// Sessions counted by `(state, tool)`, sorted. The state is the one the page shows, so it
+/// is computed, not stored.
+fn session_rows<'a>(sessions: impl IntoIterator<Item = (&'a str, &'a str)>) -> Counted {
+    let mut counts: BTreeMap<(&str, &str), i64> = BTreeMap::new();
+    for key in sessions {
+        *counts.entry(key).or_insert(0) += 1;
     }
-    emit_hist(
-        conn,
-        &mut out,
-        "chappe_delivery_seconds",
-        "SELECT d.delivered_at - m.created_at AS d FROM deliveries d
-         JOIN messages m ON m.id = d.message_id
-         WHERE d.state = 'delivered' AND d.delivered_at IS NOT NULL",
-    )?;
-    emit_hist(
-        conn,
-        &mut out,
-        "chappe_answer_seconds",
-        "SELECT m.project AS l0, a.created_at - m.created_at AS d FROM messages a
-         JOIN messages m ON m.id = a.answers",
-    )?;
-    // Sessions: the state is the one the page shows, so it is computed, not stored.
-    let sessions = match crate::registry::live_sessions(conn, Filter::default(), now) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("chappe-bus: metrics: sessions: {e}");
-            Vec::new()
-        }
-    };
-    let mut counts: std::collections::BTreeMap<(String, String), i64> = Default::default();
-    for s in &sessions {
-        *counts
-            .entry((s.state(now).as_str().to_string(), s.tool.clone()))
-            .or_insert(0) += 1;
-    }
-    let rows: Vec<_> = counts
+    counts
         .into_iter()
-        .map(|((state, tool), n)| (vec![state, tool], n))
-        .collect();
-    emit(&mut out, "chappe_sessions", &rows);
-    let pages: i64 = conn.query_row("PRAGMA page_count", [], |r| r.get(0))?;
-    let size: i64 = conn.query_row("PRAGMA page_size", [], |r| r.get(0))?;
+        .map(|((state, tool), n)| (vec![state.to_string(), tool.to_string()], n))
+        .collect()
+}
+
+/// The text of the series read from the database, in their order.
+fn render(
+    counts: MetricCounts,
+    times: MetricTimes,
+    sessions: Counted,
+    db: DatabaseFacts,
+) -> String {
+    let mut out = String::new();
+    for (name, rows) in [
+        ("chappe_messages_total", counts.messages),
+        ("chappe_rejections_total", counts.rejections),
+        ("chappe_asks_closed_total", counts.asks_closed),
+        ("chappe_deliveries", counts.deliveries),
+        ("chappe_wakes", counts.wakes),
+        ("chappe_approvals", counts.approvals),
+    ] {
+        emit(&mut out, name, &sorted(rows));
+    }
+    histogram(&mut out, "chappe_delivery_seconds", times.deliveries);
+    histogram(&mut out, "chappe_answer_seconds", times.answers);
+    emit(&mut out, "chappe_sessions", &sorted(sessions));
     emit(
         &mut out,
         "chappe_database_size_bytes",
-        &[(vec![], pages * size)],
+        &[(vec![], db.size_bytes)],
     );
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     emit(
         &mut out,
         "chappe_database_schema_version",
-        &[(vec![], version)],
+        &[(vec![], db.schema_version)],
     );
-    Ok(out)
+    out
+}
+
+/// The bucket bounds of a histogram series.
+fn bounds(name: &str) -> &'static [f64] {
+    SERIES
+        .iter()
+        .find(|s| s.name == name)
+        .map_or(&[], |s| s.buckets.bounds())
 }
 
 impl Store {
+    /// The series read from the database: read in one transaction, then shaped.
+    fn read_db_series(&self, now: i64) -> Result<String> {
+        let (counts, times, db) = self.atomic(|tx| {
+            Ok((
+                tx.metric_counts()?,
+                tx.metric_times(
+                    bounds("chappe_delivery_seconds"),
+                    bounds("chappe_answer_seconds"),
+                )?,
+                tx.database_facts()?,
+            ))
+        })?;
+        let sessions = match self.registry().live_sessions(Filter::default(), now) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("chappe-bus: metrics: sessions: {e}");
+                Vec::new()
+            }
+        };
+        let sessions = session_rows(
+            sessions
+                .iter()
+                .map(|s| (s.state(now).as_str(), s.tool.as_str())),
+        );
+        Ok(render(counts, times, sessions, db))
+    }
+
     /// The whole text of `/metrics`: the series counted in the process, and the ones read from
     /// the database (as of at most ten seconds ago).
     pub fn scrape(&self, now: i64) -> Result<String> {
         let mut out = self.metrics().render();
         let db = self.metrics().cached(now, || {
-            read(&self.conn(), now)
+            self.read_db_series(now)
                 .map_err(|e| eprintln!("chappe-bus: metrics: {e}"))
                 .ok()
         });

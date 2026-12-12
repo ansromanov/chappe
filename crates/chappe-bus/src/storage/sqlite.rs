@@ -17,11 +17,9 @@ mod message;
 mod notification;
 pub(crate) mod registry;
 mod schema;
+mod stats;
 mod wake;
-#[cfg(test)]
 pub(crate) use schema::MIGRATIONS;
-#[cfg(not(test))]
-use schema::MIGRATIONS;
 
 pub struct Sqlite {
     conn: Mutex<Connection>,
@@ -86,7 +84,8 @@ impl Sqlite {
         })
     }
 
-    /// The raw connection. Transitional (see `Store::conn`).
+    /// The raw connection, under the mutex. Outside `storage`, only tests use it (see
+    /// `Store::conn`).
     pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
         // A poisoned lock only means a handler panicked; the data is intact.
         self.conn.lock().unwrap_or_else(|e| e.into_inner())

@@ -17,6 +17,7 @@ mod forge;
 mod message;
 mod notification;
 mod registry;
+mod stats;
 mod wake;
 
 pub use message::{FakeDelivery, FakeMessage};

@@ -7,7 +7,8 @@ use crate::forge::{Claim, Lease, LeaseKind};
 use crate::registry::NewSession;
 use crate::storage::forge::METHODS;
 use crate::storage::{
-    DueDigest, ForgeActivity, ForgeHorizon, ForgeStore, LeaseFacts, NewClaim, NewLease, WakeState,
+    DueDigest, ForgeActivity, ForgeHorizon, ForgeStore, LeaseFacts, NewClaim, NewLease, StatsStore,
+    WakeState,
 };
 use crate::store::Agent;
 
@@ -15,7 +16,7 @@ const REPO: &str = "acme/demo";
 const DAY: i64 = 86_400;
 
 impl Backend {
-    fn forge(&self) -> &dyn ForgeStore {
+    pub(super) fn forge(&self) -> &dyn ForgeStore {
         match self {
             Backend::Sqlite(s) => s,
             Backend::Fake(s) => s,
@@ -327,6 +328,35 @@ contract_tests! {
                 assert_eq!(f.activity_counts(T0).unwrap()["demo"], (1, 1), "activity forgotten");
             },
         );
+    }
+
+    log_webhook_keeps_a_month_of_deliveries => |s| {
+        let check = |f: &dyn ForgeStore, st: &dyn StatsStore| {
+            f.log_webhook("gitea", REPO, "comment", "accepted", T0).unwrap();
+            f.log_webhook("gitea", REPO, "merged", "error", T0 + 1).unwrap();
+            let later = T0 + crate::stats::KEEP_LOGS_SECS + 1;
+            f.log_webhook("github", "?", "unknown", "bad_signature", later).unwrap();
+            let mut seen: Vec<_> = st
+                .traffic_since(0)
+                .unwrap()
+                .webhooks
+                .into_iter()
+                .map(|w| (w.repo, w.forge, w.last_at, w.ok, w.failed))
+                .collect();
+            seen.sort();
+            assert_eq!(
+                seen,
+                [("?".to_string(), "github".to_string(), later, 0, 1), (REPO.to_string(), "gitea".to_string(), T0 + 1, 0, 1)],
+                "a delivery older than the month is gone when the next one is kept"
+            );
+        };
+        check(s.forge(), s.stats());
+        s.fresh()
+            .atomic(|tx| {
+                check(&*tx, &*tx);
+                Ok(())
+            })
+            .unwrap();
     }
 
     forge_writes_inside_a_failed_atomic_leave_nothing => |s| {

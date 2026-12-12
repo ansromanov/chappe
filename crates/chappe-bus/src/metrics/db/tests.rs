@@ -289,3 +289,112 @@ fn delivery_and_answer_times_are_histograms_in_seconds() {
         "{out}"
     );
 }
+
+mod shape {
+    use super::super::{histogram, render, session_rows};
+    use crate::storage::{Counted, DatabaseFacts, MetricCounts, MetricTimes, TimeBuckets};
+
+    fn rows(list: &[(&[&str], i64)]) -> Counted {
+        list.iter()
+            .map(|(l, n)| (l.iter().map(|s| s.to_string()).collect(), *n))
+            .collect()
+    }
+
+    #[test]
+    fn sessions_are_counted_by_state_and_tool_in_order() {
+        let counted = session_rows([
+            ("idle", "codex"),
+            ("active", "claude"),
+            ("active", "claude"),
+            ("active", "codex"),
+        ]);
+        assert_eq!(
+            counted,
+            rows(&[
+                (&["active", "claude"], 2),
+                (&["active", "codex"], 1),
+                (&["idle", "codex"], 1)
+            ])
+        );
+        assert!(session_rows([]).is_empty());
+    }
+
+    #[test]
+    fn a_histogram_is_written_with_cumulative_buckets_a_sum_and_a_count_by_its_labels() {
+        let mut out = String::new();
+        let t = |project: &str, count, sum| TimeBuckets {
+            labels: vec![project.into()],
+            count,
+            sum,
+            buckets: vec![0, 0, 0, count, count, count, count, count, count],
+        };
+        histogram(
+            &mut out,
+            "chappe_answer_seconds",
+            vec![t("zeta", 2, 200), t("demo", 1, 120)],
+        );
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines[1], "# TYPE chappe_answer_seconds histogram");
+        assert_eq!(
+            lines[2], "chappe_answer_seconds_bucket{project=\"demo\",le=\"1\"} 0",
+            "sorted by the labels"
+        );
+        assert!(lines.contains(&"chappe_answer_seconds_bucket{project=\"demo\",le=\"300\"} 1"));
+        assert!(lines.contains(&"chappe_answer_seconds_bucket{project=\"zeta\",le=\"+Inf\"} 2"));
+        assert!(lines.contains(&"chappe_answer_seconds_sum{project=\"zeta\"} 200"));
+        assert!(lines.contains(&"chappe_answer_seconds_count{project=\"demo\"} 1"));
+        let mut empty = String::new();
+        histogram(&mut empty, "chappe_answer_seconds", vec![]);
+        assert_eq!(empty, "", "no rows, no series");
+    }
+
+    #[test]
+    fn the_page_is_the_series_in_their_order_sorted_by_labels() {
+        let counts = MetricCounts {
+            messages: rows(&[
+                (&["zeta", "ask", "agent"], 1),
+                (&["demo", "announce", "owner"], 2),
+            ]),
+            deliveries: rows(&[(&["queued"], 3), (&["delivered"], 1)]),
+            ..MetricCounts::default()
+        };
+        let out = render(
+            counts,
+            MetricTimes::default(),
+            rows(&[(&["active", "claude"], 1)]),
+            DatabaseFacts {
+                size_bytes: 4096,
+                schema_version: 9,
+            },
+        );
+        let names: Vec<&str> = out
+            .lines()
+            .filter_map(|l| l.strip_prefix("# TYPE "))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "chappe_messages_total counter",
+                "chappe_deliveries gauge",
+                "chappe_sessions gauge",
+                "chappe_database_size_bytes gauge",
+                "chappe_database_schema_version gauge",
+            ],
+            "{out}"
+        );
+        let messages: Vec<&str> = out
+            .lines()
+            .filter(|l| l.starts_with("chappe_messages_total{"))
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "chappe_messages_total{project=\"demo\",kind=\"announce\",source=\"owner\"} 2",
+                "chappe_messages_total{project=\"zeta\",kind=\"ask\",source=\"agent\"} 1",
+            ]
+        );
+        assert!(out.contains("\nchappe_deliveries{state=\"delivered\"} 1\nchappe_deliveries{state=\"queued\"} 3\n"), "{out}");
+        assert!(out.contains("\nchappe_database_size_bytes 4096\n"), "{out}");
+        assert!(out.ends_with("chappe_database_schema_version 9\n"), "{out}");
+    }
+}
