@@ -8,6 +8,7 @@
 
 pub mod claude;
 pub mod codex;
+pub mod command;
 mod http;
 pub mod runner;
 pub mod setup;

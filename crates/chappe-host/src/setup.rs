@@ -149,38 +149,10 @@ pub fn report(inputs: &Inputs, probe: &dyn Probe) -> Value {
 /// The machine itself.
 pub struct RealProbe;
 
-fn is_executable(path: &Path) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.is_file() && meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        meta.is_file()
-    }
-}
-
 impl Probe for RealProbe {
+    /// The same lookup as the command that wakes a session ([`crate::command::resolve`]).
     fn find_program(&self, program: &str) -> bool {
-        let path = Path::new(program);
-        if path.components().count() > 1 {
-            return is_executable(path);
-        }
-        let names: Vec<String> = if cfg!(windows) && path.extension().is_none() {
-            [".exe", ".cmd", ".bat"]
-                .iter()
-                .map(|ext| format!("{program}{ext}"))
-                .collect()
-        } else {
-            vec![program.to_string()]
-        };
-        std::env::var_os("PATH").is_some_and(|p| {
-            std::env::split_paths(&p).any(|dir| names.iter().any(|n| is_executable(&dir.join(n))))
-        })
+        crate::command::resolve(program).is_some()
     }
 
     fn read(&self, path: &Path) -> Option<String> {

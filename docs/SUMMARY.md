@@ -16,6 +16,7 @@
 - [The stats page](stats.md)
 - [The Hosts page](hosts.md)
 - [The host daemon](host.md)
+  - [Live test on Windows](host-windows-live-test.md)
 - [Waking idle sessions](waking.md)
 - [Forge webhooks](forges.md)
 - [Steward bots](steward.md)

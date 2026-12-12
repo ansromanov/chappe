@@ -102,12 +102,14 @@ impl CodexAdapter {
             "resume",
             "--json",
             "--skip-git-repo-check",
+            // Values without quotes: `-c` takes a value that is not TOML as a plain string, and
+            // a quote would have to survive `cmd.exe` when Codex is an npm `.cmd` shim on Windows.
             "-c",
-            "sandbox_mode=\"workspace-write\"",
+            "sandbox_mode=workspace-write",
             "-c",
             "sandbox_workspace_write.network_access=true",
             "-c",
-            "approval_policy=\"never\"",
+            "approval_policy=never",
         ]
         .map(String::from)
         .to_vec();
@@ -321,11 +323,11 @@ mod tests {
                 "--json",
                 "--skip-git-repo-check",
                 "-c",
-                "sandbox_mode=\"workspace-write\"",
+                "sandbox_mode=workspace-write",
                 "-c",
                 "sandbox_workspace_write.network_access=true",
                 "-c",
-                "approval_policy=\"never\"",
+                "approval_policy=never",
                 THREAD,
                 "-"
             ]

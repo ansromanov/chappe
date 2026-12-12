@@ -21,7 +21,10 @@ them. A machine without it works: its sessions read messages at their checkpoint
    `USERPROFILE`), and use the first file that exists. On Windows the usual place is
    `%APPDATA%\chappe\host-token`; a token kept under `~/.config` is found too.
 2. Set `CHAPPE_URL`, and `CHAPPE_HOST_CLAUDE` and `CHAPPE_HOST_CODEX` if `claude` or `codex` are not
-   on the `PATH` of a service.
+   on the `PATH` of a service. On Windows a name is looked up as `cmd.exe` does, in each directory of
+   `PATH` with the extensions of `PATHEXT` that can be started (`.com`, `.exe`, `.bat`, `.cmd`), so a
+   tool installed by npm (`codex.cmd`) is found and started; a `.ps1` script alone is not. The
+   Hosts page's "finds its command" uses the same lookup as the wake.
 3. Run it as a service of the user:
 
 | System | Template |
@@ -41,6 +44,11 @@ command again replaces it (`-Claude`, `-Codex`, `-TokenFile` and `-BinDir` set t
 defaults; without `-TokenFile` the daemon uses the token rule above; remove it with `Unregister-ScheduledTask chappe-host -Confirm:$false`). `CHAPPE_HOST_TASK=1` with
 `install.ps1` registers the same task name with a bare `chappe-host.exe`, which reads its settings from the user's
 environment variables; use the scripts above for a task that needs none, since either replaces the other.
+
+Which sessions a live process holds comes from `~/.claude/sessions` for Claude Code and
+`~/.codex/thread-writer-locks` for Codex. On Windows the daemon asks `tasklist` whether the process of a
+Claude Code record lives. When that cannot be told, the session is neither reported gone nor resumed:
+the wake is deferred. [The live test on Windows](host-windows-live-test.md) checks a machine end to end.
 
 ## What the daemon reports
 
