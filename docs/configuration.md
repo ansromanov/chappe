@@ -103,7 +103,7 @@ touch it. Anything written on PostgreSQL in the meantime stays there only.
 | `CHAPPE_TOKEN`, `CHAPPE_TOKEN_FILE` | The token of the machine and tool. Without either, the client reads `chappe/token.<tool>` (if it exists) or `chappe/token` in `$XDG_CONFIG_HOME`, `%APPDATA%` or `~/.config`, in that order. |
 | `CHAPPE_HANDLE` | The handle of the session, as printed by `chappe register`; saves `--handle` on every command. |
 | `CHAPPE_PROJECT`, `CHAPPE_ROLES` | Project and roles of a session that a hook registers (set them per repository, in `env` of `.claude/settings.json`). |
-| `CHAPPE_PROJECTS_ROOT`, `CHAPPE_PROJECT_MAP` | Machine-wide alternative: every directory below the root is a project; the map gathers directories into one project (`demo-*=demo,lab=demo`). |
+| `CHAPPE_PROJECTS_ROOT`, `CHAPPE_PROJECT_MAP` | Machine-wide alternative: every directory below the root is a project; the map gathers directories into one project (`demo-*=demo,lab=demo`). The project is a map entry for the directory first, else the repository named by the `origin` remote of the checkout, else the directory's name; the remote's address and credentials are never sent or printed. See [One project per directory](hooks.md#one-project-per-directory-for-every-project-on-the-machine). |
 | `CHAPPE_NAME`, `CHAPPE_ISSUE` | What the owner sees next to the session: its name and the issue it works on. |
 | `CHAPPE_WAKE` | `off` keeps the sessions started with it quiet: their waiter ends at once and they are never woken. See [Waking idle sessions](waking.md). |
 

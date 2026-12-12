@@ -20,6 +20,7 @@ use args::{Command, KINDS, Message, Register, USAGE};
 mod activity;
 mod client;
 mod http;
+mod project;
 mod workdir;
 use client::*;
 

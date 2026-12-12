@@ -116,8 +116,10 @@ pub(crate) struct Placement {
 /// The project and roles of a session started in `worktree`. A project's settings
 /// name them (`CHAPPE_PROJECT` and `CHAPPE_ROLES`); failing that, a
 /// machine-wide `CHAPPE_PROJECTS_ROOT` makes every project below it a project
-/// of the bus, with the role `dev`, and `CHAPPE_PROJECT_MAP` gathers several
-/// directories into one project. The error says why the session is not registered.
+/// of the bus, with the role `dev`: named by a `CHAPPE_PROJECT_MAP` entry for the
+/// directory, else by the `origin` remote of the checkout, else by the directory
+/// (see [`crate::project::choose`]). A remote never places a session that the root
+/// does not: outside the root nothing is registered. The error says why.
 pub(crate) fn placement(env: &Env, worktree: Option<&str>) -> Result<Placement, String> {
     let (derived, derived_roles, why);
     let (project, roles_text) = match (env.get("CHAPPE_PROJECT"), env.get("CHAPPE_ROLES")) {
@@ -136,23 +138,16 @@ pub(crate) fn placement(env: &Env, worktree: Option<&str>) -> Result<Placement, 
                 )
             })?;
             let map = env.get("CHAPPE_PROJECT_MAP").unwrap_or("");
-            derived = map_project(&dir, map);
+            let repo = repo_below(root, worktree);
+            let choice = crate::project::choose(&dir, repo.as_deref(), map);
+            derived = choice.project;
             // The area of the directory first (`wifi`), then `dev`, which every session has.
-            derived_roles = match (env.get("CHAPPE_ROLES"), role_of(&dir, map)) {
+            derived_roles = match (env.get("CHAPPE_ROLES"), choice.area) {
                 (Some(roles), _) => roles.to_string(),
                 (None, Some(area)) => format!("{area},dev"),
                 (None, None) => "dev".to_string(),
             };
-            why = match map_entry(&dir, map) {
-                Some((pattern, target)) => {
-                    format!(
-                        "directory {dir} below {root}, CHAPPE_PROJECT_MAP entry {pattern}={target}"
-                    )
-                }
-                None => {
-                    format!("directory {dir} below {root}, no CHAPPE_PROJECT_MAP entry matches it")
-                }
-            };
+            why = format!("directory {dir} below {root}; decided by {}", choice.rule);
             (derived.as_str(), derived_roles.as_str())
         }
     };
@@ -274,6 +269,18 @@ fn git_toplevel(dir: &str) -> Option<String> {
     git_output(dir, &["rev-parse", "--show-toplevel"])
 }
 
+/// The repository named by the `origin` remote of the checkout that holds `cwd`, when that
+/// checkout lies below `root` (a root that is itself a checkout names no project). Only the
+/// name leaves this function, never the address.
+fn repo_below(root: &str, cwd: &str) -> Option<String> {
+    let top = std::fs::canonicalize(git_toplevel(cwd)?).ok()?;
+    let root = std::fs::canonicalize(root).ok()?;
+    if top == root || !top.starts_with(&root) {
+        return None;
+    }
+    crate::project::project_from_remote(&git_remote(top.to_str()?)?)
+}
+
 /// The address of the `origin` remote of the repository that holds `dir`.
 fn git_remote(dir: &str) -> Option<String> {
     git_output(dir, &["config", "--get", "remote.origin.url"])
@@ -293,7 +300,7 @@ fn git_output(dir: &str, args: &[&str]) -> Option<String> {
 
 /// A directory name as the service wants a project named: lowercase letters,
 /// digits and `-`, at most 32 characters. `None` when nothing is left.
-fn project_name(dir: &str) -> Option<String> {
+pub(crate) fn project_name(dir: &str) -> Option<String> {
     let name: String = dir
         .to_lowercase()
         .chars()
@@ -314,7 +321,7 @@ fn project_name(dir: &str) -> Option<String> {
 /// that matches the name of a directory: its pattern and the project it names.
 /// A pattern ending in `*` is a prefix; anything else must match whole. An
 /// entry whose target is not a project name is skipped.
-fn map_entry<'a>(name: &str, map: &'a str) -> Option<(&'a str, String)> {
+pub(crate) fn map_entry<'a>(name: &str, map: &'a str) -> Option<(&'a str, String)> {
     for entry in map.split(',') {
         let Some((pattern, target)) = entry.split_once('=') else {
             continue;
@@ -335,6 +342,7 @@ fn map_entry<'a>(name: &str, map: &'a str) -> Option<(&'a str, String)> {
 }
 
 /// The project a directory would be, with `CHAPPE_PROJECT_MAP` applied.
+#[cfg(test)]
 fn map_project(name: &str, map: &str) -> String {
     map_entry(name, map).map_or_else(|| name.to_string(), |(_, project)| project)
 }
@@ -342,7 +350,7 @@ fn map_project(name: &str, map: &str) -> String {
 /// The area a directory stands for inside its project: for a directory that a
 /// prefix pattern gathers (`demo-*`), what follows the prefix (`demo-wifi`
 /// is `wifi`), as a role name; none otherwise.
-fn role_of(name: &str, map: &str) -> Option<String> {
+pub(crate) fn role_of(name: &str, map: &str) -> Option<String> {
     let (pattern, _) = map_entry(name, map)?;
     let rest = name.strip_prefix(pattern.strip_suffix('*')?)?;
     let role: String = rest.trim_matches('-').chars().take(24).collect();
