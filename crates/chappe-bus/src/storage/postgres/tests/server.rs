@@ -51,7 +51,7 @@ fn server() -> Option<String> {
 
 /// A database of its own for one test, dropped at the end. The contract suite runs on it
 /// too.
-pub(in crate::storage) struct TestDb {
+pub(crate) struct TestDb {
     base: String,
     name: String,
 }
@@ -59,7 +59,7 @@ pub(in crate::storage) struct TestDb {
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 impl TestDb {
-    pub(in crate::storage) fn new() -> Option<TestDb> {
+    pub(crate) fn new() -> Option<TestDb> {
         let base = server()?;
         let name = format!(
             "chappe_test_{}_{}",
@@ -94,7 +94,7 @@ impl TestDb {
     }
 
     /// The URL of the server with this test's database.
-    fn url(&self) -> String {
+    pub(crate) fn url(&self) -> String {
         let sep = if self.base.contains('?') { '&' } else { '?' };
         format!("{}{sep}dbname={}", self.base, self.name)
     }
@@ -192,27 +192,93 @@ fn a_server_error_does_not_show_the_password() {
     assert!(!text.contains(&secret), "{text}");
 }
 
-/// The areas not there yet: every method fails with a clear error, inside a transaction
-/// too, and the failed transaction is rolled back so that the connection stays usable.
+/// The service starts on PostgreSQL as `serve` starts it, and answers: the owner's page,
+/// `/stats` and the scraper's `/metrics`, with every area of the store behind them.
+/// The test's database is made and dropped outside the runtime, on a connection of the
+/// test's own (the client of `TestDb` would panic inside it).
 #[test]
-fn the_store_on_postgres_fails_loudly_and_stays_usable() {
+fn the_service_starts_on_postgres_and_serves_metrics_and_stats() {
     let Some(db) = TestDb::new() else { return };
-    let store = Store::open_db(&Database::parse(&db.url()).unwrap()).unwrap();
-    let err = store.forge().note_delivery("delivery-1", 1).unwrap_err();
-    assert!(matches!(err, StoreError::NotImplemented { .. }), "{err:?}");
-    let err = store
-        .atomic(|tx| {
-            tx.host_seen("host-a", 1)?;
-            tx.note_delivery("delivery-1", 1)
-        })
-        .unwrap_err();
-    assert!(matches!(err, StoreError::NotImplemented { .. }), "{err:?}");
-    assert_eq!(store.atomic(|_| Ok(7)).unwrap(), 7);
-    store.ping().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(serve_on_postgres(&db));
+}
+
+async fn serve_on_postgres(db: &TestDb) {
+    use crate::auth;
+    use crate::messaging::Outgoing;
+    use crate::registry::NewSession;
+    use crate::store::{Agent, TokenEntry};
+    use crate::web::testutil::{call, get_req};
+    use crate::web::{AppState, router};
+    use axum::http::StatusCode;
+    use tokio::sync::watch;
+
+    let now = crate::store::now();
+    let mut store = Store::open_db(&Database::parse(&db.url()).unwrap()).unwrap();
+    store
+        .set_steward_tools(&["lineworker".into()], now)
+        .unwrap();
+    store
+        .ensure_projects(&["all".into(), "demo".into()])
+        .unwrap();
+    let entry = TokenEntry {
+        name: "host-a.claude".into(),
+        machine: "host-a".into(),
+        tool: "claude".into(),
+        hash: auth::hash_token("a-token-that-is-long-enough-0123456789"),
+    };
+    assert_eq!(store.sync_tokens(&[entry]).unwrap().added, 1);
     assert!(matches!(
         store.backup_to(std::path::Path::new("copy.db")),
         Err(StoreError::Unsupported(_))
     ));
+    let agent = Agent {
+        machine: "host-a".into(),
+        tool: "claude".into(),
+    };
+    let new = NewSession {
+        roles: vec!["dev".into()],
+        project: "demo".into(),
+        ..NewSession::default()
+    };
+    let dev = store.register(&agent, new, now).unwrap().handle;
+    let note = Outgoing {
+        handle: dev,
+        kind: "announce".into(),
+        what: Some("the build is green".into()),
+        ..Outgoing::default()
+    };
+    store.send(&agent, note, now).unwrap();
+    store
+        .log_webhook("github", "acme/demo", "merged", "accepted", now)
+        .unwrap();
+    store.log_wake("host-a", "woken", now).unwrap();
+    store.post_digests(now).unwrap();
+
+    let state = AppState::new(store, watch::channel(false).1);
+    let app = router(state.clone());
+    let scraper = crate::metrics::router(state);
+    let (status, _, body) = call(&app, get_req("/healthz")).await;
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "ok\n"));
+    let (status, _, body) = call(&app, get_req("/")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, body) = call(&app, get_req("/stats")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for needle in ["Today", "acme/demo", "host-a"] {
+        assert!(body.contains(needle), "{needle}: {body}");
+    }
+    let (status, _, body) = call(&scraper, get_req("/metrics")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for needle in [
+        "chappe_messages_total{project=\"all\",kind=\"announce\",source=\"agent\"} 1\n",
+        &format!("chappe_database_schema_version {}\n", MIGRATIONS.len()),
+        "chappe_database_size_bytes ",
+    ] {
+        assert!(body.contains(needle), "{needle}: {body}");
+    }
 }
 
 /// The registry and wake areas through the store, as the service uses them: tokens synced
@@ -358,6 +424,99 @@ fn the_store_sends_reads_approves_and_notifies_on_postgres() {
     );
     store.mark_notifications_seen(&listed, 1_202).unwrap();
     assert_eq!(store.unseen_notifications(1_203).unwrap(), 0);
+}
+
+/// Where the PostgreSQL backend orders text, it orders by bytes, as SQLite compares text,
+/// whatever the collation of the database (that of the test server is `en_US.utf8`, which
+/// puts `a` before `B` and ignores `_`).
+#[test]
+fn text_is_ordered_by_bytes_whatever_the_collation() {
+    use crate::activity::Activity;
+    use crate::registry::{Filter, NewSession};
+    use crate::storage::{ActivityStore, RegistryStore, WakeStore};
+    use crate::store::{Agent, TokenEntry};
+
+    let Some(db) = TestDb::new() else { return };
+    let pg = db.open().unwrap();
+    let names = ["b.x", "_.x", "B.x", "a.x"];
+    for (i, name) in names.into_iter().enumerate() {
+        let entry = TokenEntry {
+            name: name.into(),
+            machine: "host-a".into(),
+            tool: "x".into(),
+            hash: [i as u8 + 1; 32],
+        };
+        pg.replace_token(&entry, 1).unwrap();
+    }
+    let stored: Vec<_> = pg
+        .stored_tokens()
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    assert_eq!(stored, ["B.x", "_.x", "a.x", "b.x"]);
+
+    let agent = |tool: &str| Agent {
+        machine: "host-a".into(),
+        tool: tool.into(),
+    };
+    let handles = ["b-1", "_-1", "B-1", "a-1"];
+    for (i, h) in handles.into_iter().enumerate() {
+        let new = NewSession {
+            roles: vec!["dev".into()],
+            project: "p".into(),
+            session_id: Some(format!("sid-{i}")),
+            ..NewSession::default()
+        };
+        pg.insert_session(h, &agent("claude"), &new, false, 1_000)
+            .unwrap();
+        let record = Activity {
+            tool: Some("Edit".into()),
+            command: None,
+            files: vec!["src/lib.rs".into()],
+            repo: Some("example.org/acme/app".into()),
+            root: None,
+            at: 1_000,
+        };
+        pg.set_activity(h, &record).unwrap();
+    }
+    let expected = ["B-1", "_-1", "a-1", "b-1"];
+    let live: Vec<_> = pg
+        .live_sessions(Filter::default(), 1_000)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.handle)
+        .collect();
+    assert_eq!(live, expected);
+    let records: Vec<_> = pg
+        .process_records("host-a", "claude", 0)
+        .unwrap()
+        .into_iter()
+        .map(|p| p.handle)
+        .collect();
+    assert_eq!(records, expected);
+    let edits: Vec<_> = pg
+        .reported_edits("p", 0, 0)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.handle)
+        .collect();
+    assert_eq!(edits, expected);
+
+    for (h, tool) in [
+        ("steward-1", "bot"),
+        ("steward-2", "_bot"),
+        ("steward-3", "Bot"),
+    ] {
+        let new = NewSession {
+            roles: vec!["steward".into()],
+            project: "p".into(),
+            ..NewSession::default()
+        };
+        pg.insert_session(h, &agent(tool), &new, true, 1_000)
+            .unwrap();
+    }
+    assert_eq!(pg.live_steward_tools().unwrap(), ["Bot", "_bot", "bot"]);
 }
 
 /// The client runs its own runtime on a thread of its own, so the service's handlers, which

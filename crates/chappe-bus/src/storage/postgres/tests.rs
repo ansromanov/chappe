@@ -5,7 +5,7 @@ use super::connect::{describe, scrub, secrets, settings};
 use super::*;
 use postgres::config::{Host, SslMode};
 
-pub(in crate::storage) mod server;
+pub(crate) mod server;
 
 /// A made-up password, put together at run time so that no URL with a password sits in the
 /// source.

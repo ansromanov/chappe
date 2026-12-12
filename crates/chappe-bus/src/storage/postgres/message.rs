@@ -495,7 +495,7 @@ fn close_unanswered(c: &mut Client, handle: &str, now: i64) -> Result<()> {
     for (id, to, reply_by, delivery) in due {
         let text = closed_ask_note(id, &to, reply_by, delivery == "delivered");
         c.execute(
-            "INSERT INTO ask_closed (message_id, at) VALUES ($1, $2)",
+            "INSERT INTO ask_closed (message_id, at) VALUES ($1, $2) ON CONFLICT DO NOTHING",
             &[&id, &now],
         )?;
         leave_note(c, handle, &text, now)?;

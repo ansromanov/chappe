@@ -85,7 +85,7 @@ fn process_records(
         "SELECT handle, session_id, process_gone_at FROM sessions
          WHERE machine = $1 AND tool = $2 AND left_at IS NULL AND session_id IS NOT NULL
            AND last_seen > $3 AND steward = 0
-         ORDER BY handle",
+         ORDER BY handle COLLATE \"C\"",
         &[&machine, &tool, &seen_after],
     )?
     .iter()

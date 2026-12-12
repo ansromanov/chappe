@@ -2,7 +2,7 @@
 //! (as areas move in, see ADR 0004) all the SQL. The rest of the crate talks to it
 //! through the area traits, which are all supertraits of [`Tx`].
 //!
-//! Layout: `sqlite` is the backend; `postgres` the second one, in progress (#126); `fake` is the in-memory fake for tests of the
+//! Layout: `sqlite` is the backend; `postgres` the second one (#126; every area is there, TLS, reconnecting and `migrate-db` are not); `fake` is the in-memory fake for tests of the
 //! decision logic; `contract` holds the one test suite that every backend (the fake
 //! included) must pass.
 
@@ -48,6 +48,9 @@ pub use message::{
 };
 pub use notification::{ClosedAsk, NotificationStore, OwnerQuestion, SilentHost, TopicMark};
 pub(crate) use postgres::describe as describe_postgres;
+/// A database of its own on the test server, for PostgreSQL tests outside this module.
+#[cfg(test)]
+pub(crate) use postgres::tests::server::TestDb as PostgresTestDb;
 pub use postgres::{Postgres, PostgresTx};
 pub use registry::{RegistryStore, StoredToken};
 #[cfg(test)]
