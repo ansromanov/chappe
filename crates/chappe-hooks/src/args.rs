@@ -42,6 +42,7 @@ and no way to greet, thank, acknowledge or report progress. Add --handle HANDLE
       main-red, review-threads, not-merging, handed-over): one notice per pull
       request, head and reason. handed-over (the steward gives up) goes to the
       owner, with --to owner or branch:PROJECT/BRANCH.
+      main-red alone may also go to @dev or project:NAME, the developers.
   owner --what TEXT --why TEXT --expect TEXT
       You are blocked on a decision or permission only the owner can give.
   approve --action ACTION --target TEXT --why TEXT [--head SHA] [--by 30m] [--topic NAME]
