@@ -1105,6 +1105,73 @@ async fn a_notice_to_a_branch_says_whether_a_session_or_the_owner_got_it() {
 }
 
 #[tokio::test]
+async fn a_steward_hands_a_pull_request_to_the_owner_after_telling_the_author() {
+    let (app, _) = app();
+    let bot = register(&app, TOKEN_BOT, r#"{"roles":["steward"],"project":"demo"}"#).await;
+    let author = register(
+        &app,
+        TOKEN,
+        r#"{"roles":["dev"],"project":"demo","branch":"feat/login"}"#,
+    )
+    .await;
+    let notice = |to: &str, reason: &str| {
+        format!(
+            r#"{{"handle":"{bot}","kind":"notice","to":"{to}","what":"the pull request is in conflict","why":"it cannot merge","pull":"acme/app#7","head":"0123456789abcdef0123456789abcdef01234567","reason":"{reason}"}}"#
+        )
+    };
+    // The author is told first.
+    let (status, out) = post(
+        &app,
+        TOKEN_BOT,
+        "/v1/messages",
+        &notice(&author, "not-merging"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{out}");
+    // The hand-over of the same head has its own key, and reaches the owner although
+    // the author works on the branch.
+    let (status, out) = post(
+        &app,
+        TOKEN_BOT,
+        "/v1/messages",
+        &notice("owner", "handed-over"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{out}");
+    assert!(
+        out.contains(r#""route":"owner""#) && out.contains(r#""receivers":[]"#),
+        "{out}"
+    );
+    // One hand-over per head, whichever form of `to`.
+    let (status, out) = post(
+        &app,
+        TOKEN_BOT,
+        "/v1/messages",
+        &notice("branch:demo/feat/login", "handed-over"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{out}");
+    assert!(out.contains("one notice per pull request"), "{out}");
+    // A hand-over to the author's handle, and `owner` with another reason, are refused.
+    let (status, out) = post(
+        &app,
+        TOKEN_BOT,
+        "/v1/messages",
+        &notice(&author, "handed-over").replace("acme/app#7", "acme/app#8"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{out}");
+    let (status, out) = post(
+        &app,
+        TOKEN_BOT,
+        "/v1/messages",
+        &notice("owner", "checks-red"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{out}");
+}
+
+#[tokio::test]
 async fn a_session_that_reports_another_branch_is_found_on_it() {
     let (app, state) = app();
     let me = register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo"}"#).await;

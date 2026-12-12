@@ -35,6 +35,8 @@ pub(super) enum Address<'a> {
     Owner,
     /// `branch:<project>/<branch>`.
     Branch { project: &'a str, branch: &'a str },
+    /// A steward's hand-over: the owner, whoever works on the branch it may be meant for.
+    HandOver(Option<(&'a str, &'a str)>),
     /// `@role`, in the sender's project.
     Role(&'a str),
     /// `project:<name>`.
@@ -53,11 +55,17 @@ pub(super) fn address<'a>(kind: Kind, me: &Session, f: &'a Fields) -> Result<Add
         Kind::Answer => Ok(Address::Answer(f.ask.unwrap_or_default())),
         Kind::Ask | Kind::Notice => {
             let to = f.to.as_deref().unwrap_or_default();
+            if let Some(key) = &f.pull
+                && let Some(address) = super::steward::handover::address(key.reason, to)?
+            {
+                return Ok(address);
+            }
             if let Some(place) = to.strip_prefix("branch:") {
                 if kind != Kind::Notice {
                     return invalid("--to branch:... is for a notice only");
                 }
-                return branch_address(place);
+                let (project, branch) = branch_address(place)?;
+                return Ok(Address::Branch { project, branch });
             }
             if let Some(role) = to.strip_prefix('@') {
                 let valid = role.chars().next().is_some_and(|c| c.is_ascii_lowercase())
@@ -88,7 +96,7 @@ pub(super) fn address<'a>(kind: Kind, me: &Session, f: &'a Fields) -> Result<Add
 }
 
 /// `<project>/<branch>` of `branch:<project>/<branch>`.
-fn branch_address(place: &str) -> Result<Address<'_>> {
+pub(super) fn branch_address(place: &str) -> Result<(&str, &str)> {
     let bad = || {
         SendError::Invalid(
             "--to branch:<project>/<branch>: a project (lowercase letters, digits, '-') and a branch, for example branch:demo/feat/login".into(),
@@ -102,7 +110,7 @@ fn branch_address(place: &str) -> Result<Address<'_>> {
     {
         return Err(bad());
     }
-    Ok(Address::Branch { project, branch })
+    Ok((project, branch))
 }
 
 /// The project whose topic the message goes to, when it has to exist before anything else
@@ -161,7 +169,10 @@ pub(super) fn route_facts(
     }
     match address {
         Address::All => facts.sessions = live(tx, Filter::default(), now)?,
-        Address::Owner => {}
+        Address::Owner | Address::HandOver(None) => {}
+        Address::HandOver(Some((project, _))) => {
+            facts.project_exists = tx.project_exists(project)?
+        }
         Address::Branch { project, branch } => {
             facts.project_exists = tx.project_exists(project)?;
             let filter = Filter {
@@ -238,12 +249,18 @@ pub(super) fn decide_route(
             ..to_sessions(String::new(), others())
         }),
         Address::Owner => Ok(to_sessions(OWNER.into(), vec![])),
-        Address::Branch { project, branch } => {
-            if !facts.project_exists {
-                return Err(SendError::Unavailable(format!(
-                    "there is no project {project}; nothing was posted"
-                )));
+        Address::HandOver(meant) => {
+            if let Some((project, _)) = meant {
+                no_project(project, facts)?;
             }
+            Ok(Route {
+                branch_route: Some(BranchRoute::Owner),
+                note: meant.map(|(p, b)| super::steward::handover::meant_for(p, b)),
+                ..to_sessions(OWNER.into(), vec![])
+            })
+        }
+        Address::Branch { project, branch } => {
+            no_project(project, facts)?;
             let mut there = others();
             // "The session on the branch": a working one before an idle one, the latest signal first.
             there.truncate(1);
@@ -301,6 +318,17 @@ pub(super) fn decide_route(
         },
         Address::Answer(id) => answer_route(me, id, facts, now),
     }
+}
+
+/// A project of a branch address that does not exist is refused, so that a typo does not
+/// reach the owner.
+fn no_project(project: &str, facts: &RouteFacts) -> Result<()> {
+    if facts.project_exists {
+        return Ok(());
+    }
+    Err(SendError::Unavailable(format!(
+        "there is no project {project}; nothing was posted"
+    )))
 }
 
 /// An answer goes to the session that asked, in the topic of the ask.

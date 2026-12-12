@@ -8,11 +8,16 @@ use super::*;
 pub const MAX_STEWARD_PER_HOUR: i64 = 60;
 
 /// Why a steward writes: a closed list, like the kinds.
-pub const REASONS: [(&str, &str); 4] = [
+pub const REASONS: [(&str, &str); 5] = [
     ("checks-red", "a check is red"),
     ("main-red", "the default branch went red after the merge"),
     ("review-threads", "review threads are unresolved"),
     ("not-merging", "green but not merging"),
+    // Goes to the owner, see [`handover`].
+    (
+        handover::HANDED_OVER,
+        "the steward gives up on the pull request",
+    ),
 ];
 
 /// What a steward's notice is about.
@@ -160,6 +165,8 @@ pub(super) fn budget_refusal(key: &PullKey, facts: StewardFacts) -> Option<(&'st
     }
     None
 }
+
+pub(super) mod handover;
 
 #[cfg(test)]
 mod tests;
