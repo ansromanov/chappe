@@ -13,7 +13,7 @@ use rusqlite::Connection;
 
 #[cfg(test)]
 use crate::storage::MIGRATIONS;
-use crate::storage::{MessageStore, RegistryStore, Sqlite, StoredToken, WakeStore};
+use crate::storage::{ForgeStore, MessageStore, RegistryStore, Sqlite, StoredToken, WakeStore};
 
 use crate::message::Invalid;
 
@@ -178,6 +178,12 @@ impl Store {
     /// Projects, topics, messages and their queues, each call its own transaction. Like
     /// `registry`, calling it inside `atomic` deadlocks; use the `Tx` the closure gets.
     pub(crate) fn messages(&self) -> &dyn MessageStore {
+        &self.db
+    }
+
+    /// The forge's ledgers, each call its own transaction. Like `registry`, calling it
+    /// inside `atomic` deadlocks; use the `Tx` the closure gets.
+    pub(crate) fn forge(&self) -> &dyn ForgeStore {
         &self.db
     }
 

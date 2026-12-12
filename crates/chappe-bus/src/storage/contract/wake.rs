@@ -106,7 +106,7 @@ impl Backend {
 
 impl Sqlite {
     fn registry_ensure(&self, project: &str) {
-        crate::storage::sqlite_message::ensure_project(&self.conn(), project).unwrap();
+        crate::storage::MessageStore::ensure_project(self, project).unwrap();
     }
 }
 

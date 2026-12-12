@@ -9,6 +9,7 @@
 pub mod activity;
 pub mod approval;
 pub mod fake;
+pub mod forge;
 pub mod message;
 pub mod notification;
 pub mod registry;
@@ -20,6 +21,9 @@ mod contract;
 
 pub use activity::{ActivityStore, CollisionKey, ReportedEdits};
 pub use approval::{ApprovalCounts, ApprovalStore, NewApproval};
+pub use forge::{
+    DueDigest, ForgeActivity, ForgeHorizon, ForgeStore, LeaseFacts, NewClaim, NewLease,
+};
 pub use message::{
     AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord, QueuedMessage,
     Rejection, SentCounts, StewardFacts, StewardNotice, TopicFacts,
@@ -28,9 +32,6 @@ pub use notification::{ClosedAsk, NotificationStore, OwnerQuestion, SilentHost, 
 pub use registry::{RegistryStore, StoredToken};
 #[cfg(test)]
 pub(crate) use sqlite::MIGRATIONS;
-/// The SQL of the messaging area, for the modules that still query a connection.
-/// Transitional, like `sqlite_registry`.
-pub(crate) use sqlite::message as sqlite_message;
 /// The SQL of the registry area, for the modules that still query a connection.
 /// Transitional: removed when the last such caller moves behind its trait.
 pub(crate) use sqlite::registry as sqlite_registry;
@@ -41,6 +42,12 @@ pub use wake::{ProcessRecord, StoredWake, WaiterSeen, WakeState, WakeStore, Wake
 /// each area that moves behind a trait. [`crate::store::Store::atomic`] hands it to the
 /// closure it runs.
 pub trait Tx:
-    RegistryStore + WakeStore + MessageStore + ApprovalStore + NotificationStore + ActivityStore
+    RegistryStore
+    + WakeStore
+    + MessageStore
+    + ApprovalStore
+    + NotificationStore
+    + ActivityStore
+    + ForgeStore
 {
 }

@@ -16,11 +16,11 @@
 use std::collections::HashMap;
 
 use axum::http::HeaderMap;
-use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::message::{FORGE, day_of, format_date};
+use crate::message::{FORGE, Kind, day_of, format_date};
+use crate::storage::{DueDigest, ForgeActivity, ForgeHorizon, NewLease, NewRecord, Tx};
 use crate::store::{Result, Store};
 
 mod lease;
@@ -246,19 +246,19 @@ fn line(text: &str) -> String {
     }
 }
 
-fn ensure_events_topic(conn: &Connection, project: &str) -> rusqlite::Result<()> {
-    crate::storage::sqlite_message::ensure_project(conn, project)
-}
-
 /// Writes a line to the `events` topic of `project`. It is nobody's message:
 /// it has no receiver and counts toward no noise number.
-fn post_event(conn: &Connection, project: &str, text: &str, now: i64) -> rusqlite::Result<()> {
-    ensure_events_topic(conn, project)?;
-    conn.execute(
-        "INSERT INTO messages (project, topic, sender, kind, text, created_at)
-         VALUES (?1, ?2, ?3, 'notice', ?4, ?5)",
-        params![project, EVENTS, FORGE, line(text), now],
-    )?;
+fn post_event(tx: &dyn Tx, project: &str, text: &str, now: i64) -> Result<()> {
+    tx.ensure_project(project)?;
+    let text = line(text);
+    tx.add_message(&NewRecord::plain(
+        project,
+        EVENTS,
+        FORGE,
+        Kind::Notice,
+        &text,
+        now,
+    ))?;
     Ok(())
 }
 
@@ -266,6 +266,22 @@ fn post_event(conn: &Connection, project: &str, text: &str, now: i64) -> rusqlit
 
 /// Pages to refresh after an event: `msg:<project>/events`, `board`.
 pub type Refresh = Vec<String>;
+
+/// What is old enough to forget at `now`.
+fn horizon(now: i64) -> ForgeHorizon {
+    ForgeHorizon {
+        deliveries: now - KEEP_DELIVERIES_SECS,
+        leases: now - KEEP_LEASES_SECS,
+        activity: now - KEEP_ACTIVITY_SECS,
+    }
+}
+
+/// The event to act on and its project: none for a delivery seen before, for what the
+/// service does not use, or for a repository that names no project.
+fn to_handle(fresh: bool, event: Option<&ForgeEvent>) -> Option<(&ForgeEvent, String)> {
+    let event = event.filter(|_| fresh)?;
+    Some((event, project_of(event.repo())?))
+}
 
 impl Store {
     /// Takes an event of a forge. `delivery` is the unique id of the webhook: a
@@ -276,176 +292,92 @@ impl Store {
         event: Option<&ForgeEvent>,
         now: i64,
     ) -> Result<Refresh> {
-        let conn = self.conn();
-        conn.execute(
-            "DELETE FROM forge_deliveries WHERE at < ?1",
-            [now - KEEP_DELIVERIES_SECS],
-        )?;
-        conn.execute(
-            "DELETE FROM leases WHERE until < ?1",
-            [now - KEEP_LEASES_SECS],
-        )?;
-        conn.execute("DELETE FROM claims WHERE at < ?1", [now - KEEP_LEASES_SECS])?;
-        conn.execute(
-            "DELETE FROM activity WHERE at < ?1",
-            [now - KEEP_ACTIVITY_SECS],
-        )?;
-        let fresh = conn.execute(
-            "INSERT OR IGNORE INTO forge_deliveries (id, at) VALUES (?1, ?2)",
-            params![delivery, now],
-        )?;
-        if fresh == 0 {
-            return Ok(vec![]);
-        }
-        let Some(event) = event else {
-            return Ok(vec![]);
-        };
-        let Some(project) = project_of(event.repo()) else {
-            return Ok(vec![]);
-        };
-        let mut out = Posted::default();
-        match event {
-            ForgeEvent::Comment(e) => issue_comment(&conn, e, &project, now, &mut out)?,
-            ForgeEvent::Merged(e) => pull_request(&conn, e, &project, now, &mut out)?,
-            ForgeEvent::Release(e) => release(&conn, e, &project, now, &mut out)?,
-            ForgeEvent::Run(e) => workflow_run(&conn, e, &project, now, &mut out)?,
-        }
-        Ok(out.refresh())
+        self.atomic(|tx| {
+            tx.forget_forge_before(&horizon(now))?;
+            let fresh = tx.note_delivery(delivery, now)?;
+            let Some((event, project)) = to_handle(fresh, event) else {
+                return Ok(vec![]);
+            };
+            let mut out = Posted::default();
+            let tx: &dyn Tx = tx;
+            match event {
+                ForgeEvent::Comment(e) => issue_comment(tx, e, &project, now, &mut out)?,
+                ForgeEvent::Merged(e) => pull_request(tx, e, &project, now, &mut out)?,
+                ForgeEvent::Release(e) => release(tx, e, &project, now, &mut out)?,
+                ForgeEvent::Run(e) => workflow_run(tx, e, &project, now, &mut out)?,
+            }
+            Ok(out.refresh())
+        })
     }
 
     /// The leases in force at `now`: the last record of an agent in a resource
     /// issue, if it is not a release and has not run out.
     pub fn leases(&self, now: i64) -> Result<Vec<Lease>> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT l.repo, l.issue, l.title, l.kind, l.agent, l.action, l.until FROM leases l
-             WHERE l.kind <> 'released' AND l.until > ?1
-               AND l.comment_id = (SELECT MAX(o.comment_id) FROM leases o
-                                   WHERE o.repo = l.repo AND o.issue = l.issue AND o.agent = l.agent)
-             ORDER BY l.until, l.repo, l.issue",
-        )?;
-        let rows = stmt.query_map([now], |r| {
-            let kind: String = r.get(3)?;
-            Ok(Lease {
-                repo: r.get(0)?,
-                issue: r.get(1)?,
-                title: r.get(2)?,
-                kind: LeaseKind::parse(&kind).unwrap_or(LeaseKind::Using),
-                agent: r.get(4)?,
-                action: r.get(5)?,
-                until: r.get(6)?,
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        self.forge().leases_in_force(now)
     }
 
     /// The claims of issues that are held or whose pull request was merged, oldest first.
     pub fn claims(&self) -> Result<Vec<Claim>> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT repo, issue, title, worktree, branch, state = 'merged' FROM claims
-             WHERE state IN ('claimed', 'merged') ORDER BY at, comment_id",
-        )?;
-        let rows = stmt.query_map([], |r| {
-            Ok(Claim {
-                repo: r.get(0)?,
-                issue: r.get(1)?,
-                title: r.get(2)?,
-                worktree: r.get(3)?,
-                branch: r.get(4)?,
-                merged: r.get(5)?,
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        self.forge().open_claims()
     }
 
     /// Writes the digest of every finished day that has activity and no digest
     /// yet, one line per project and day. Returns the projects that got one.
     pub fn post_digests(&self, now: i64) -> Result<Refresh> {
-        let conn = self.conn();
         let today = day_of(now);
-        let mut stmt = conn.prepare(
-            "SELECT DISTINCT a.project, a.at / 86400 FROM activity a
-             WHERE a.at / 86400 < ?1 AND a.at / 86400 >= ?2
-               AND NOT EXISTS (SELECT 1 FROM digests d WHERE d.project = a.project AND d.day = a.at / 86400)
-             ORDER BY 2, 1",
-        )?;
-        let due: Vec<(String, i64)> = stmt
-            .query_map(params![today, today - DIGEST_DAYS], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?
-            .collect::<std::result::Result<_, _>>()?;
-        let mut out = Posted::default();
-        for (project, day) in due {
-            let merged = activity_refs(&conn, &project, day, "merged")?;
-            let claimed = activity_refs(&conn, &project, day, "claimed")?.len();
-            let mut parts = Vec::new();
-            if !merged.is_empty() {
-                let listed: Vec<String> = merged
-                    .iter()
-                    .take(DIGEST_LISTED)
-                    .map(|n| format!("#{n}"))
-                    .collect();
-                let more = merged.len().saturating_sub(DIGEST_LISTED);
-                let more = if more > 0 {
-                    format!(" and {more} more")
-                } else {
-                    String::new()
-                };
-                parts.push(format!(
-                    "PRs merged — {} ({}{more})",
-                    merged.len(),
-                    listed.join(", ")
-                ));
+        self.atomic(|tx| {
+            let mut out = Posted::default();
+            for due in tx.due_digests(today, today - DIGEST_DAYS)? {
+                post_event(
+                    &*tx,
+                    &due.project,
+                    &digest_text(&due),
+                    digest_stamp(due.day),
+                )?;
+                tx.record_digest(&due.project, due.day)?;
+                out.add(&due.project);
             }
-            if claimed > 0 {
-                parts.push(format!("issues claimed — {claimed}"));
-            }
-            let text = format!(
-                "Summary for {}: {}.",
-                format_date(day * 86_400),
-                parts.join("; ")
-            );
-            // Stamped at the end of that day, so that it sits among the day's lines.
-            post_event(&conn, &project, &text, (day + 1) * 86_400 - 1)?;
-            conn.execute(
-                "INSERT INTO digests (project, day) VALUES (?1, ?2)",
-                params![project, day],
-            )?;
-            out.add(&project);
-        }
-        Ok(out.refresh())
+            Ok(out.refresh())
+        })
     }
 }
 
-/// Merged pull requests and wakes of the last day, by project, for the noise
-/// numbers of the board.
-pub(crate) fn activity_counts(
-    conn: &Connection,
-    now: i64,
-) -> rusqlite::Result<HashMap<String, (i64, i64)>> {
-    let since = now - 86_400;
-    let mut out: HashMap<String, (i64, i64)> = HashMap::new();
-    let mut stmt = conn.prepare(
-        "SELECT project, COUNT(*) FROM activity WHERE kind = 'merged' AND at > ?1 GROUP BY project",
-    )?;
-    for row in stmt.query_map([since], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-    })? {
-        let (project, merged) = row?;
-        out.entry(project).or_default().0 = merged;
+/// The line of a digest: the merged pull requests (the first few by number) and the
+/// claimed issues of the day.
+fn digest_text(due: &DueDigest) -> String {
+    let mut parts = Vec::new();
+    if !due.merged.is_empty() {
+        let listed: Vec<String> = due
+            .merged
+            .iter()
+            .take(DIGEST_LISTED)
+            .map(|n| format!("#{n}"))
+            .collect();
+        let more = due.merged.len().saturating_sub(DIGEST_LISTED);
+        let more = if more > 0 {
+            format!(" and {more} more")
+        } else {
+            String::new()
+        };
+        parts.push(format!(
+            "PRs merged — {} ({}{more})",
+            due.merged.len(),
+            listed.join(", ")
+        ));
     }
-    let mut stmt = conn.prepare(
-        "SELECT s.project, COUNT(*) FROM wakes w JOIN sessions s ON s.handle = w.handle
-         WHERE w.created_at > ?1 GROUP BY s.project",
-    )?;
-    for row in stmt.query_map([since], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-    })? {
-        let (project, wakes) = row?;
-        out.entry(project).or_default().1 = wakes;
+    if due.claimed > 0 {
+        parts.push(format!("issues claimed — {}", due.claimed));
     }
-    Ok(out)
+    format!(
+        "Summary for {}: {}.",
+        format_date(due.day * 86_400),
+        parts.join("; ")
+    )
+}
+
+/// A digest is stamped at the end of its day, so that it sits among the day's lines.
+fn digest_stamp(day: i64) -> i64 {
+    (day + 1) * 86_400 - 1
 }
 
 /// The projects whose `events` topic got a line.
@@ -475,37 +407,8 @@ impl Posted {
     }
 }
 
-fn activity_refs(
-    conn: &Connection,
-    project: &str,
-    day: i64,
-    kind: &str,
-) -> rusqlite::Result<Vec<String>> {
-    let mut stmt = conn.prepare(
-        "SELECT ref FROM activity WHERE project = ?1 AND kind = ?2 AND at / 86400 = ?3
-         ORDER BY CAST(ref AS INTEGER)",
-    )?;
-    let rows = stmt.query_map(params![project, kind, day], |r| r.get(0))?;
-    rows.collect()
-}
-
-fn count_activity(
-    conn: &Connection,
-    kind: &str,
-    repo: &str,
-    reference: &str,
-    project: &str,
-    now: i64,
-) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT OR IGNORE INTO activity (kind, repo, ref, project, at) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![kind, repo, reference, project, now],
-    )?;
-    Ok(())
-}
-
 fn issue_comment(
-    conn: &Connection,
+    tx: &dyn Tx,
     comment: &Comment,
     project: &str,
     now: i64,
@@ -513,123 +416,52 @@ fn issue_comment(
 ) -> Result<()> {
     let (repo, comment_id, issue) = (comment.repo.as_str(), comment.comment_id, comment.issue);
     if comment.action == CommentAction::Deleted {
-        conn.execute(
-            "DELETE FROM leases WHERE repo = ?1 AND comment_id = ?2",
-            params![repo, comment_id],
-        )?;
-        conn.execute(
-            "DELETE FROM claims WHERE repo = ?1 AND comment_id = ?2",
-            params![repo, comment_id],
-        )?;
+        tx.forget_comment(repo, comment_id)?;
         out.board = true;
         return Ok(());
     }
     let body = comment.body.as_str();
     if let Some(claim) = parse_claim(body) {
-        record_claim(conn, comment, &claim, now)?;
+        record_claim(tx, comment, &claim, now)?;
         out.board = true;
     }
-    if comment.action == CommentAction::Created
-        && body
-            .trim_start()
-            .starts_with("<!-- agent-lock: claimed -->")
-    {
-        count_activity(conn, "claimed", repo, &comment_id.to_string(), project, now)?;
+    if counts_as_claim(comment) {
+        let reference = comment_id.to_string();
+        tx.count_activity(ForgeActivity::Claimed, repo, &reference, project, now)?;
     }
     let Some(record) = parse_lease(body) else {
         return Ok(());
     };
-    let title = comment.title.as_str();
-    let until = record.until.unwrap_or_else(|| {
-        record
-            .starts
-            .unwrap_or(now)
-            .saturating_add(DEFAULT_LEASE_SECS)
-    });
-    let seen: Option<String> = conn
-        .query_row(
-            "SELECT kind FROM leases WHERE repo = ?1 AND comment_id = ?2",
-            params![repo, comment_id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    // What the agent held before this record, to tell a result from a plain release.
-    let before: Option<String> = conn
-        .query_row(
-            "SELECT kind FROM leases WHERE repo = ?1 AND issue = ?2 AND agent = ?3 AND comment_id < ?4
-             ORDER BY comment_id DESC LIMIT 1",
-            params![repo, issue, record.agent, comment_id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    conn.execute(
-        "INSERT INTO leases (repo, issue, comment_id, title, kind, agent, action, result, starts, until, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-         ON CONFLICT (repo, comment_id) DO UPDATE SET
-             title = ?4, kind = ?5, agent = ?6, action = ?7, result = ?8, starts = ?9, until = ?10",
-        params![
-            repo,
-            issue,
-            comment_id,
-            title,
-            record.kind.as_str(),
-            record.agent,
-            record.action,
-            record.result,
-            record.starts,
-            until,
-            now
-        ],
-    )?;
+    let until = lease_until(&record, now);
+    let facts = tx.lease_facts(repo, issue, &record.agent, comment_id)?;
+    tx.record_lease(&NewLease {
+        repo,
+        issue,
+        comment_id,
+        title: &comment.title,
+        kind: record.kind,
+        agent: &record.agent,
+        action: record.action.as_deref(),
+        result: record.result.as_deref(),
+        starts: record.starts,
+        until,
+        created_at: now,
+    })?;
     out.board = true;
-    if seen.is_some() {
-        // An edit of a record that was already announced is not announced again.
+    let Some((text, to_all)) = lease_notice(comment, &record, until, &facts) else {
         return Ok(());
-    }
-    let url = crate::links::issue_url(repo, issue).unwrap_or_default();
-    let resource = if title.is_empty() {
-        format!("{repo}#{issue}")
-    } else {
-        format!("{title} ({repo}#{issue})")
     };
-    let until_text = crate::message::format_hm(until);
-    let (text, to_all) = match record.kind {
-        LeaseKind::Exclusive => (
-            format!(
-                "Lease taken: {resource}. {} is changing the resource: {}. Until {until_text} UTC. {url}",
-                record.agent,
-                record.action.as_deref().unwrap_or("action not specified")
-            ),
-            true,
-        ),
-        LeaseKind::Using => (
-            format!(
-                "Resource in use: {resource}. {}: {}. Until {until_text} UTC. {url}",
-                record.agent,
-                record.action.as_deref().unwrap_or("action not specified")
-            ),
-            false,
-        ),
-        LeaseKind::Released => (
-            format!(
-                "Lease released: {resource}. {}. Result: {}. {url}",
-                record.agent,
-                record.result.as_deref().unwrap_or("not specified")
-            ),
-            before.as_deref() == Some("exclusive"),
-        ),
-    };
-    post_event(conn, project, &text, now)?;
+    post_event(tx, project, &text, now)?;
     out.add(project);
     if to_all && project != "all" {
-        post_event(conn, "all", &text, now)?;
+        post_event(tx, "all", &text, now)?;
         out.add("all");
     }
     Ok(())
 }
 
 fn pull_request(
-    conn: &Connection,
+    tx: &dyn Tx,
     merged: &Merged,
     project: &str,
     now: i64,
@@ -637,84 +469,83 @@ fn pull_request(
 ) -> Result<()> {
     let repo = merged.repo.as_str();
     if let Some(number) = merged.number {
-        count_activity(conn, "merged", repo, &number.to_string(), project, now)?;
+        tx.count_activity(
+            ForgeActivity::Merged,
+            repo,
+            &number.to_string(),
+            project,
+            now,
+        )?;
     }
     // The work of the branch is done: the board says so next to its issue.
     if let Some(branch) = merged.branch.as_deref() {
-        let changed = conn.execute(
-            "UPDATE claims SET state = 'merged' WHERE repo = ?1 AND branch = ?2 AND state = 'claimed'",
-            params![repo, branch],
-        )?;
-        out.board |= changed > 0;
+        out.board |= tx.mark_branch_merged(repo, branch)? > 0;
     }
     Ok(())
 }
 
+/// The line of a published release.
+fn release_notice(release: &Release) -> String {
+    format!(
+        "Release published: {} {}. {}",
+        release.repo, release.tag, release.url
+    )
+}
+
 fn release(
-    conn: &Connection,
+    tx: &dyn Tx,
     release: &Release,
     project: &str,
     now: i64,
     out: &mut Posted,
 ) -> Result<()> {
-    post_event(
-        conn,
-        project,
-        &format!(
-            "Release published: {} {}. {}",
-            release.repo, release.tag, release.url
-        ),
-        now,
-    )?;
+    post_event(tx, project, &release_notice(release), now)?;
     out.add(project);
     Ok(())
 }
 
-fn workflow_run(
-    conn: &Connection,
-    run: &Run,
-    project: &str,
-    now: i64,
-    out: &mut Posted,
-) -> Result<()> {
-    let (repo, main) = (run.repo.as_str(), run.default_branch.as_str());
+/// What a run says about the default branch: red, green, or nothing (another branch, or
+/// a run that was cancelled or skipped).
+fn run_red(run: &Run) -> Option<bool> {
     if run.branch != run.default_branch {
-        return Ok(());
+        return None;
     }
-    let red = match run.outcome {
-        RunOutcome::Passed => false,
-        RunOutcome::Failed => true,
-        // Cancelled, skipped: says nothing about `main`.
-        RunOutcome::Other => return Ok(()),
-    };
+    match run.outcome {
+        RunOutcome::Passed => Some(false),
+        RunOutcome::Failed => Some(true),
+        RunOutcome::Other => None,
+    }
+}
+
+/// The line when the run turns the default branch red or green again: the branch is red
+/// while any workflow's last run on it failed. `red_before` are the workflows red before
+/// the run; `red` is what the run says.
+fn main_notice(red_before: &[String], run: &Run, red: bool) -> Option<String> {
     let workflow = run.workflow.as_str();
-    let was_red: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM main_state WHERE repo = ?1 AND red = 1)",
-        [repo],
-        |r| r.get(0),
-    )?;
-    conn.execute(
-        "INSERT INTO main_state (repo, workflow, red, since) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (repo, workflow) DO UPDATE SET red = ?3, since = ?4",
-        params![repo, workflow, red, now],
-    )?;
-    let is_red: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM main_state WHERE repo = ?1 AND red = 1)",
-        [repo],
-        |r| r.get(0),
-    )?;
+    let was_red = !red_before.is_empty();
+    let is_red = red || red_before.iter().any(|w| w != workflow);
     if was_red == is_red {
-        return Ok(());
+        return None;
     }
-    let url = run.url.as_str();
-    let text = if is_red {
+    let (repo, main, url) = (run.repo.as_str(), run.default_branch.as_str(), &run.url);
+    Some(if is_red {
         let title = run.title.as_deref().unwrap_or(workflow);
         format!("{main} turned red: {repo}, {title}. {url}")
     } else {
         format!("{main} is green again: {repo}. {url}")
+    })
+}
+
+fn workflow_run(tx: &dyn Tx, run: &Run, project: &str, now: i64, out: &mut Posted) -> Result<()> {
+    let Some(red) = run_red(run) else {
+        return Ok(());
     };
-    post_event(conn, project, &text, now)?;
-    out.add(project);
+    let red_before = tx.red_workflows(&run.repo)?;
+    tx.set_main_state(&run.repo, &run.workflow, red, now)?;
+    if let Some(text) = main_notice(&red_before, run, red) {
+        post_event(tx, project, &text, now)?;
+        out.add(project);
+    }
     Ok(())
 }
 

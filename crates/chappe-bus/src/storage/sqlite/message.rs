@@ -17,7 +17,7 @@ use crate::store::Result;
 mod send;
 
 /// Makes sure the project and its `general` and `events` topics exist.
-pub(crate) fn ensure_project(conn: &Connection, project: &str) -> rusqlite::Result<()> {
+fn ensure_project(conn: &Connection, project: &str) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR IGNORE INTO projects (name) VALUES (?1)",
         [project],

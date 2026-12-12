@@ -1,6 +1,7 @@
 //! Leases on shared resources and claims of issues, read from comments of the forge.
 
 use super::*;
+use crate::storage::{LeaseFacts, NewClaim};
 
 // ------------------------------------------------------------------- leases
 
@@ -12,7 +13,7 @@ pub enum LeaseKind {
 }
 
 impl LeaseKind {
-    pub(super) fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             LeaseKind::Using => "using",
             LeaseKind::Exclusive => "exclusive",
@@ -20,7 +21,7 @@ impl LeaseKind {
         }
     }
 
-    pub(super) fn parse(s: &str) -> Option<LeaseKind> {
+    pub(crate) fn parse(s: &str) -> Option<LeaseKind> {
         match s {
             "using" => Some(LeaseKind::Using),
             "exclusive" => Some(LeaseKind::Exclusive),
@@ -195,27 +196,94 @@ pub fn claim_of<'a>(
     })
 }
 
+/// Stores a claim, or releases the held claims of the issue.
 pub(super) fn record_claim(
-    conn: &Connection,
+    tx: &dyn Tx,
     comment: &Comment,
     record: &ClaimRecord,
     now: i64,
-) -> rusqlite::Result<()> {
-    let (repo, comment_id, issue) = (comment.repo.as_str(), comment.comment_id, comment.issue);
+) -> Result<()> {
+    let (repo, issue) = (comment.repo.as_str(), comment.issue);
     if record.released {
-        conn.execute(
-            "UPDATE claims SET state = 'released' WHERE repo = ?1 AND issue = ?2 AND state = 'claimed'
-               AND (?3 IS NULL OR agent IS NULL OR agent = ?3)",
-            params![repo, issue, record.agent],
-        )?;
-        return Ok(());
+        return tx.release_claims(repo, issue, record.agent.as_deref());
     }
     let title = line(&comment.title);
-    conn.execute(
-        "INSERT INTO claims (repo, issue, comment_id, title, agent, worktree, branch, state, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'claimed', ?8)
-         ON CONFLICT (repo, comment_id) DO UPDATE SET title = ?4, agent = ?5, worktree = ?6, branch = ?7",
-        params![repo, issue, comment_id, title, record.agent, record.worktree, record.branch, now],
-    )?;
-    Ok(())
+    tx.record_claim(&NewClaim {
+        repo,
+        issue,
+        comment_id: comment.comment_id,
+        title: &title,
+        agent: record.agent.as_deref(),
+        worktree: record.worktree.as_deref(),
+        branch: record.branch.as_deref(),
+        at: now,
+    })
+}
+
+/// Whether a comment counts as a claimed issue for the digest: a new `agent-lock` claim.
+pub(super) fn counts_as_claim(comment: &Comment) -> bool {
+    comment.action == CommentAction::Created
+        && comment
+            .body
+            .trim_start()
+            .starts_with("<!-- agent-lock: claimed -->")
+}
+
+/// Until when a lease record holds: its `until`, else [`DEFAULT_LEASE_SECS`] from its
+/// `starts`, else from `now`.
+pub(super) fn lease_until(record: &LeaseRecord, now: i64) -> i64 {
+    record.until.unwrap_or_else(|| {
+        record
+            .starts
+            .unwrap_or(now)
+            .saturating_add(DEFAULT_LEASE_SECS)
+    })
+}
+
+/// The line announcing a lease record, and whether it goes to the project `all` too (a
+/// lease taken to change a resource, or the release of one). `None` for an edit of a
+/// record that was announced already.
+pub(super) fn lease_notice(
+    comment: &Comment,
+    record: &LeaseRecord,
+    until: i64,
+    facts: &LeaseFacts,
+) -> Option<(String, bool)> {
+    if facts.seen {
+        return None;
+    }
+    let (repo, issue, title) = (comment.repo.as_str(), comment.issue, comment.title.as_str());
+    let url = crate::links::issue_url(repo, issue).unwrap_or_default();
+    let resource = if title.is_empty() {
+        format!("{repo}#{issue}")
+    } else {
+        format!("{title} ({repo}#{issue})")
+    };
+    let until_text = crate::message::format_hm(until);
+    Some(match record.kind {
+        LeaseKind::Exclusive => (
+            format!(
+                "Lease taken: {resource}. {} is changing the resource: {}. Until {until_text} UTC. {url}",
+                record.agent,
+                record.action.as_deref().unwrap_or("action not specified")
+            ),
+            true,
+        ),
+        LeaseKind::Using => (
+            format!(
+                "Resource in use: {resource}. {}: {}. Until {until_text} UTC. {url}",
+                record.agent,
+                record.action.as_deref().unwrap_or("action not specified")
+            ),
+            false,
+        ),
+        LeaseKind::Released => (
+            format!(
+                "Lease released: {resource}. {}. Result: {}. {url}",
+                record.agent,
+                record.result.as_deref().unwrap_or("not specified")
+            ),
+            facts.before == Some(LeaseKind::Exclusive),
+        ),
+    })
 }
