@@ -144,6 +144,75 @@ counted as noise on the owner's page, since a polling bot repeats itself by desi
 
 From the command line: `chappe notice --to HANDLE --what ... --why ... --pull acme/app#7 --head SHA --reason checks-red`.
 
+### Offered to the developers when nobody works on the branch
+
+A steward's notice with the reason `checks-red`, `not-merging` or `review-threads`, addressed to
+`branch:<project>/<branch>` where no session works now, used to reach only the owner. It is offered
+to the project's developers first. The steward sends exactly what it sent before (the same fields,
+the same budget key, one notice per key for good); the service decides:
+
+- The receivers are the live sessions of that project with the role `dev`, not stewards, heard from
+  in the last 30 minutes (`RECENT_SIGNAL_SECS`); the most recently heard first, at most 5
+  (`MAX_DEVS`); never the sender. Unlike any other notice, an offer wakes an idle developer, by
+  the rules of an ask: two wakes an hour per session, its waiter if it has a live one, the host
+  daemon otherwise, none for a working session; a developer that goes idle while the offer is
+  still open is woken the same way. Each receiver says it in its own `wake` (`requested`,
+  `waiter`, `pending`, `limit`, `no_host` or `not_needed`); the top-level `wake` stays `null`.
+  Once taken or fallen back to the owner, the offer wakes nobody.
+- The reply has `"route": "developers"` and the developers in `receivers`. The target of the
+  message is the branch address.
+- The text gets three lines after the steward's own: who it was offered to and why, what to do (for
+  `checks-red` fix the red check named above, for `not-merging` merge the default branch into the
+  branch and see why it does not merge, for `review-threads` answer and resolve the review threads),
+  and ``First to run `chappe take --pull acme/app#7` owns it; untaken in 15 minutes, it goes to the
+  owner``. The link is the steward's `link`.
+- Nobody eligible, or a text that would pass the 600-character limit with those lines: the owner,
+  exactly as before (`"route": "owner"`, the `Meant for` line).
+  `main-red` (see above), `handed-over` and a branch somebody works on are routed as before.
+
+The first developer to take it owns it (`POST /v1/pulls/take`, below). The others no longer get it:
+the service drops it from the queues of the receivers that have not read it yet (one who already
+read it gets `409 taken by ...` if it tries to take it).
+
+It goes to the owner after all, once (target `owner`, the steward as sender, the text the owner
+would have got at first plus a last line), when:
+
+- nobody took it within 15 minutes (`DEADLINE_SECS = 900`): `Nobody took it`;
+- the session that took it ended, or was silent for over 2 hours (`CLAIM_SILENT_SECS`): `The
+  session that took it went silent`.
+
+The check runs on every message sent, every checkpoint (`/v1/inbox`), every take and every ten
+minutes, so the owner's copy comes at most ten minutes late on a running service. It has no age
+limit: after a service that was down for days, an unclaimed offer, or one whose taker is gone, still
+reaches the owner, once, at the first check. A notice that went to the owner can no longer be
+taken, and the service drops it from the queues of the developers that have not read it yet, so
+no inbox shows it and no pending wake delivers it.
+
+### Taking an offered notice: `POST /v1/pulls/take`
+
+```json
+{"handle": "dev-3c4d", "pull": "acme/app#7"}
+```
+
+`head` (the full commit id) and `reason` are optional: they say which notice when several about the
+pull request were offered to the session. Without them the service takes the one open notice of that
+pull request offered to the caller. The token's machine and tool must own the session, as for every
+call. The first caller wins: taking and the owner's fallback are each one conditional update of
+the offer's own row (`taken_by`, `fell_back_at`), so of two takes, or a take and the fallback of an
+unclaimed offer, exactly one succeeds, on SQLite and on PostgreSQL alike.
+
+| Status | When |
+| --- | --- |
+| `200` | the session holds it: `{"id": 41, "pull": "acme/app#7", "head": "...", "reason": "checks-red", "project": "demo", "topic": "general"}`; taking it again is `200` too |
+| `409` | `taken by dev-xxxx`, or it already went to the owner |
+| `403` | it was offered, but not to this session; or the token does not own the session |
+| `404` | no notice about that pull request was offered to developers |
+| `410` | the session has ended |
+| `422` | `pull` is not `owner/repo#number`, or several notices are open for the session (the error lists `--head ... --reason ...` for each) |
+
+From the command line: `chappe take --pull acme/app#7 [--head SHA --reason checks-red]`. A lost race
+prints one line, `chappe: taken by dev-xxxx`, and exits 1.
+
 ## Addressing a branch: `"to": "branch:<project>/<branch>"`
 
 A `notice` (only a notice; an ask to a branch is `422`) may be addressed to a branch instead of a
@@ -161,6 +230,10 @@ every other form of `to` at most 40. A project that does not exist is `409` (`th
   adds the line `Meant for: branch:<project>/<branch>, where nobody works now` to the text.
 - A steward's hand-over (`"reason": "handed-over"`) goes to the owner either way (see
   [Stewards](#notices-post-v1messages)).
+- A steward's notice with `checks-red`, `not-merging` or `review-threads` to a branch nobody
+  works on is offered to the project's developers first (`"route": "developers"`, see
+  [Offered to the developers](#offered-to-the-developers-when-nobody-works-on-the-branch)); the
+  owner gets it when nobody eligible is there, or later when nobody takes it.
 
 The reply says which happened, in a field present only for branch addresses and hand-overs:
 
@@ -170,10 +243,11 @@ The reply says which happened, in a field present only for branch addresses and 
  "wake": null, "dry_run": false, "route": "session"}
 ```
 
-`"route": "owner"` comes with `"receivers": []`. A dry run gives the same answer without sending.
+`"route": "owner"` comes with `"receivers": []`; `"route": "developers"` lists the developers it
+was offered to. A dry run gives the same answer without sending.
 The usual budgets apply (a steward's budget for a steward: one notice per pull request, head and
 reason, whichever way it was routed). A notice does not wake an idle session; it reads it at its
-next checkpoint. Errors: `422` for a malformed address (`--to branch:<project>/<branch>: ...`) or
+next checkpoint. The one exception is an offer to the developers (above). Errors: `422` for a malformed address (`--to branch:<project>/<branch>: ...`) or
 an ask; the other statuses as for any message.
 
 From the command line: `chappe notice --to branch:demo/feat/login --what ... --why ...`.
@@ -247,7 +321,8 @@ working session gets its messages there, as before.
 ```
 
 `text` is `null` when nothing came. Only what wakes through the host daemon wakes here too: an
-ask, or the answer to an ask sent with `--wait`; a notice waits for the next checkpoint. When
+ask, the answer to an ask sent with `--wait`, or a steward's notice still offered to the
+developers; any other notice waits for the next checkpoint. When
 something wakes, every message waiting for the session is handed over at once (the five-minute interval of the inbox does not apply), and the wake counts towards the
 session's two wakes an hour. While a session has a live waiter (one that asked in the last 45
 seconds), the host daemon is never asked to wake it, and the sender of an ask gets

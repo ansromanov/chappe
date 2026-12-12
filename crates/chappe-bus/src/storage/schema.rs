@@ -469,6 +469,50 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     );
 ",
     },
+    Migration {
+        sqlite: "
+    -- A steward's notice offered to the project's developers, because nobody works on its
+    -- branch: the text the owner gets if nobody takes it in time, the session that took it
+    -- (the first: taking and falling back are conditional updates of this one row), and when
+    -- the owner got it.
+    CREATE TABLE pull_offers (
+        message_id INTEGER PRIMARY KEY REFERENCES messages(id),
+        agent TEXT NOT NULL,
+        pull TEXT NOT NULL,
+        head TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        project TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        sender TEXT NOT NULL,
+        text TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        taken_by TEXT,
+        taken_at INTEGER,
+        fell_back_at INTEGER,
+        UNIQUE (agent, pull, head, reason)
+    ) STRICT;
+    CREATE INDEX pull_offers_by_pull ON pull_offers (pull);
+",
+        postgres: "
+    CREATE TABLE pull_offers (
+        message_id BIGINT PRIMARY KEY REFERENCES messages(id),
+        agent TEXT NOT NULL,
+        pull TEXT NOT NULL,
+        head TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        project TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        sender TEXT NOT NULL,
+        text TEXT NOT NULL,
+        at BIGINT NOT NULL,
+        taken_by TEXT,
+        taken_at BIGINT,
+        fell_back_at BIGINT,
+        UNIQUE (agent, pull, head, reason)
+    );
+    CREATE INDEX pull_offers_by_pull ON pull_offers (pull);
+",
+    },
 ];
 
 /// The index of the first step whose PostgreSQL side is not [`BEFORE_POSTGRES`].

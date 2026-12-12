@@ -473,10 +473,14 @@ fn sent_report(row: &SentRow, kind: &str) -> String {
             }
             _ => "",
         };
-        let fallback = if row.route.as_deref() == Some("owner") {
-            "Nobody works on that branch now (no session, or it has ended): the owner gets it.\n"
-        } else {
-            ""
+        let fallback = match row.route.as_deref() {
+            Some("owner") => {
+                "Nobody works on that branch now (no session, or it has ended): the owner gets it.\n"
+            }
+            Some("developers") => {
+                "Nobody works on that branch now: offered to the project's developers; the first to run `chappe take` owns it.\n"
+            }
+            _ => "",
         };
         return format!(
             "sent #{} to {} in {}/{}\n{fallback}{wake}",
@@ -517,6 +521,15 @@ fn sent_report(row: &SentRow, kind: &str) -> String {
         "Look at the board and at the issue of that area first. If the answer is there, do not ask.\nIf it is not, send the same command again with --send.\n",
     );
     out
+}
+
+/// What to print for a notice the session took.
+fn taken_report(t: &TakenRow) -> String {
+    let short: String = t.head.chars().take(12).collect();
+    format!(
+        "took {} at {short} ({}, message #{}): it is yours now; the others no longer get it",
+        t.pull, t.reason, t.id
+    )
 }
 
 /// Runs one command; returns the exit status.
@@ -611,6 +624,23 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                 },
             )
         }),
+        Command::Take {
+            handle,
+            pull,
+            head,
+            reason,
+        } => match pull {
+            None => Err("take needs --pull OWNER/REPO#N".to_string()),
+            Some(pull) => handle_of(handle, env).map(|h| {
+                let body = TakeBody {
+                    handle: &h,
+                    pull: &pull,
+                    head: head.as_deref(),
+                    reason: reason.as_deref(),
+                };
+                client.post_json("/v1/pulls/take", &body)
+            }),
+        },
         Command::Help | Command::Doctor => unreachable!("handled above"),
     };
     let reply = match reply {
@@ -686,6 +716,12 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                     }
                     Err(_) => return unexpected(err),
                 },
+                Some("take") => match serde_json::from_str::<TakenRow>(&body) {
+                    Ok(t) => {
+                        let _ = writeln!(out, "{}", taken_report(&t));
+                    }
+                    Err(_) => return unexpected(err),
+                },
                 Some(kind) if KINDS.contains(&kind) => match serde_json::from_str::<SentRow>(&body)
                 {
                     Ok(row) => {
@@ -720,7 +756,13 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
             status: 409,
             reason,
         } => {
-            let _ = writeln!(err, "chappe: not sent: {reason}");
+            // A take that lost says only who has it.
+            let not_sent = if args.first().map(String::as_str) == Some("take") {
+                ""
+            } else {
+                "not sent: "
+            };
+            let _ = writeln!(err, "chappe: {not_sent}{reason}");
             1
         }
         Reply::Refused { reason, .. } => {

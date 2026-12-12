@@ -25,6 +25,9 @@ pub struct QueuedMessage {
     pub reply_by: Option<i64>,
     /// An answer to an ask that was sent with `--wait`.
     pub answers_waiting_ask: bool,
+    /// A steward's notice offered to the developers that nobody took and that did not fall
+    /// back to the owner yet.
+    pub open_offer: bool,
 }
 
 /// What deciding on a new topic needs to know (see `chat::topic_refusal`).

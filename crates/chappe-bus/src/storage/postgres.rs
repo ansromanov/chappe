@@ -31,6 +31,8 @@ mod forge;
 mod host;
 mod message;
 mod notification;
+/// Its two transitions are raced on two connections by the contract suite.
+pub(in crate::storage) mod pull;
 mod registry;
 mod stats;
 mod task;

@@ -63,6 +63,10 @@ fn queued_message(st: &State, m: &FakeMessage) -> QueuedMessage {
             && m.answers
                 .and_then(|q| st.messages.get(&q))
                 .is_some_and(|q| q.wait),
+        open_offer: st
+            .pull_offers
+            .get(&m.id)
+            .is_some_and(|o| o.take.is_none() && o.fell_back_at.is_none()),
     }
 }
 

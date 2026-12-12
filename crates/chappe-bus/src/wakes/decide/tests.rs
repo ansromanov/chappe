@@ -15,6 +15,7 @@ fn queued(id: i64, kind: Kind, sender: &str, at: i64) -> QueuedMessage {
         created_at: at,
         reply_by: None,
         answers_waiting_ask: false,
+        open_offer: false,
     }
 }
 
@@ -92,6 +93,23 @@ fn only_a_recent_ask_or_an_awaited_answer_is_wake_worthy() {
     assert!(!is_wake_worthy(&queued(4, Kind::Announce, "a", T0), now));
     assert!(wake_worthy(&[queued(4, Kind::Announce, "a", T0), ask], now));
     assert!(!wake_worthy(&[], now));
+}
+
+#[test]
+fn a_notice_wakes_only_while_it_is_an_open_offer_to_the_developers() {
+    let now = T0 + 100;
+    let notice = queued(1, Kind::Notice, "steward-1", T0);
+    assert!(!is_wake_worthy(&notice, now), "a plain notice");
+    let offer = QueuedMessage {
+        open_offer: true,
+        ..notice
+    };
+    assert!(is_wake_worthy(&offer, now));
+    let old = QueuedMessage {
+        created_at: now - WORTHY_WITHIN,
+        ..offer
+    };
+    assert!(!is_wake_worthy(&old, now), "older than a day");
 }
 
 #[test]

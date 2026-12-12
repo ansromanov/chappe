@@ -110,6 +110,11 @@ async fn digests(state: chappe_bus::web::Shared) {
         if let Err(e) = state.store.sweep_queue(chappe_bus::store::now()) {
             eprintln!("chappe-bus: queue sweep: {e}");
         }
+        // Offered notices nobody took reach the owner; checkpoints and sends sweep them too.
+        match state.store.sweep_offers(chappe_bus::store::now()) {
+            Ok(topics) => topics.into_iter().for_each(|t| state.notify(t)),
+            Err(e) => eprintln!("chappe-bus: offer sweep: {e}"),
+        }
         match state.store.post_digests(chappe_bus::store::now()) {
             Ok(pages) => pages.into_iter().for_each(|p| state.notify(p)),
             Err(e) => eprintln!("chappe-bus: digest: {e}"),

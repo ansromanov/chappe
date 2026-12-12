@@ -49,6 +49,25 @@ fn valid_repo_part(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
+/// One pull request, one key: owner and repo in lowercase (forges compare them so), the
+/// number without leading zeros. `None`: not `owner/repo#number`.
+pub(super) fn canonical_pull(pull: &str) -> Option<String> {
+    let (repo, number) = pull.split_once('#')?;
+    let (owner, name) = repo.split_once('/')?;
+    let digits = number.trim_start_matches('0');
+    let ok = valid_repo_part(owner)
+        && valid_repo_part(name)
+        && !number.is_empty()
+        && number.chars().all(|c| c.is_ascii_digit())
+        && (1..=9).contains(&digits.len());
+    let number: u32 = digits.parse().ok().filter(|_| ok)?;
+    Some(format!(
+        "{}/{}#{number}",
+        owner.to_ascii_lowercase(),
+        name.to_ascii_lowercase()
+    ))
+}
+
 /// `--pull`, `--head` and `--reason`, all three or none, checked for shape.
 pub(super) fn clean_pull(o: &Outgoing) -> Result<Option<PullKey>> {
     let pull = field("pull", &o.pull, 200)?;
@@ -73,24 +92,7 @@ pub(super) fn clean_pull(o: &Outgoing) -> Result<Option<PullKey>> {
             ));
         }
     };
-    // One pull request, one key: owner and repo in lowercase (forges compare them so),
-    // the number without leading zeros.
-    let canonical = pull.split_once('#').and_then(|(repo, number)| {
-        let (owner, name) = repo.split_once('/')?;
-        let digits = number.trim_start_matches('0');
-        let ok = valid_repo_part(owner)
-            && valid_repo_part(name)
-            && !number.is_empty()
-            && number.chars().all(|c| c.is_ascii_digit())
-            && (1..=9).contains(&digits.len());
-        let number: u32 = digits.parse().ok().filter(|_| ok)?;
-        Some(format!(
-            "{}/{}#{number}",
-            owner.to_ascii_lowercase(),
-            name.to_ascii_lowercase()
-        ))
-    });
-    let Some(pull) = canonical else {
+    let Some(pull) = canonical_pull(&pull) else {
         return invalid("--pull: owner/repo#number, for example acme/app#7");
     };
     // The full commit id, so that one commit is one key.
@@ -187,6 +189,7 @@ pub(super) fn budget_refusal(key: &PullKey, facts: StewardFacts) -> Option<(&'st
 }
 
 pub(super) mod handover;
+pub(super) mod offer;
 
 #[cfg(test)]
 mod tests;

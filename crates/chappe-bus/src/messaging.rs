@@ -19,8 +19,8 @@ use crate::message::{
 };
 use crate::registry::{Filter, Session, SessionError, State, owned_in};
 use crate::storage::{
-    AnsweredAsk, ApprovalCounts, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord,
-    Rejection, SentCounts, StewardFacts, StewardNotice, Tx,
+    AnsweredAsk, ApprovalCounts, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewOffer,
+    NewRecord, Rejection, SentCounts, StewardFacts, StewardNotice, Tx,
 };
 use crate::store::{Agent, Store, StoreError};
 use crate::wakes::{WakeOutcome, decide_wake_in, expire_wakes_in};
@@ -44,6 +44,10 @@ mod compose;
 use compose::*;
 
 mod steward;
+pub use steward::offer::{
+    CLAIM_SILENT_SECS, DEADLINE_SECS, Fallback, FallbackReason, MAX_DEVS, RECENT_SIGNAL_SECS,
+    TakeError, TakeRequest, Taken, decide_fallback,
+};
 pub use steward::{MAX_STEWARD_PER_HOUR, REASONS};
 
 /// Messages per session per hour.
@@ -160,6 +164,9 @@ pub enum BranchRoute {
     Session,
     /// Nobody works on the branch now (none, or the session is gone): to the owner.
     Owner,
+    /// Nobody works on the branch, and a steward's notice was offered to the project's
+    /// developers instead (see `steward/offer.rs`).
+    Developers,
 }
 
 impl BranchRoute {
@@ -167,6 +174,7 @@ impl BranchRoute {
         match self {
             BranchRoute::Session => "session",
             BranchRoute::Owner => "owner",
+            BranchRoute::Developers => "developers",
         }
     }
 }
@@ -179,6 +187,9 @@ pub struct Receiver {
     pub roles: Vec<String>,
     pub issue: Option<String>,
     pub active: bool,
+    /// Whether this idle developer was asked to be woken (a steward's offer to the
+    /// developers only; an ask reports it in [`Sent::wake`]).
+    pub wake: Option<WakeOutcome>,
 }
 
 #[derive(Clone, Debug)]
@@ -197,6 +208,9 @@ pub struct Sent {
     pub similar: Vec<Similar>,
     /// For a message to a branch: whether it reached a session or the owner.
     pub route: Option<BranchRoute>,
+    /// Topics that got a message of the service on the way (an offer that fell back to the
+    /// owner), as `msg:<project>/<topic>`: the owner's page refreshes them.
+    pub swept: Vec<String>,
 }
 
 /// An earlier ask and the answer it got.
@@ -286,11 +300,13 @@ fn similar_among(what: &str, answered: Vec<AnsweredAsk>) -> Vec<Similar> {
 }
 
 /// Whether a message of `kind` wakes its receiver: an ask does, an answer only when its ask
-/// (`ask_waits`) was sent with `--wait`.
-fn wakes_receiver(kind: Kind, ask_waits: bool) -> bool {
+/// (`ask_waits`) was sent with `--wait`, a notice only when it is a steward's offer to the
+/// developers (`route`).
+fn wakes_receiver(kind: Kind, ask_waits: bool, route: Option<BranchRoute>) -> bool {
     match kind {
         Kind::Ask => true,
         Kind::Answer => ask_waits,
+        Kind::Notice => route == Some(BranchRoute::Developers),
         _ => false,
     }
 }
@@ -366,8 +382,22 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
     }
     expire_wakes_in(tx, now)?;
     approvals::expire_approvals(tx, now)?;
+    // A dry run sends nothing, not even the owner's copy of an overdue offer.
+    let swept = match o.dry_run {
+        true => vec![],
+        false => steward::offer::sweep_offers_in(tx, now)?,
+    };
     let facts = route_facts(tx, kind, &me, &fields, now)?;
-    let route = decide_route(kind, &me, &fields, &facts, now)?;
+    let mut route = decide_route(kind, &me, &fields, &facts, now)?;
+    // What the owner gets of an offer nobody takes: the text without the developers' lines.
+    let owner_text = format!("{text}\n{}", nobody_works_on(&route.target));
+    let with_note = route.note.as_ref().map_or(0, |n| n.chars().count() + 1);
+    if route.branch_route == Some(BranchRoute::Developers)
+        && text.chars().count() + with_note > MAX_TEXT_CHARS
+    {
+        // The developers' lines do not fit: the owner gets it, as before offers existed.
+        route = to_owner_instead(route);
+    }
     let text = match &route.note {
         Some(note) => format!("{text}\n{note}"),
         None => text,
@@ -393,14 +423,22 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
     if let Some((code, reason)) = verdict {
         return refuse(code, reason);
     }
-    let wakes = wakes_receiver(kind, facts.ask.as_ref().is_some_and(|a| a.wait));
-    let receivers: Vec<Receiver> = route
+    let ask_waits = facts.ask.as_ref().is_some_and(|a| a.wait);
+    let wakes = wakes_receiver(kind, ask_waits, route.branch_route);
+    let mut receivers: Vec<Receiver> = route
         .receivers
         .iter()
         .map(|s| receiver_of(s, now))
         .collect();
-    let wake = match (wakes, route.receivers.as_slice()) {
-        (true, [one]) => Some(decide_wake_in(tx, one, now, o.dry_run)?),
+    let wake = match (wakes, route.branch_route, route.receivers.as_slice()) {
+        // An offer to the developers: each idle one is woken by the usual rules.
+        (true, Some(BranchRoute::Developers), sessions) => {
+            for (r, s) in receivers.iter_mut().zip(sessions) {
+                r.wake = Some(decide_wake_in(tx, s, now, o.dry_run)?);
+            }
+            None
+        }
+        (true, _, [one]) => Some(decide_wake_in(tx, one, now, o.dry_run)?),
         _ => None,
     };
     if o.dry_run {
@@ -419,6 +457,7 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
             dry_run: true,
             similar,
             route: route.branch_route,
+            swept,
         });
     }
     let id = tx.add_message(&NewRecord {
@@ -433,6 +472,17 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
     })?;
     if let Some(key) = &fields.pull {
         tx.record_steward_notice(&key.notice(&bot), id, now)?;
+        if route.branch_route == Some(BranchRoute::Developers) {
+            tx.add_offer(&NewOffer {
+                message_id: id,
+                notice: key.notice(&bot),
+                project: &route.project,
+                topic: &route.topic,
+                sender: &me.handle,
+                text: &owner_text,
+                at: now,
+            })?;
+        }
     }
     if kind == Kind::Approve {
         let expires_at = reply_by.unwrap_or(now);
@@ -453,6 +503,7 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
         dry_run: false,
         similar: vec![],
         route: route.branch_route,
+        swept,
     })
 }
 
@@ -515,8 +566,9 @@ impl Store {
         // just before the inbox is read, once the session is known to be the agent's.
         self.live_session(agent, handle, now)?;
         self.atomic(|tx| approvals::expire_approvals(tx, now))?;
+        let swept = self.atomic(|tx| steward::offer::sweep_offers_in(tx, now))?;
         let inbox = self.atomic(|tx| inbox_in(tx, agent, handle, now))?;
-        Ok(inbox?)
+        Ok(Inbox { swept, ..inbox? })
     }
 
     /// How the asks of the last day were answered: how many, which share, and how

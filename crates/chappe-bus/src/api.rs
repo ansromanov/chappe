@@ -10,6 +10,7 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
+mod pulls;
 mod waiter;
 
 use crate::auth;
@@ -30,6 +31,7 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/inbox", post(read_inbox))
         .route("/v1/wait", post(waiter::wait_for_wake))
         .route("/v1/wait/ack", post(waiter::ack_wake))
+        .route("/v1/pulls/take", post(pulls::take_pull))
         .route("/v1/host/status", get(host_status))
         .route("/v1/host/claim", post(host_claim))
         .route("/v1/host/wakes/{id}", post(host_report))
@@ -436,6 +438,9 @@ struct ReceiverView {
     roles: Vec<String>,
     issue: Option<String>,
     active: bool,
+    /// For a steward's offer to the developers: as `wake` below, for this developer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wake: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -454,7 +459,8 @@ struct SentView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     similar: Vec<SimilarView>,
     /// For a message to `branch:<project>/<branch>`: `session` (it reached the
-    /// sessions on the branch) or `owner` (nobody works there now).
+    /// sessions on the branch), `owner` (nobody works there now) or, for a steward's notice,
+    /// `developers` (offered to the project's developers).
     #[serde(skip_serializing_if = "Option::is_none")]
     route: Option<&'static str>,
 }
@@ -473,6 +479,7 @@ fn sent_view(s: Sent) -> SentView {
         roles: r.roles,
         issue: r.issue,
         active: r.active,
+        wake: r.wake.map(|w| w.as_str()),
     };
     SentView {
         id: s.id,
@@ -510,6 +517,9 @@ async fn send_message(
     } else {
         state.notify(format!("msg:{}/{}", sent.project, sent.topic));
         state.notify("board".into());
+        for topic in &sent.swept {
+            state.notify(topic.clone());
+        }
         StatusCode::CREATED
     };
     Ok((status, Json(sent_view(sent))))
@@ -619,7 +629,9 @@ async fn read_inbox(
         .messages
         .iter()
         .map(|m| format!("msg:{}/{}", m.project, m.topic))
+        .chain(inbox.swept.iter().cloned())
         .collect();
+    topics.sort();
     topics.dedup();
     for topic in topics {
         state.notify(topic);

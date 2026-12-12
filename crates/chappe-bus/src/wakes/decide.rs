@@ -26,13 +26,14 @@ pub(crate) fn live_waiter_idle(seen: Option<WaiterSeen>, now: i64) -> Option<boo
     }
 }
 
-/// Whether the message wakes its receiver: a recent ask the sender still waits for, or
-/// the answer to an ask sent with `--wait`.
+/// Whether the message wakes its receiver: a recent ask the sender still waits for, the
+/// answer to an ask sent with `--wait`, or a steward's notice still offered to the developers.
 pub(crate) fn is_wake_worthy(m: &QueuedMessage, now: i64) -> bool {
     m.created_at > now - WORTHY_WITHIN
         && match m.kind {
             Kind::Ask => m.reply_by.is_none_or(|b| b > now),
             Kind::Answer => m.answers_waiting_ask,
+            Kind::Notice => m.open_offer,
             _ => false,
         }
 }

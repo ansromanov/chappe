@@ -33,6 +33,7 @@ fn nothing_waiting_hands_over_nothing_but_the_notes() {
             messages: vec![],
             waiting: 0,
             next_in_secs: None,
+            swept: vec![],
         }
     );
 }

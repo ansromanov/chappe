@@ -324,7 +324,9 @@ fn queue_message(c: &mut Client, id: i64, handles: &[String]) -> Result<()> {
 const QUEUED_COLUMNS: &str =
     "m.id, m.kind, m.sender, m.sender_name, s.tool, s.machine, m.project, m.topic, m.text,
      m.created_at, m.reply_by,
-     m.kind = 'answer' AND EXISTS (SELECT 1 FROM messages q WHERE q.id = m.answers AND q.wait = 1)";
+     m.kind = 'answer' AND EXISTS (SELECT 1 FROM messages q WHERE q.id = m.answers AND q.wait = 1),
+     EXISTS (SELECT 1 FROM pull_offers o WHERE o.message_id = m.id
+             AND o.taken_by IS NULL AND o.fell_back_at IS NULL)";
 
 fn row_to_queued(r: &Row, at: usize) -> Result<QueuedMessage> {
     let tool: Option<String> = r.try_get(at + 4)?;
@@ -341,6 +343,7 @@ fn row_to_queued(r: &Row, at: usize) -> Result<QueuedMessage> {
         created_at: r.try_get(at + 9)?,
         reply_by: r.try_get(at + 10)?,
         answers_waiting_ask: r.try_get(at + 11)?,
+        open_offer: r.try_get(at + 12)?,
     })
 }
 

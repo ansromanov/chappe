@@ -19,15 +19,35 @@ fn the_report_of_a_notice_to_a_branch_says_whether_a_session_or_the_owner_got_it
             && owner.contains("Nobody works on that branch now"),
         "{owner}"
     );
-    let author = ReceiverRow {
+    let author = || ReceiverRow {
         handle: "dev-1a2b".into(),
         agent: "claude@host-a".into(),
         roles: vec!["dev".into()],
         issue: None,
         active: true,
     };
-    let session = sent_report(&row("session", vec![author]), "notice");
+    let session = sent_report(&row("session", vec![author()]), "notice");
     assert_eq!(session, "sent #9 to dev-1a2b in demo/general\n");
+    let offered = sent_report(&row("developers", vec![author()]), "notice");
+    assert!(
+        offered.starts_with("sent #9 to dev-1a2b in demo/general\n")
+            && offered.contains("offered to the project's developers"),
+        "{offered}"
+    );
+}
+
+#[test]
+fn the_report_of_a_take_names_the_pull_request_and_the_commit() {
+    let t = TakenRow {
+        id: 12,
+        pull: "acme/app#7".into(),
+        head: "0123456789abcdef0123456789abcdef01234567".into(),
+        reason: "checks-red".into(),
+    };
+    assert_eq!(
+        taken_report(&t),
+        "took acme/app#7 at 0123456789ab (checks-red, message #12): it is yours now; the others no longer get it"
+    );
 }
 
 #[test]
