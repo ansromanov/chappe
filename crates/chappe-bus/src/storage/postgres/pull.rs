@@ -132,10 +132,10 @@ pub(in crate::storage) fn take_offer(
     Ok(n == 1)
 }
 
-fn withdraw_offer(c: &mut Client, message_id: i64, keep: &str) -> Result<usize> {
+fn withdraw_offer(c: &mut Client, message_id: i64, keep: Option<&str>) -> Result<usize> {
     let n = c.execute(
         "UPDATE deliveries SET state = 'expired'
-         WHERE message_id = $1 AND handle <> $2 AND state = 'queued'",
+         WHERE message_id = $1 AND handle IS DISTINCT FROM $2::TEXT AND state = 'queued'",
         &[&message_id, &keep],
     )?;
     Ok(n as usize)
@@ -175,9 +175,9 @@ on_both! {
             let handle = handle.to_owned();
             self.on(move |c| take_offer(c, message_id, &handle, now))
         }
-        fn withdraw_offer(&self, message_id: i64, keep: &str) -> Result<usize> {
-            let keep = keep.to_owned();
-            self.on(move |c| withdraw_offer(c, message_id, &keep))
+        fn withdraw_offer(&self, message_id: i64, keep: Option<&str>) -> Result<usize> {
+            let keep = keep.map(str::to_owned);
+            self.on(move |c| withdraw_offer(c, message_id, keep.as_deref()))
         }
         fn mark_fell_back(&self, message_id: i64, taker: Option<&str>, now: i64) -> Result<bool> {
             let taker = taker.map(str::to_owned);

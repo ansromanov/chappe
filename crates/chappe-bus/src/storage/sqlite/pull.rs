@@ -90,10 +90,14 @@ fn take_offer(
     Ok(n == 1)
 }
 
-fn withdraw_offer(conn: &Connection, message_id: i64, keep: &str) -> rusqlite::Result<usize> {
+fn withdraw_offer(
+    conn: &Connection,
+    message_id: i64,
+    keep: Option<&str>,
+) -> rusqlite::Result<usize> {
     conn.execute(
         "UPDATE deliveries SET state = 'expired'
-         WHERE message_id = ?1 AND handle <> ?2 AND state = 'queued'",
+         WHERE message_id = ?1 AND handle IS NOT ?2 AND state = 'queued'",
         params![message_id, keep],
     )
 }
@@ -127,7 +131,7 @@ impl<T: OnConn> PullStore for T {
     fn take_offer(&self, message_id: i64, handle: &str, now: i64) -> Result<bool> {
         self.on(|c| take_offer(c, message_id, handle, now))
     }
-    fn withdraw_offer(&self, message_id: i64, keep: &str) -> Result<usize> {
+    fn withdraw_offer(&self, message_id: i64, keep: Option<&str>) -> Result<usize> {
         self.on(|c| withdraw_offer(c, message_id, keep))
     }
     fn mark_fell_back(&self, message_id: i64, taker: Option<&str>, now: i64) -> Result<bool> {

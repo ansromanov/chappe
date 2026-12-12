@@ -176,18 +176,29 @@ contract_tests! {
 
     a_withdrawn_offer_leaves_the_queues_of_the_others => |s| {
         s.pull_ways(notices, |p, n| {
-            assert_eq!(p.withdraw_offer(n[0], "dev-2").unwrap(), 1, "dev-1 had it queued");
-            assert_eq!(p.withdraw_offer(n[0], "dev-2").unwrap(), 0, "once");
-            assert_eq!(p.withdraw_offer(n[1], "dev-1").unwrap(), 0, "the keeper keeps it");
+            assert_eq!(p.withdraw_offer(n[0], Some("dev-2")).unwrap(), 1, "dev-1 had it queued");
+            assert_eq!(p.withdraw_offer(n[0], Some("dev-2")).unwrap(), 0, "once");
+            assert_eq!(p.withdraw_offer(n[1], Some("dev-1")).unwrap(), 0, "the keeper keeps it");
+            assert_eq!(p.withdraw_offer(n[0], None).unwrap(), 1, "no keeper: dev-2's too");
         });
         // What the queues hold afterwards.
         let b = s.fresh();
         let m = b.messages();
         let n = notices(m);
-        b.pulls().withdraw_offer(n[0], "dev-2").unwrap();
+        b.pulls().withdraw_offer(n[0], Some("dev-2")).unwrap();
         let queued = |h: &str| -> Vec<i64> { m.queued(h).unwrap().iter().map(|q| q.id).collect() };
         assert_eq!(queued("dev-1"), [n[1]]);
         assert_eq!(queued("dev-2"), [n[0]]);
+        // With no keeper every queued copy goes; one already read stays read.
+        let b = s.fresh();
+        let m = b.messages();
+        let n = notices(m);
+        m.mark_delivered("dev-2", &[n[0]], T0 + 5).unwrap();
+        assert_eq!(b.pulls().withdraw_offer(n[0], None).unwrap(), 1, "dev-1's only");
+        let queued = |h: &str| -> Vec<i64> { m.queued(h).unwrap().iter().map(|q| q.id).collect() };
+        assert_eq!(queued("dev-1"), [n[1]]);
+        assert!(queued("dev-2").is_empty());
+        assert_eq!(m.last_delivered("dev-2").unwrap(), Some(T0 + 5), "still read");
     }
 
     an_offer_inside_a_failed_atomic_leaves_nothing => |s| {

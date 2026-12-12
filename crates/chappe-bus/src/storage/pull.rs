@@ -59,9 +59,9 @@ pub trait PullStore {
     /// `handle` takes offer `message_id`: one conditional update of the offer's row, which
     /// wins only while nobody has taken it and it has not fallen back. Says whether it won.
     fn take_offer(&self, message_id: i64, handle: &str, now: i64) -> Result<bool>;
-    /// Drops message `message_id` from the queues of the sessions other than `keep` that have
-    /// not read it yet; says how many.
-    fn withdraw_offer(&self, message_id: i64, keep: &str) -> Result<usize>;
+    /// Drops message `message_id` from the queues of the sessions other than `keep` (with
+    /// `None`, of every session) that have not read it yet; says how many.
+    fn withdraw_offer(&self, message_id: i64, keep: Option<&str>) -> Result<usize>;
     /// Marks the offer as fallen back to the owner: with `taker` `None` only while nobody has
     /// taken it, with `Some(handle)` only while that session holds it; never twice. The same
     /// row as [`PullStore::take_offer`], so of a take and an unclaimed fallback exactly one

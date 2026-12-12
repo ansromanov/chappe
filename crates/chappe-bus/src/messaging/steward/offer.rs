@@ -149,6 +149,8 @@ pub(crate) fn sweep_offers_in(tx: &dyn Tx, now: i64) -> crate::store::Result<Vec
         if !tx.mark_fell_back(offer.message_id, taker, now)? {
             continue;
         }
+        // The owner has it now: no developer gets it any more, and no wake delivers it.
+        tx.withdraw_offer(offer.message_id, None)?;
         let text = format!("{}\n{}", offer.text, why.line());
         tx.add_message(&NewRecord {
             target: Some(OWNER),
@@ -333,7 +335,7 @@ fn take_in(
         return Ok(Err(why));
     }
     // The others no longer get it at their next checkpoint.
-    tx.withdraw_offer(offer.message_id, &me.handle)?;
+    tx.withdraw_offer(offer.message_id, Some(&me.handle))?;
     tx.touch(&me.handle, now)?;
     Ok(Ok(Taken {
         id: offer.message_id,

@@ -69,11 +69,14 @@ macro_rules! pull_over_state {
                 }))
             }
 
-            fn withdraw_offer(&self, message_id: i64, keep: &str) -> Result<usize> {
+            fn withdraw_offer(&self, message_id: i64, keep: Option<&str>) -> Result<usize> {
                 Ok(self.with(|st| {
                     let mut n = 0;
                     for d in &mut st.deliveries {
-                        if d.message_id == message_id && d.handle != keep && d.state == "queued" {
+                        if d.message_id == message_id
+                            && keep != Some(d.handle.as_str())
+                            && d.state == "queued"
+                        {
                             d.state = "expired";
                             n += 1;
                         }

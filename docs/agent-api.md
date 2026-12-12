@@ -185,7 +185,8 @@ The check runs on every message sent, every checkpoint (`/v1/inbox`), every take
 minutes, so the owner's copy comes at most ten minutes late on a running service. It has no age
 limit: after a service that was down for days, an unclaimed offer, or one whose taker is gone, still
 reaches the owner, once, at the first check. A notice that went to the owner can no longer be
-taken.
+taken, and the service drops it from the queues of the developers that have not read it yet, so
+no inbox shows it and no pending wake delivers it.
 
 ### Taking an offered notice: `POST /v1/pulls/take`
 

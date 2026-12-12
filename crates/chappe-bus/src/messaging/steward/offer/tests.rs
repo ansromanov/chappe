@@ -791,3 +791,46 @@ fn an_offer_wakes_the_idle_developers_by_the_usual_rules_and_no_other_notice_wak
     assert_eq!(wakes, [(held.as_str(), None)]);
     assert_eq!(sent.wake, None);
 }
+
+#[test]
+fn an_offer_that_falls_back_leaves_every_queue_and_a_pending_wake_delivers_nothing() {
+    let s = store();
+    let idle = on(&s, &agent("host-a", "claude"), "dev", None, T0 - 1200);
+    let busy = on(&s, &agent("host-c", "claude"), "dev", None, T0 - 5);
+    assert!(
+        s.claim_wakes(&agent("host-a", "host"), T0 - 1)
+            .unwrap()
+            .is_empty()
+    );
+    let steward = on(&s, &bot(), "steward", None, T0);
+    let sent = s
+        .send(
+            &bot(),
+            notice(&steward, "branch:demo/feat/x", "checks-red"),
+            T0,
+        )
+        .unwrap();
+    let id = sent.id.unwrap();
+    assert_eq!(receivers(&sent), [busy.as_str(), idle.as_str()]);
+    // The working one reads it; the idle one has a wake pending that nobody carried out.
+    let read = s.inbox(&agent("host-c", "claude"), &busy, T0 + 10).unwrap();
+    assert_eq!(read.messages.len(), 1);
+    // Nobody takes it: the owner gets it, and the developers' queued copies go.
+    let late = T0 + DEADLINE_SECS + 1;
+    assert_eq!(s.sweep_offers(late).unwrap(), ["msg:demo/general"]);
+    assert_eq!(to_owner(&s).len(), 1);
+    let jobs = s.claim_wakes(&agent("host-a", "host"), late + 1).unwrap();
+    assert!(jobs.is_empty(), "the pending wake has nothing to deliver");
+    let inbox = s
+        .inbox(&agent("host-a", "claude"), &idle, late + 2)
+        .unwrap();
+    assert!(inbox.messages.is_empty() && inbox.waiting == 0, "{inbox:?}");
+    let m = s.messages();
+    assert!(m.queued(&idle).unwrap().is_empty(), "withdrawn");
+    assert_eq!(read.messages[0].id, id);
+    assert_eq!(
+        m.last_delivered(&busy).unwrap(),
+        Some(T0 + 10),
+        "a read copy stays read"
+    );
+}
