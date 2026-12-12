@@ -73,6 +73,9 @@ pub struct Inbox {
     /// Messages held back until the next delivery.
     pub waiting: usize,
     pub next_in_secs: Option<i64>,
+    /// Topics that got a message of the service while the inbox was read (an offer that fell
+    /// back to the owner), as `msg:<project>/<topic>`, for the owner's page.
+    pub swept: Vec<String>,
 }
 
 /// What the noise numbers of a project say, over the last day.
@@ -135,6 +138,7 @@ pub(crate) fn inbox_plan(
         messages: waiting,
         waiting: held_back,
         next_in_secs,
+        swept: vec![],
     }
 }
 

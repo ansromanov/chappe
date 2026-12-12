@@ -43,6 +43,9 @@ pub(super) async fn take_pull(
 ) -> Result<Json<TakenView>, ApiError> {
     let Json(req) = body.map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.body_text()))?;
     let t = state.store.take_pull(&agent, &req, now())?;
+    for topic in &t.swept {
+        state.notify(topic.clone());
+    }
     Ok(Json(TakenView {
         id: t.id,
         pull: t.pull,

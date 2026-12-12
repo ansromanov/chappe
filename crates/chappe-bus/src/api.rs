@@ -513,6 +513,9 @@ async fn send_message(
     } else {
         state.notify(format!("msg:{}/{}", sent.project, sent.topic));
         state.notify("board".into());
+        for topic in &sent.swept {
+            state.notify(topic.clone());
+        }
         StatusCode::CREATED
     };
     Ok((status, Json(sent_view(sent))))
@@ -622,7 +625,9 @@ async fn read_inbox(
         .messages
         .iter()
         .map(|m| format!("msg:{}/{}", m.project, m.topic))
+        .chain(inbox.swept.iter().cloned())
         .collect();
+    topics.sort();
     topics.dedup();
     for topic in topics {
         state.notify(topic);

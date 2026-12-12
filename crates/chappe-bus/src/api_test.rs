@@ -1343,6 +1343,82 @@ async fn a_stewards_notice_nobody_would_read_is_offered_to_the_developers_who_ta
     assert_eq!(fallbacks, 1);
 }
 
+/// What the owner's page was told since `rx` subscribed.
+fn told(rx: &mut tokio::sync::broadcast::Receiver<String>) -> Vec<String> {
+    std::iter::from_fn(|| rx.try_recv().ok()).collect()
+}
+
+#[tokio::test]
+async fn an_offer_that_falls_back_on_a_send_or_a_checkpoint_refreshes_the_owners_page() {
+    let (app, state) = app();
+    let bot = register(&app, TOKEN_BOT, r#"{"roles":["steward"],"project":"demo"}"#).await;
+    let dev = register(&app, TOKEN, r#"{"roles":["dev"],"project":"demo"}"#).await;
+    let topic = format!(r#"{{"handle":"{dev}","name":"ci"}}"#);
+    assert_eq!(
+        post(&app, TOKEN, "/v1/topics", &topic).await.0,
+        StatusCode::CREATED
+    );
+    let steward = crate::store::Agent {
+        machine: "ci".into(),
+        tool: "lineworker".into(),
+    };
+    let notice = |pull: &str, topic: &str| crate::messaging::Outgoing {
+        handle: bot.clone(),
+        kind: "notice".into(),
+        to: Some("branch:demo/feat/x".into()),
+        topic: Some(topic.into()),
+        what: Some("a check failed".into()),
+        why: Some("nobody works on the branch".into()),
+        pull: Some(pull.into()),
+        head: Some("0123456789abcdef0123456789abcdef01234567".into()),
+        reason: Some("checks-red".into()),
+        ..Default::default()
+    };
+    // An offer in demo/general, sent long enough ago that its deadline has passed.
+    let long_ago = now() - crate::messaging::DEADLINE_SECS - 60;
+    state
+        .store
+        .send(&steward, notice("acme/app#1", "general"), long_ago)
+        .unwrap();
+    let mut rx = state.events.subscribe();
+    // A send to another topic finds it due: demo/general is refreshed too.
+    let body = serde_json::to_string(&serde_json::json!({
+        "handle": bot, "kind": "notice", "to": "branch:demo/feat/y", "topic": "ci",
+        "what": "a check failed", "why": "nobody works on the branch", "pull": "acme/app#2",
+        "head": "0123456789abcdef0123456789abcdef01234567", "reason": "checks-red"
+    }))
+    .unwrap();
+    let (status, out) = post(&app, TOKEN_BOT, "/v1/messages", &body).await;
+    assert_eq!(status, StatusCode::CREATED, "{out}");
+    let events = told(&mut rx);
+    assert!(
+        events.contains(&"msg:demo/general".to_string()),
+        "{events:?}"
+    );
+
+    // Another one, due by now; a session it never reached reads its inbox.
+    state
+        .store
+        .send(&steward, notice("acme/app#3", "general"), long_ago)
+        .unwrap();
+    let reader = register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo"}"#).await;
+    let mut rx = state.events.subscribe();
+    let (status, out) = post(
+        &app,
+        TOKEN_MAC,
+        "/v1/inbox",
+        &format!(r#"{{"handle":"{reader}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert!(out.contains(r#""messages":[]"#), "{out}");
+    let events = told(&mut rx);
+    assert!(
+        events.contains(&"msg:demo/general".to_string()),
+        "{events:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_session_that_reports_another_branch_is_found_on_it() {
     let (app, state) = app();

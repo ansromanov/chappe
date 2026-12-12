@@ -132,11 +132,8 @@ pub fn decide_fallback(
 }
 
 /// Gives the owner the offered notices whose time has come ([`decide_fallback`]), each once.
-/// Returns the place of each message posted.
-pub(crate) fn sweep_offers_in(
-    tx: &dyn Tx,
-    now: i64,
-) -> crate::store::Result<Vec<(String, String)>> {
+/// Returns the topic of each message posted, as `msg:<project>/<topic>`, for the owner's page.
+pub(crate) fn sweep_offers_in(tx: &dyn Tx, now: i64) -> crate::store::Result<Vec<String>> {
     let mut posted = Vec::new();
     for offer in tx.open_offers(now - WATCH_SECS)? {
         let taker = match &offer.take {
@@ -165,7 +162,10 @@ pub(crate) fn sweep_offers_in(
                 now,
             )
         })?;
-        posted.push((offer.project, offer.topic));
+        let topic = format!("msg:{}/{}", offer.project, offer.topic);
+        if !posted.contains(&topic) {
+            posted.push(topic);
+        }
     }
     Ok(posted)
 }
@@ -192,6 +192,8 @@ pub struct Taken {
     pub reason: String,
     pub project: String,
     pub topic: String,
+    /// Topics that got a message of the service on the way, for the owner's page.
+    pub swept: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -305,7 +307,7 @@ fn take_in(
     };
     let head = req.head.as_deref().map(|h| h.trim().to_ascii_lowercase());
     // A take after the deadline finds the notice with the owner already.
-    sweep_offers_in(tx, now)?;
+    let swept = sweep_offers_in(tx, now)?;
     let offers = tx.offers_of(&pull, &me.handle)?;
     let offer = match choose_offer(
         offers,
@@ -331,6 +333,7 @@ fn take_in(
         reason: offer.reason,
         project: offer.project,
         topic: offer.topic,
+        swept,
     }))
 }
 
@@ -349,11 +352,7 @@ impl Store {
     /// Gives the owner the offered notices whose time has come. Returns the topics that got a
     /// message, as `msg:<project>/<topic>`.
     pub fn sweep_offers(&self, now: i64) -> crate::store::Result<Vec<String>> {
-        let posted = self.atomic(|tx| sweep_offers_in(tx, now))?;
-        Ok(posted
-            .into_iter()
-            .map(|(p, t)| format!("msg:{p}/{t}"))
-            .collect())
+        self.atomic(|tx| sweep_offers_in(tx, now))
     }
 }
 

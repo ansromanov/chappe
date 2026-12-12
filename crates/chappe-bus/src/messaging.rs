@@ -205,6 +205,9 @@ pub struct Sent {
     pub similar: Vec<Similar>,
     /// For a message to a branch: whether it reached a session or the owner.
     pub route: Option<BranchRoute>,
+    /// Topics that got a message of the service on the way (an offer that fell back to the
+    /// owner), as `msg:<project>/<topic>`: the owner's page refreshes them.
+    pub swept: Vec<String>,
 }
 
 /// An earlier ask and the answer it got.
@@ -374,7 +377,7 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
     }
     expire_wakes_in(tx, now)?;
     approvals::expire_approvals(tx, now)?;
-    steward::offer::sweep_offers_in(tx, now)?;
+    let swept = steward::offer::sweep_offers_in(tx, now)?;
     let facts = route_facts(tx, kind, &me, &fields, now)?;
     let mut route = decide_route(kind, &me, &fields, &facts, now)?;
     // What the owner gets of an offer nobody takes: the text without the developers' lines.
@@ -437,6 +440,7 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
             dry_run: true,
             similar,
             route: route.branch_route,
+            swept,
         });
     }
     let id = tx.add_message(&NewRecord {
@@ -482,6 +486,7 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
         dry_run: false,
         similar: vec![],
         route: route.branch_route,
+        swept,
     })
 }
 
@@ -544,9 +549,9 @@ impl Store {
         // just before the inbox is read, once the session is known to be the agent's.
         self.live_session(agent, handle, now)?;
         self.atomic(|tx| approvals::expire_approvals(tx, now))?;
-        self.atomic(|tx| steward::offer::sweep_offers_in(tx, now).map(drop))?;
+        let swept = self.atomic(|tx| steward::offer::sweep_offers_in(tx, now))?;
         let inbox = self.atomic(|tx| inbox_in(tx, agent, handle, now))?;
-        Ok(inbox?)
+        Ok(Inbox { swept, ..inbox? })
     }
 
     /// How the asks of the last day were answered: how many, which share, and how

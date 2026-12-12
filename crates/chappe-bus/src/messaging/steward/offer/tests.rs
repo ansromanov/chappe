@@ -628,3 +628,30 @@ fn without_developers_or_for_other_reasons_the_routes_stay_as_they_were() {
         "nothing was offered"
     );
 }
+
+#[test]
+fn a_fallback_found_by_a_send_or_a_checkpoint_names_the_topic_to_refresh() {
+    let s = store();
+    let steward = on(&s, &bot(), "steward", None, T0);
+    let dev = on(&s, &agent("host-a", "claude"), "dev", None, T0);
+    let offer = |pull: &str, at: i64| {
+        let o = Outgoing {
+            pull: Some(pull.into()),
+            ..notice(&steward, "branch:demo/feat/nobody", "checks-red")
+        };
+        s.send(&bot(), o, at).unwrap()
+    };
+    let first = offer("acme/app#1", T0);
+    assert!(first.swept.is_empty(), "nothing was due");
+    // The next send after the deadline gives the first one to the owner, and says where.
+    s.beat(&agent("host-a", "claude"), &dev, T0 + DEADLINE_SECS)
+        .unwrap();
+    let second = offer("acme/app#2", T0 + DEADLINE_SECS);
+    assert_eq!(second.swept, ["msg:demo/general"]);
+    // A checkpoint after the second one's deadline does the same.
+    let inbox = s
+        .inbox(&agent("host-a", "claude"), &dev, T0 + 2 * DEADLINE_SECS)
+        .unwrap();
+    assert_eq!(inbox.swept, ["msg:demo/general"]);
+    assert_eq!(to_owner(&s).len(), 2);
+}
