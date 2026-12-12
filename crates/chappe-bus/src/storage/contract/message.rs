@@ -31,7 +31,14 @@ impl Backend {
                     .unwrap();
             }
             Backend::Fake(s) => s.archive_thread(root),
-            Backend::Postgres(_) => pending_on_postgres(),
+            Backend::Postgres(p) => {
+                p.db.client()
+                    .execute(
+                        "INSERT INTO threads (root_id, state, at) VALUES ($1, 'archived', 0)",
+                        &[&root],
+                    )
+                    .unwrap();
+            }
         }
     }
 }

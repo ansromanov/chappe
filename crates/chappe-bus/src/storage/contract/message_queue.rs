@@ -23,7 +23,15 @@ impl Backend {
             Backend::Fake(s) => s
                 .delivery(id, handle)
                 .map(|d| (d.state.to_string(), d.handed_at, d.delivered_at)),
-            Backend::Postgres(_) => pending_on_postgres(),
+            Backend::Postgres(p) => p
+                .db
+                .client()
+                .query_opt(
+                    "SELECT state, handed_at, delivered_at FROM deliveries WHERE message_id = $1 AND handle = $2",
+                    &[&id, &handle],
+                )
+                .unwrap()
+                .map(|r| (r.get(0), r.get(1), r.get(2))),
         }
     }
 
@@ -45,7 +53,17 @@ impl Backend {
                     .collect()
             }
             Backend::Fake(s) => s.notes_of(handle),
-            Backend::Postgres(_) => pending_on_postgres(),
+            Backend::Postgres(p) => p
+                .db
+                .client()
+                .query(
+                    "SELECT text, delivered_at IS NOT NULL FROM notes WHERE handle = $1 ORDER BY id",
+                    &[&handle],
+                )
+                .unwrap()
+                .iter()
+                .map(|r| (r.get(0), r.get(1)))
+                .collect(),
         }
     }
 
@@ -62,7 +80,16 @@ impl Backend {
                     > 0
             }
             Backend::Fake(s) => s.ask_told(id),
-            Backend::Postgres(_) => pending_on_postgres(),
+            Backend::Postgres(p) => {
+                p.db.client()
+                    .query_one(
+                        "SELECT COUNT(*) FROM ask_closed WHERE message_id = $1",
+                        &[&id],
+                    )
+                    .unwrap()
+                    .get::<_, i64>(0)
+                    > 0
+            }
         }
     }
 

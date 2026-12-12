@@ -86,7 +86,28 @@ impl Backend {
                     .unwrap();
             }
             Backend::Fake(s) => s.seed_message(m.clone()),
-            Backend::Postgres(_) => pending_on_postgres(),
+            Backend::Postgres(p) => {
+                crate::storage::MessageStore::ensure_project(&p.pg, &m.project).unwrap();
+                let mut c = p.db.client();
+                c.execute(
+                    "INSERT INTO messages (id, project, topic, sender, kind, text, created_at, reply_by,
+                                           answers, wait, to_handle, target, sender_name,
+                                           from_project, reply_to)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+                    &[
+                        &m.id, &m.project, &m.topic, &m.sender, &m.kind.stored(), &m.text,
+                        &m.created_at, &m.reply_by, &m.answers, &i64::from(m.wait), &m.to_handle,
+                        &m.target, &m.sender_name, &m.from_project, &m.reply_to,
+                    ],
+                )
+                .unwrap();
+                // An explicit id leaves the identity behind: move it past the seeded ids, as
+                // `migrate-db` does.
+                c.batch_execute(
+                    "SELECT setval(pg_get_serial_sequence('messages', 'id'), MAX(id)) FROM messages",
+                )
+                .unwrap();
+            }
         }
     }
 
@@ -102,7 +123,14 @@ impl Backend {
                     .unwrap();
             }
             Backend::Fake(s) => s.add_delivery(id, handle),
-            Backend::Postgres(_) => pending_on_postgres(),
+            Backend::Postgres(p) => {
+                p.db.client()
+                    .execute(
+                        "INSERT INTO deliveries (message_id, handle, state) VALUES ($1, $2, 'queued')",
+                        &[&id, &handle],
+                    )
+                    .unwrap();
+            }
         }
     }
 }

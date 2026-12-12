@@ -68,7 +68,17 @@ impl Backend {
                     .collect()
             }
             Backend::Fake(s) => s.rejections(),
-            Backend::Postgres(_) => pending_on_postgres(),
+            Backend::Postgres(p) => {
+                p.db.client()
+                    .query(
+                        "SELECT at, project, reason FROM rejections ORDER BY id",
+                        &[],
+                    )
+                    .unwrap()
+                    .iter()
+                    .map(|r| (r.get(0), r.get(1), r.get(2)))
+                    .collect()
+            }
         }
     }
 }
