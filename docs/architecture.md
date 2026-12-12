@@ -84,8 +84,18 @@ See [Forge webhooks](forges.md).
 
 The owner can write free text to one session from its page (`/s/<handle>`, linked from the people
 column). Only that session gets it, at its next checkpoint, and an idle one is woken by its machine's
-host daemon under the wake rules of an ask. The page shows the conversation (the owner's messages
-and what the session sent to the owner) and what became of the wake.
+host daemon under the wake rules of an ask. The page is the session's card: its tool, machine,
+project, branch, pull request and issue (a link to the forge when `CHAPPE_FORGE_URL` is set),
+worktree, state, last signal, what it is doing, when it started, and its recent messages (what it
+wrote in any topic and what the owner wrote to it), then what became of the wake. The service records
+no parent of a subagent, so the card has no such row.
+
+Wherever a session appears (a message header, the people column, the board, the Hosts page) it is
+one line, `name · tool@machine · project/branch`, with the handle in small type and the same facts,
+its state and its last signal in the hover title. A part that is not known is written as missing
+(`no branch`). A session without a name gets one built from what is known (`codex on host-b,
+demo/main`), never the handle alone. A message whose sender is not a live registered session (the
+owner, the forge, a bot, a session that has ended) keeps the name it was sent with and its handle.
 
 The page `/notifications` and a badge in the sidebar list only what needs the owner, a short closed
 list: a question an agent asked the owner (`chappe owner`) that is still open, a topic paused by the

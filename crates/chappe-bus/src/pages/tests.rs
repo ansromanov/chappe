@@ -194,6 +194,48 @@ async fn the_owner_writes_to_one_session_and_reads_the_conversation() {
 }
 
 #[tokio::test]
+async fn every_page_that_shows_a_message_of_a_session_labels_it_from_the_registry() {
+    let (app, state) = app();
+    register(&app, TOKEN, r#"{"roles":["audio"],"project":"demo"}"#).await;
+    let codex = register(
+        &app,
+        TOKEN_MAC,
+        r#"{"roles":["browser"],"project":"demo","branch":"feat/x"}"#,
+    )
+    .await;
+    let ask = format!(
+        r#"{{"handle":"{codex}","kind":"ask","to":"@audio","what":"check the sound","why":"w","expect":"e","by":"2h"}}"#
+    );
+    let (status, _, out) = call(
+        &app,
+        api("POST", "/v1/messages", Some(TOKEN_MAC), Some(&ask)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{out}");
+    let id = state.store.recent_messages("demo", "general", 1).unwrap()[0].id;
+    let line = "codex on mac, demo/feat/x</span> · <span class=\"sagent\">codex@mac</span> · <span class=\"splace\">demo/feat/x</span>";
+    for url in [
+        "/p/demo/general".to_string(),
+        "/p/demo/general/messages".to_string(),
+        format!("/t/{id}"),
+        format!("/s/{codex}"),
+    ] {
+        let (status, _, page) = call(&app, get_req(&url)).await;
+        assert_eq!(status, StatusCode::OK, "{url}");
+        assert!(
+            page.contains(r#"<span class="who"><span class="slabel""#) && page.contains(line),
+            "{url}: {page}"
+        );
+    }
+    // The card of the session lists its message in the topic too.
+    let (_, _, card) = call(&app, get_req(&format!("/s/{codex}"))).await;
+    assert!(
+        card.contains("check the sound") && card.contains("<dt>Branch</dt><dd>feat/x</dd>"),
+        "{card}"
+    );
+}
+
+#[tokio::test]
 async fn a_message_number_leads_to_its_topic_at_that_message() {
     let (app, state) = app();
     call(&app, form_req("/p/all/general/post", "text=hello", None)).await;
@@ -597,6 +639,7 @@ async fn the_hosts_page_shows_each_machine_its_health_and_reasons_escaped_and_no
         "Host daemon: online",
         "Host daemon: no host daemon token",
         "audio-",
+        r#"<span class="sagent">codex@mac</span>"#,
     ] {
         assert!(page.contains(text), "{text}: {page}");
     }

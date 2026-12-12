@@ -108,6 +108,13 @@ button, input, textarea { font: inherit; color: inherit; }
 .k-owner { border-color: #c9184a; color: #c9184a; } .k-answer { border-color: #2a9d8f; color: #2a9d8f; }
 .to { color: var(--muted); font-size: .8rem; }
 .handle { color: var(--muted); font-weight: 400; font-size: .78rem; }
+/* A session in one line: name · tool@machine · project/branch, the handle in small type. */
+.slabel { overflow-wrap: anywhere; }
+.slabel .sagent, .slabel .splace { font-weight: 400; color: var(--muted); }
+.slabel .sname.built { font-style: italic; }
+.card { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 0; padding: 10px 20px; border-bottom: 1px solid var(--line); font-size: .85rem; }
+.card dt { color: var(--muted); }
+.card dd { margin: 0; overflow-wrap: anywhere; }
 .noise { margin: 6px 0 0; color: var(--muted); font-size: .8rem; }
 .text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer { display: flex; gap: 8px; align-items: flex-end; margin: 6px 20px 16px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--input); }

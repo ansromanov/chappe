@@ -105,6 +105,23 @@ contract_tests! {
         });
     }
 
+    session_messages_are_what_it_wrote_and_what_the_owner_wrote_to_it => |s| {
+        s.queue_ways(projects, |_, m| {
+            let to_owner = add(m, NewRecord { target: Some(OWNER), ..rec("audio-1", Kind::Owner, "help", T0) });
+            let from_owner = add(m, between(OWNER, "audio-1", Kind::Announce, "ok", T0 + 1));
+            add(m, between(OWNER, "kernel-1", Kind::Announce, "other", T0 + 2));
+            let peer = add(m, between("audio-1", "kernel-1", Kind::Notice, "peer", T0 + 3));
+            let topic = add(m, rec("audio-1", Kind::Announce, "in a topic", T0 + 4));
+            add(m, rec("kernel-1", Kind::Announce, "not its own", T0 + 5));
+            assert_eq!(
+                ids(m.session_messages("audio-1", 10).unwrap()),
+                [to_owner, from_owner, peer, topic]
+            );
+            assert_eq!(ids(m.session_messages("audio-1", 2).unwrap()), [peer, topic], "the last ones");
+            assert!(m.session_messages("nobody", 10).unwrap().is_empty());
+        });
+    }
+
     a_thread_is_a_root_and_its_replies_with_a_state => |s| {
         s.queue_ways(projects, |_, m| {
             let root = add(m, rec("audio-1", Kind::Owner, "help", T0));

@@ -572,6 +572,9 @@ impl<T: OnConn> MessageStore for T {
     fn dm_messages(&self, handle: &str, limit: usize) -> Result<Vec<Message>> {
         self.on(|c| send::dm_messages(c, handle, limit))
     }
+    fn session_messages(&self, handle: &str, limit: usize) -> Result<Vec<Message>> {
+        self.on(|c| send::session_messages(c, handle, limit))
+    }
     fn thread_root(&self, id: i64) -> Result<Option<i64>> {
         self.on(|c| send::thread_root(c, id))
     }

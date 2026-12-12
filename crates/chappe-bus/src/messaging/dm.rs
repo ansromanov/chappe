@@ -79,6 +79,12 @@ impl Store {
     pub fn dm_messages(&self, handle: &str, limit: usize) -> Result<Vec<Message>> {
         Ok(self.messages().dm_messages(handle, limit)?)
     }
+
+    /// The last `limit` messages the session wrote, in any topic, and the owner's to it,
+    /// oldest first: the feed of the session's page.
+    pub fn session_messages(&self, handle: &str, limit: usize) -> Result<Vec<Message>> {
+        Ok(self.messages().session_messages(handle, limit)?)
+    }
 }
 
 #[cfg(test)]

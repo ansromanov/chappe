@@ -8,6 +8,7 @@ use std::fmt::Write;
 use super::{Nav, escape, format_ago, shell};
 use crate::hosts::HostsView;
 use crate::hosts::health::{DaemonStatus, HarnessRow, Health, HostRow};
+use crate::session_label::{Facts, label};
 
 fn health_badge(h: Health) -> &'static str {
     match h {
@@ -59,7 +60,7 @@ fn daemon_line(h: &HostRow, now: i64) -> String {
     escape(&format!("Host daemon: {status}{build}"))
 }
 
-fn harness_html(out: &mut String, h: &HarnessRow, now: i64) {
+fn harness_html(out: &mut String, machine: &str, h: &HarnessRow, now: i64) {
     let wake = h.last_wake.as_ref().map_or("–".to_string(), |w| {
         format!("{} {}", w.result, format_ago(now - w.at))
     });
@@ -78,14 +79,25 @@ fn harness_html(out: &mut String, h: &HarnessRow, now: i64) {
     if h.sessions.is_empty() {
         return;
     }
-    out.push_str(r#"<table class="stats"><thead><tr><th>Session</th><th>Name</th><th>Project</th><th>Branch</th><th>State</th><th>Last signal</th></tr></thead><tbody>"#);
+    out.push_str(r#"<table class="stats"><thead><tr><th>Session</th><th>Project</th><th>Branch</th><th>State</th><th>Last signal</th></tr></thead><tbody>"#);
     for s in &h.sessions {
+        let label = label(&Facts {
+            handle: &s.handle,
+            name: s.name.as_deref(),
+            tool: &h.tool,
+            machine,
+            project: &s.project,
+            branch: s.branch.as_deref(),
+            state: s.state,
+            last_seen: s.last_signal,
+            now,
+            ended: false,
+        });
         let _ = write!(
             out,
-            r#"<tr><td><a href="/s/{link}">{handle}</a></td><td>{name}</td><td>{project}</td><td>{branch}</td><td>{state}</td><td>{last}</td></tr>"#,
+            r#"<tr><td><a href="/s/{link}">{label}</a></td><td>{project}</td><td>{branch}</td><td>{state}</td><td>{last}</td></tr>"#,
             link = super::path_escape(&s.handle),
-            handle = escape(&s.handle),
-            name = escape(s.name.as_deref().unwrap_or("")),
+            label = super::session::label_html(&label),
             project = escape(&s.project),
             branch = escape(s.branch.as_deref().unwrap_or("")),
             state = escape(&s.state.replace('_', " ")),
@@ -122,7 +134,7 @@ fn host_html(out: &mut String, h: &HostRow, now: i64) {
         out.push_str("</tbody></table>");
     }
     for harness in &h.harnesses {
-        harness_html(out, harness, now);
+        harness_html(out, &h.machine, harness, now);
     }
     out.push_str("</section>");
 }

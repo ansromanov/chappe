@@ -239,6 +239,12 @@ pub(super) fn dm_messages(st: &State, handle: &str, limit: usize) -> Vec<Message
     })
 }
 
+pub(super) fn session_messages(st: &State, handle: &str, limit: usize) -> Vec<Message> {
+    last_where(st, limit, |m| {
+        m.sender == handle || (m.sender == OWNER && m.to_handle.as_deref() == Some(handle))
+    })
+}
+
 pub(super) fn thread_root(st: &State, id: i64) -> Option<i64> {
     st.messages.get(&id).map(|m| m.reply_to.unwrap_or(m.id))
 }

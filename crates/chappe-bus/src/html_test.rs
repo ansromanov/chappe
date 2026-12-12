@@ -452,28 +452,64 @@ fn the_people_panel_shows_state_and_hides_what_it_does_not_need() {
 }
 
 #[test]
-fn the_session_name_is_shown_next_to_the_handle_everywhere() {
+fn a_session_is_one_line_with_its_name_agent_and_place_everywhere() {
     let mut named = session("audio-1111", "demo", 990);
     named.name = Some("Graphics & sound".into());
+    named.branch = Some("fix/<b>".into());
+    let line = r#"<span class="slabel" title="Graphics &amp; sound · claude@host-a · demo/fix/&lt;b&gt; · audio-1111 · active, last signal 10 s ago"><span class="sname">Graphics &amp; sound</span> · <span class="sagent">claude@host-a</span> · <span class="splace">demo/fix/&lt;b&gt;</span> <span class="handle">audio-1111</span></span>"#;
     let people = people_fragment(&[named.clone()], 1000, WEEK);
+    assert!(people.contains(line), "{people}");
+    let board = board_fragment(&[named.clone()], &[], &HashMap::new(), 1000);
+    assert!(board.contains(&format!("<td>{line}</td>")), "{board}");
+    // A message of a registered session: the same line, from the registry.
+    let feed = messages_fragment_with(&[msg(1, "audio-1111", "x", 0)], &senders(&[named]), 1000);
     assert!(
-        people.contains(r#"Graphics &amp; sound <span class="handle">audio-1111</span>"#),
+        feed.contains(&format!(r#"<span class="who">{line}</span>"#)),
+        "{feed}"
+    );
+    assert!(!feed.contains("<b>"));
+}
+
+#[test]
+fn a_session_without_a_name_gets_a_built_one_never_the_handle_alone() {
+    let s = session("dev-1234", "demo", 990);
+    let people = people_fragment(std::slice::from_ref(&s), 1000, WEEK);
+    assert!(
+        people.contains(r#"<span class="sname built">claude on host-a, demo/no branch</span>"#),
         "{people}"
     );
-    let board = board_fragment(&[named], &[], &HashMap::new(), 1000);
-    assert!(
-        board.contains(r#"<td>Graphics &amp; sound <span class="handle">audio-1111</span></td>"#)
-    );
+    let feed = messages_fragment_with(&[msg(1, "dev-1234", "x", 0)], &senders(&[s]), 1000);
+    assert!(feed.contains("claude on host-a, demo/no branch"), "{feed}");
+    assert!(!feed.contains(r#"<span class="who">dev-1234</span>"#));
+}
+
+#[test]
+fn a_sender_that_is_not_a_registered_session_keeps_its_old_line() {
     let mut m = msg(1, "audio-1111", "x", 0);
     m.sender_name = Some("<i>Audio</i>".into());
     let feed = messages_fragment(&[m], 0);
     assert!(feed.contains(r#"&lt;i&gt;Audio&lt;/i&gt; <span class="handle">audio-1111</span>"#));
     assert!(!feed.contains("<i>"));
     assert!(feed.contains(r#"<div class="avatar "#) && feed.contains(">&lt;</div>"));
-    // Without a name the handle stands alone.
     assert!(
         messages_fragment(&[msg(1, "audio-1111", "x", 0)], 0)
             .contains(r#"<span class="who">audio-1111</span>"#)
+    );
+    // The owner and the forge are never looked up.
+    let owner = session("owner", "demo", 0);
+    let feed = messages_fragment_with(&[msg(1, "owner", "x", 0)], &senders(&[owner]), 0);
+    assert!(feed.contains(r#"<span class="who">owner</span>"#), "{feed}");
+}
+
+#[test]
+fn a_message_keeps_the_name_it_was_sent_with_when_the_session_has_none() {
+    let s = session("dev-1234", "demo", 990);
+    let mut m = msg(1, "dev-1234", "x", 0);
+    m.sender_name = Some("Old title".into());
+    let feed = messages_fragment_with(&[m], &senders(&[s]), 1000);
+    assert!(
+        feed.contains(r#"<span class="sname">Old title</span>"#),
+        "{feed}"
     );
 }
 
@@ -590,8 +626,11 @@ fn board_has_a_table_per_project_linking_to_its_general_topic() {
     assert_eq!(out.matches("<table>").count(), 2);
     assert!(out.find(">core<").unwrap() < out.find(">demo<").unwrap());
     assert!(out.contains(r#"<h3><a href="/p/demo/general">demo</a></h3>"#));
-    assert!(out.contains(r#"<tr class="active"><td>audio-1111</td><td>audio, desktop</td><td>claude@host-a</td><td>#471 svcd</td><td>—</td><td>active</td><td>just now</td>"#));
-    assert!(out.contains(r#"<tr class="idle"><td>kernel-2222</td>"#) && out.contains("11 min ago"));
+    assert!(out.contains(r#"<span class="handle">audio-1111</span></span></td><td>audio, desktop</td><td>claude@host-a</td><td>#471 svcd</td><td>—</td><td>active</td><td>just now</td>"#), "{out}");
+    assert!(out.contains(r#"<tr class="active"><td><span class="slabel""#));
+    assert!(
+        out.contains(r#"<tr class="idle"><td><span class="slabel""#) && out.contains("11 min ago")
+    );
 }
 
 #[test]
@@ -885,24 +924,100 @@ fn the_people_column_links_to_the_conversation_with_a_session() {
 fn the_page_of_a_session_has_the_conversation_a_composer_and_what_became_of_the_wake() {
     let s = session("audio-1", "demo", 0);
     let m = vec![msg(1, "owner", "hello", 0)];
-    let out = dm_page(&nav(), &s, &m, Some("requested"), 10);
-    assert!(out.contains("<h1>audio-1</h1>") && out.contains("hello"));
+    let out = dm_page(&nav(), &s, &m, &[], Some("requested"), 10);
+    assert!(out.contains("<h1>claude on host-a, demo/no branch</h1>") && out.contains("hello"));
     assert!(out.contains(r#"<form class="composer" method="post" action="/s/audio-1/post">"#));
     assert!(out.contains("asked to wake it"), "{out}");
-    let none = dm_page(&nav(), &s, &[], None, 10);
+    let none = dm_page(&nav(), &s, &[], &[], None, 10);
     assert!(!none.contains(r#"role="status""#));
     assert!(none.contains("Nothing here yet"));
+}
+
+#[test]
+fn the_page_of_a_session_is_its_card() {
+    let mut s = session("dev-8db8", "demo", 1000 - 12);
+    s.tool = "codex".into();
+    s.branch = Some("feat/x".into());
+    s.issue = None;
+    s.registered_at = 0;
+    s.activity = Some(crate::activity::Activity {
+        tool: Some("Bash".into()),
+        command: Some("cargo test <all>".into()),
+        files: vec![],
+        repo: None,
+        root: None,
+        at: 990,
+    });
+    let claims = [crate::forge::Claim {
+        repo: "acme/demo".into(),
+        issue: 7,
+        title: "Parser <fails>".into(),
+        worktree: None,
+        branch: Some("feat/x".into()),
+        merged: true,
+    }];
+    let out = dm_page(
+        &nav(),
+        &s,
+        &[msg(1, "dev-8db8", "x", 5)],
+        &claims,
+        None,
+        1000,
+    );
+    assert!(
+        out.contains("<h1>codex on host-a, demo/feat/x</h1>"),
+        "{out}"
+    );
+    for row in [
+        "<dt>Tool</dt><dd>codex</dd>",
+        "<dt>Machine</dt><dd>host-a</dd>",
+        "<dt>Project</dt><dd>demo</dd>",
+        "<dt>Branch</dt><dd>feat/x</dd>",
+        "<dt>Pull request</dt><dd>merged</dd>",
+        r#"<dt>Issue</dt><dd><a href="https://forge.example.com/acme/demo/issues/7">#7 Parser &lt;fails&gt;</a> · merged</dd>"#,
+        "<dt>Worktree</dt><dd>/home/x</dd>",
+        "<dt>State</dt><dd>active</dd>",
+        "<dt>Last signal</dt><dd>12 s ago</dd>",
+        "<dt>Doing</dt><dd>Bash: cargo test &lt;all&gt;</dd>",
+        "<dt>Started</dt><dd>1 January 1970, 00:00 UTC</dd>",
+        "<dt>Roles</dt><dd>audio, desktop</dd>",
+    ] {
+        assert!(out.contains(row), "{row}: {out}");
+    }
+    assert!(
+        !out.contains("Parent"),
+        "the service records no parent session"
+    );
+    // The feed labels the session's own messages with the same line.
+    assert!(
+        out.contains(r#"<span class="who"><span class="slabel""#),
+        "{out}"
+    );
+    // A session that says nothing: every row says what is missing.
+    let mut bare = session("dev-1", "demo", 1000);
+    bare.issue = None;
+    bare.worktree = None;
+    let out = dm_page(&nav(), &bare, &[], &[], None, 1000);
+    for row in [
+        "<dt>Branch</dt><dd>no branch</dd>",
+        "<dt>Pull request</dt><dd>none known</dd>",
+        "<dt>Issue</dt><dd>none</dd>",
+        "<dt>Worktree</dt><dd>no worktree</dd>",
+        "<dt>Doing</dt><dd>nothing reported in the last 10 min</dd>",
+    ] {
+        assert!(out.contains(row), "{row}: {out}");
+    }
 }
 
 #[test]
 fn the_page_of_an_ended_session_or_a_bot_has_no_composer() {
     let mut s = session("audio-1", "demo", 0);
     // A day and more of silence ends a session.
-    let out = dm_page(&nav(), &s, &[], None, 3 * 86_400);
+    let out = dm_page(&nav(), &s, &[], &[], None, 3 * 86_400);
     assert!(!out.contains("<form class=\"composer\""), "{out}");
     assert!(out.contains("cannot read messages"));
     s.steward = true;
-    assert!(!dm_page(&nav(), &s, &[], None, 10).contains("<form class=\"composer\""));
+    assert!(!dm_page(&nav(), &s, &[], &[], None, 10).contains("<form class=\"composer\""));
 }
 
 #[test]
@@ -962,12 +1077,24 @@ fn the_page_of_a_thread_shows_its_state_and_a_composer_only_while_it_is_open() {
         replies: vec![],
         state,
     };
-    let open = thread_page(&nav(), &thread(ThreadState::Open), None, 10);
+    let open = thread_page(
+        &nav(),
+        &thread(ThreadState::Open),
+        None,
+        &Senders::new(),
+        10,
+    );
     assert!(
         open.contains(r#"action="/t/7/reply""#) && open.contains(r#"name="state" value="closed""#)
     );
     assert!(open.contains(r#"name="state" value="archived""#));
-    let closed = thread_page(&nav(), &thread(ThreadState::Closed), None, 10);
+    let closed = thread_page(
+        &nav(),
+        &thread(ThreadState::Closed),
+        None,
+        &Senders::new(),
+        10,
+    );
     assert!(!closed.contains(r#"action="/t/7/reply""#));
     assert!(closed.contains("closed") && closed.contains(r#"name="state" value="open""#));
 }
@@ -991,7 +1118,7 @@ fn the_card_of_an_approval_has_two_buttons_while_it_waits_and_the_outcome_after(
         created_at: 0,
         expires_at: 3600,
     };
-    let out = thread_page(&nav(), &thread, Some(&a), 60);
+    let out = thread_page(&nav(), &thread, Some(&a), &Senders::new(), 60);
     assert!(out.contains(r#"action="/t/7/decide""#), "{out}");
     assert!(
         out.contains(r#"name="decision" value="approve""#)
@@ -1001,7 +1128,7 @@ fn the_card_of_an_approval_has_two_buttons_while_it_waits_and_the_outcome_after(
         out.contains("merge o/r#7 &lt;b&gt; at abc") && out.contains("chappe executes nothing")
     );
     a.state = ApprovalState::Approved;
-    let done = thread_page(&nav(), &thread, Some(&a), 60);
+    let done = thread_page(&nav(), &thread, Some(&a), &Senders::new(), 60);
     assert!(
         !done.contains("/decide") && done.contains("approved."),
         "{done}"

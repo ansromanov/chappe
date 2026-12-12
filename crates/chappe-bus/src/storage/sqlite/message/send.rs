@@ -227,6 +227,19 @@ pub(super) fn dm_messages(
     )
 }
 
+pub(super) fn session_messages(
+    conn: &Connection,
+    handle: &str,
+    limit: usize,
+) -> rusqlite::Result<Vec<Message>> {
+    messages_where(
+        conn,
+        "sender = ?1 OR (sender = 'owner' AND to_handle = ?1)",
+        &[&handle],
+        limit,
+    )
+}
+
 pub(super) fn thread_root(conn: &Connection, id: i64) -> rusqlite::Result<Option<i64>> {
     conn.query_row(
         "SELECT COALESCE(reply_to, id) FROM messages WHERE id = ?1",

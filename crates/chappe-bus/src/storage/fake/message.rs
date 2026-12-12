@@ -584,6 +584,10 @@ macro_rules! message_over_state {
                 Ok(self.with(|st| send::dm_messages(st, handle, limit)))
             }
 
+            fn session_messages(&self, handle: &str, limit: usize) -> Result<Vec<Message>> {
+                Ok(self.with(|st| send::session_messages(st, handle, limit)))
+            }
+
             fn thread_root(&self, id: i64) -> Result<Option<i64>> {
                 Ok(self.with(|st| send::thread_root(st, id)))
             }
