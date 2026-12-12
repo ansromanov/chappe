@@ -26,30 +26,89 @@ pub struct Holder {
     pub status: String,
 }
 
+/// Whether the process a record names is alive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Alive {
+    Yes,
+    No,
+    /// It cannot be told here: never taken as "gone" nor as "free".
+    Unknown,
+}
+
+/// Who holds a session.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Held {
+    Free,
+    By(Holder),
+    /// A record names a process whose life cannot be told.
+    Unknown,
+}
+
 /// Whether the process `pid` is the one that started at `proc_start`.
 #[cfg(target_os = "linux")]
-fn alive(pid: u64, proc_start: &str) -> bool {
+fn alive(pid: u64, proc_start: &str) -> Alive {
     let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return false;
+        return Alive::No;
     };
     // The fields after `(comm)`; `starttime` is the twentieth of them.
-    stat.rsplit_once(')')
+    let same = stat
+        .rsplit_once(')')
         .and_then(|(_, rest)| rest.split_whitespace().nth(19))
-        .is_some_and(|start| start == proc_start)
+        .is_some_and(|start| start == proc_start);
+    if same { Alive::Yes } else { Alive::No }
 }
 
 /// Elsewhere there is no `/proc`: a live pid counts, a reused one errs on the safe side.
-#[cfg(not(target_os = "linux"))]
-fn alive(pid: u64, _proc_start: &str) -> bool {
-    std::process::Command::new("ps")
+#[cfg(not(any(target_os = "linux", windows)))]
+fn alive(pid: u64, _proc_start: &str) -> Alive {
+    match std::process::Command::new("ps")
         .args(["-p", &pid.to_string(), "-o", "pid="])
         .output()
-        .is_ok_and(|o| o.status.success() && !o.stdout.is_empty())
+    {
+        Ok(o) if o.status.success() && !o.stdout.is_empty() => Alive::Yes,
+        Ok(_) => Alive::No,
+        Err(_) => Alive::Unknown,
+    }
 }
 
-/// The sessions that a live process holds, from the records in `dir`; `None` when
-/// the directory cannot be read (then nothing is known, which is not "no process").
-fn live_sessions(dir: &Path) -> Option<Vec<(String, Holder)>> {
+/// Windows has neither `/proc` nor `ps`: `tasklist` (in every Windows) is asked. A live
+/// pid counts, as on macOS; a `tasklist` that does not run leaves it unknown.
+#[cfg(windows)]
+fn alive(pid: u64, _proc_start: &str) -> Alive {
+    match std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+        .output()
+    {
+        Ok(o) if o.status.success() => {
+            if tasklist_shows(&String::from_utf8_lossy(&o.stdout), pid) {
+                Alive::Yes
+            } else {
+                Alive::No
+            }
+        }
+        _ => Alive::Unknown,
+    }
+}
+
+/// Whether `tasklist /FO CSV /NH` lists the process `pid`: a row whose second
+/// column is the pid. Anything else (the localised "no tasks" notice) is not.
+#[cfg_attr(
+    not(windows),
+    allow(
+        dead_code,
+        reason = "only Windows asks tasklist; the tests run everywhere"
+    )
+)]
+fn tasklist_shows(output: &str, pid: u64) -> bool {
+    let pid = pid.to_string();
+    output
+        .lines()
+        .any(|line| line.split("\",\"").nth(1) == Some(pid.as_str()))
+}
+
+/// The records in `dir` with the life of their process; `None` when the directory
+/// cannot be read (then nothing is known, which is not "no process").
+fn records(dir: &Path, alive: fn(u64, &str) -> Alive) -> Option<Vec<(String, Holder, Alive)>> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
         if entry.path().extension().and_then(|e| e.to_str()) != Some("json") {
@@ -61,31 +120,57 @@ fn live_sessions(dir: &Path) -> Option<Vec<(String, Holder)>> {
         let Ok(record) = serde_json::from_str::<Value>(&text) else {
             continue;
         };
-        let (Some(session), Some(pid), Some(start)) = (
-            record["sessionId"].as_str(),
-            record["pid"].as_u64(),
-            record["procStart"].as_str(),
-        ) else {
+        let (Some(session), Some(pid)) = (record["sessionId"].as_str(), record["pid"].as_u64())
+        else {
             continue;
         };
-        if alive(pid, start) {
-            let status = record["status"].as_str().unwrap_or("unknown").to_string();
-            out.push((session.to_string(), Holder { pid, status }));
-        }
+        // Only Linux compares it; where it is missing, a live pid counts.
+        let start = record["procStart"].as_str().unwrap_or("");
+        let status = record["status"].as_str().unwrap_or("unknown").to_string();
+        out.push((
+            session.to_string(),
+            Holder { pid, status },
+            alive(pid, start),
+        ));
     }
     Some(out)
 }
 
-/// The live process that holds the session, if any.
-pub fn holder_of(dir: &Path, session_id: &str) -> Option<Holder> {
-    live_sessions(dir)?
-        .into_iter()
-        .find_map(|(id, holder)| (id == session_id).then_some(holder))
+fn holder_with(dir: &Path, session_id: &str, alive: fn(u64, &str) -> Alive) -> Held {
+    let mut held = Held::Free;
+    for (id, holder, life) in records(dir, alive).unwrap_or_default() {
+        match life {
+            _ if id != session_id => {}
+            Alive::Yes => return Held::By(holder),
+            Alive::Unknown => held = Held::Unknown,
+            Alive::No => {}
+        }
+    }
+    held
+}
+
+fn running_with(dir: &Path, alive: fn(u64, &str) -> Alive) -> Option<Vec<String>> {
+    let records = records(dir, alive)?;
+    if records.iter().any(|(_, _, life)| *life == Alive::Unknown) {
+        return None;
+    }
+    Some(
+        records
+            .into_iter()
+            .filter(|(_, _, life)| *life == Alive::Yes)
+            .map(|(id, _, _)| id)
+            .collect(),
+    )
+}
+
+/// Who holds the session: a live process, nobody, or it cannot be told.
+pub fn holder_of(dir: &Path, session_id: &str) -> Held {
+    holder_with(dir, session_id, alive)
 }
 
 /// The ids of all sessions a live process holds; `None` when that cannot be told.
 pub fn running_sessions(dir: &Path) -> Option<Vec<String>> {
-    Some(live_sessions(dir)?.into_iter().map(|(id, _)| id).collect())
+    running_with(dir, alive)
 }
 
 pub struct ClaudeAdapter {
@@ -94,6 +179,7 @@ pub struct ClaudeAdapter {
     sessions_dir: PathBuf,
     timeout: Duration,
     runner: Box<dyn Runner>,
+    alive: fn(u64, &str) -> Alive,
 }
 
 impl ClaudeAdapter {
@@ -125,7 +211,14 @@ impl ClaudeAdapter {
             sessions_dir,
             timeout,
             runner,
+            alive,
         }
+    }
+
+    #[cfg(test)]
+    fn with_liveness(mut self, alive: fn(u64, &str) -> Alive) -> ClaudeAdapter {
+        self.alive = alive;
+        self
     }
 
     /// The command that resumes the session; the text goes on standard input.
@@ -188,7 +281,7 @@ impl Adapter for ClaudeAdapter {
     }
 
     fn running(&self) -> Option<Vec<String>> {
-        running_sessions(&self.sessions_dir)
+        running_with(&self.sessions_dir, self.alive)
     }
 
     fn wake(&self, job: &Job) -> Outcome {
@@ -209,15 +302,23 @@ impl Adapter for ClaudeAdapter {
         else {
             return Outcome::Failed("the worktree of the session is gone".into());
         };
-        if let Some(holder) = holder_of(&self.sessions_dir, session_id) {
-            return Outcome::Deferred(match holder.status.as_str() {
-                "busy" => "the session is working".into(),
-                "waiting" => "the session waits for the owner".into(),
-                _ => format!(
-                    "the session is open in a terminal (pid {}): not resumed in a second process",
-                    holder.pid
-                ),
-            });
+        match holder_with(&self.sessions_dir, session_id, self.alive) {
+            Held::Free => {}
+            Held::Unknown => {
+                return Outcome::Deferred(
+                    "cannot tell whether a process holds the session: not resumed".into(),
+                );
+            }
+            Held::By(holder) => {
+                return Outcome::Deferred(match holder.status.as_str() {
+                    "busy" => "the session is working".into(),
+                    "waiting" => "the session waits for the owner".into(),
+                    _ => format!(
+                        "the session is open in a terminal (pid {}): not resumed in a second process",
+                        holder.pid
+                    ),
+                });
+            }
         }
         let Ran {
             code,
@@ -422,13 +523,13 @@ mod tests {
         record(&dir, me, "1", sid, "idle");
         std::fs::write(dir.join("rubbish.json"), "not json").unwrap();
         std::fs::write(dir.join("note.txt"), "x").unwrap();
-        assert_eq!(holder_of(&dir, sid), None);
+        assert_eq!(holder_of(&dir, sid), Held::Free);
         std::fs::remove_file(dir.join(format!("{me}.json"))).unwrap();
         record(&dir, me, &own_start(), "another-session", "idle");
-        assert_eq!(holder_of(&dir, sid), None, "it holds another session");
+        assert_eq!(holder_of(&dir, sid), Held::Free, "it holds another session");
         assert_eq!(
             holder_of(&dir, "another-session"),
-            Some(Holder {
+            Held::By(Holder {
                 pid: me,
                 status: "idle".into()
             })
@@ -440,7 +541,77 @@ mod tests {
 
     #[test]
     fn a_missing_sessions_directory_means_nobody_holds_it() {
-        assert_eq!(holder_of(Path::new("/nonexistent/sessions"), "x"), None);
+        assert_eq!(
+            holder_of(Path::new("/nonexistent/sessions"), "x"),
+            Held::Free
+        );
+    }
+
+    /// A record as Claude Code writes it; `procStart` may be missing.
+    fn plain_record(dir: &Path, pid: u64, session: &str, status: &str) {
+        let json = format!(r#"{{"pid":{pid},"sessionId":"{session}","status":"{status}"}}"#);
+        std::fs::write(dir.join(format!("{pid}.json")), json).unwrap();
+    }
+
+    fn liveness(pid: u64, _: &str) -> Alive {
+        match pid {
+            1 => Alive::Yes,
+            2 => Alive::No,
+            _ => Alive::Unknown,
+        }
+    }
+
+    /// Where it cannot be told whether a process lives (no `tasklist` or `ps` to ask),
+    /// the session is neither reported gone nor resumed in a second process.
+    #[test]
+    fn a_process_whose_life_cannot_be_told_is_neither_gone_nor_free() {
+        let dir = empty_dir("unknown");
+        plain_record(&dir, 1, "live", "idle");
+        plain_record(&dir, 2, "dead", "idle");
+        assert_eq!(running_with(&dir, liveness), Some(vec!["live".to_string()]));
+        assert_eq!(
+            holder_with(&dir, "live", liveness),
+            Held::By(Holder {
+                pid: 1,
+                status: "idle".into()
+            })
+        );
+        assert_eq!(holder_with(&dir, "dead", liveness), Held::Free);
+        plain_record(&dir, 3, "unsure", "idle");
+        assert_eq!(running_with(&dir, liveness), None, "unknown, not gone");
+        assert_eq!(holder_with(&dir, "unsure", liveness), Held::Unknown);
+        assert_eq!(
+            holder_with(&dir, "live", liveness),
+            Held::By(Holder {
+                pid: 1,
+                status: "idle".into()
+            })
+        );
+        let (a, seen) = adapter(ok(), &dir);
+        let mut j = job("x");
+        j.session_id = Some("unsure".into());
+        match a.with_liveness(liveness).wake(&j) {
+            Outcome::Deferred(why) => assert!(why.contains("cannot tell"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(seen.lock().unwrap().is_empty(), "nothing was run");
+    }
+
+    #[test]
+    fn tasklist_output_shows_a_pid_only_in_its_pid_column() {
+        let found = "\"claude.exe\",\"4242\",\"Console\",\"1\",\"312,040 K\"\r\n";
+        assert!(tasklist_shows(found, 4242));
+        assert!(!tasklist_shows(found, 42));
+        assert!(
+            !tasklist_shows(found, 1),
+            "the session number is not the pid"
+        );
+        // No match is a localised notice, in any language.
+        assert!(!tasklist_shows(
+            "INFO: No tasks are running which match the specified criteria.\r\n",
+            4242
+        ));
+        assert!(!tasklist_shows("", 4242));
     }
 
     #[cfg(target_os = "linux")]

@@ -3,6 +3,9 @@
 //! The text of a message never goes into the command line and never through a
 //! shell: the program and its arguments are a list, the text is written to the
 //! program's standard input.
+//!
+//! The program is looked up with [`crate::command::resolve`], the same rule the setup
+//! report uses, so a tool installed as a `.cmd` shim on Windows is started too.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -48,7 +51,10 @@ fn drain<R: Read + Send + 'static>(mut r: R) -> std::thread::JoinHandle<String> 
 
 impl Runner for SystemRunner {
     fn run(&self, spec: &Spec) -> Ran {
-        let mut cmd = Command::new(&spec.program);
+        // Not found: started as given, so the error is the system's own.
+        let program =
+            crate::command::resolve(&spec.program).unwrap_or_else(|| PathBuf::from(&spec.program));
+        let mut cmd = Command::new(program);
         cmd.args(&spec.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -154,6 +160,23 @@ mod tests {
             out.starts_with(dir.canonicalize().unwrap().to_str().unwrap())
                 || out.starts_with(dir.to_str().unwrap())
         );
+    }
+
+    /// A tool installed by npm on Windows is a `.cmd` shim: it is found without its
+    /// extension and the text still reaches the program it starts on standard input.
+    #[cfg(windows)]
+    #[test]
+    fn a_cmd_shim_is_found_and_started_on_windows() {
+        let dir = std::env::temp_dir().join(format!("runner-cmd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tool.cmd"), "@findstr \"^\"\r\n@exit /b 4\r\n").unwrap();
+        let text = "a & b | c % d \"q\" ^ < >\nline two";
+        let program = dir.join("tool").display().to_string();
+        let r = SystemRunner.run(&spec(&program, &["--flag", "x=y"], text));
+        assert_eq!(r.spawn_error, None);
+        assert_eq!(r.code, Some(4));
+        assert_eq!(r.stdout.replace("\r\n", "\n").trim_end(), text);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
