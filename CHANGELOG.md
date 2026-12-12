@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.10.0 (2026-12-12)
+
+### Bug fixes
+- **host:** Resolve and start tool commands the Windows way (#188)
+
+### Documentation
+- Add a task issue template and describe the issue labels (#192)
+
+### Features
+- **bus:** Let a steward hand a pull request to the owner (#184)
+- **bus:** Show expected machines that never joined on the Hosts page (#185)
+- **bus:** Let a steward tell a red default branch to the project's developers (#186)
+- **hooks:** Verify the Antigravity adapter on a real install (#187)
+- **bus:** A read-only task board from forge issues (#190)
+- **bus:** Offer a pull request to the project's developers, with a claim (#193)
+
 ## v0.9.0 (2026-12-12)
 
 ### Features
