@@ -1596,11 +1596,31 @@ mod decide {
 
     #[test]
     fn an_ask_wakes_and_an_answer_only_when_its_ask_waits() {
-        assert!(wakes_receiver(Kind::Ask, false));
-        assert!(wakes_receiver(Kind::Answer, true));
-        assert!(!wakes_receiver(Kind::Answer, false));
+        assert!(wakes_receiver(Kind::Ask, false, None));
+        assert!(wakes_receiver(Kind::Answer, true, None));
+        assert!(!wakes_receiver(Kind::Answer, false, None));
         for kind in [Kind::Announce, Kind::Notice, Kind::Owner, Kind::Approve] {
-            assert!(!wakes_receiver(kind, true), "{kind:?}");
+            assert!(!wakes_receiver(kind, true, None), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_notice_wakes_only_when_it_is_offered_to_the_developers() {
+        use BranchRoute::*;
+        for (kind, route, wakes) in [
+            (Kind::Notice, Some(Developers), true),
+            (Kind::Notice, Some(Session), false),
+            (Kind::Notice, Some(Owner), false),
+            (Kind::Notice, None, false),
+            (Kind::Announce, Some(Developers), false),
+            (Kind::Ask, Some(Session), true),
+            (Kind::Answer, Some(Session), false),
+        ] {
+            assert_eq!(
+                wakes_receiver(kind, false, route),
+                wakes,
+                "{kind:?} {route:?}"
+            );
         }
     }
 

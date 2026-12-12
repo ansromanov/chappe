@@ -713,3 +713,81 @@ fn a_dry_run_gives_no_offer_to_the_owner() {
     assert!(s.sweep_offers(T0 + DEADLINE_SECS + 3).unwrap().is_empty());
     assert_eq!(to_owner(&s).len(), 1);
 }
+
+#[test]
+fn an_offer_wakes_the_idle_developers_by_the_usual_rules_and_no_other_notice_wakes() {
+    use crate::wakes::{WaitCall, WakeOutcome::*};
+    let s = store();
+    let idle = on(&s, &agent("host-a", "claude"), "dev", None, T0 - 1200);
+    let waits = on(&s, &agent("host-b", "claude"), "dev", None, T0 - 1100);
+    let busy = on(&s, &agent("host-c", "claude"), "dev", None, T0 - 5);
+    let held = on(
+        &s,
+        &agent("host-a", "codex"),
+        "ops",
+        Some("feat/held"),
+        T0 - 1300,
+    );
+    // The host of host-a asks for work; the session on host-b waits with its waiter.
+    assert!(
+        s.claim_wakes(&agent("host-a", "host"), T0 - 1)
+            .unwrap()
+            .is_empty()
+    );
+    let b = agent("host-b", "claude");
+    let start = s.wait_for_wake(&b, &waits, WaitCall::Start, T0 - 1);
+    assert!(start.unwrap().is_none());
+    let steward = on(&s, &bot(), "steward", None, T0);
+    let sent = s
+        .send(
+            &bot(),
+            notice(&steward, "branch:demo/feat/x", "checks-red"),
+            T0,
+        )
+        .unwrap();
+    assert_eq!(sent.route, Some(BranchRoute::Developers));
+    let wakes: Vec<_> = sent
+        .receivers
+        .iter()
+        .map(|r| (r.handle.as_str(), r.wake))
+        .collect();
+    assert_eq!(
+        wakes,
+        [
+            // Starting the waiter is the latest signal.
+            (waits.as_str(), Some(Waiter)),
+            (busy.as_str(), Some(NotNeeded)),
+            (idle.as_str(), Some(Requested)),
+        ]
+    );
+    // The host wakes the idle one with the offer; the waiter hands it over at once.
+    let jobs = s.claim_wakes(&agent("host-a", "host"), T0 + 1).unwrap();
+    let job: Vec<_> = jobs.iter().map(|j| j.handle.as_str()).collect();
+    assert_eq!(job, [idle.as_str()]);
+    assert!(jobs[0].text.contains("chappe take"), "{}", jobs[0].text);
+    let woken = s.wait_for_wake(&b, &waits, WaitCall::Poll, T0 + 1).unwrap();
+    assert!(
+        woken
+            .expect("the waiter gets the offer")
+            .text
+            .contains("chappe take")
+    );
+    // The one working then, idle now with the offer still open, is woken by its host.
+    let jobs = s.claim_wakes(&agent("host-c", "host"), T0 + 700).unwrap();
+    let job: Vec<_> = jobs.iter().map(|j| j.handle.as_str()).collect();
+    assert_eq!(job, [busy.as_str()]);
+    // A steward's notice to a session on its branch still waits for its checkpoint.
+    let plain = Outgoing {
+        pull: Some("acme/app#9".into()),
+        ..notice(&steward, "branch:demo/feat/held", "checks-red")
+    };
+    let sent = s.send(&bot(), plain, T0 + 702).unwrap();
+    assert_eq!(sent.route, Some(BranchRoute::Session));
+    let wakes: Vec<_> = sent
+        .receivers
+        .iter()
+        .map(|r| (r.handle.as_str(), r.wake))
+        .collect();
+    assert_eq!(wakes, [(held.as_str(), None)]);
+    assert_eq!(sent.wake, None);
+}

@@ -153,8 +153,12 @@ the same budget key, one notice per key for good); the service decides:
 
 - The receivers are the live sessions of that project with the role `dev`, not stewards, heard from
   in the last 30 minutes (`RECENT_SIGNAL_SECS`); the most recently heard first, at most 5
-  (`MAX_DEVS`); never the sender. Waking follows the rules of a notice: none (an idle session reads
-  it at its next checkpoint).
+  (`MAX_DEVS`); never the sender. Unlike any other notice, an offer wakes an idle developer, by
+  the rules of an ask: two wakes an hour per session, its waiter if it has a live one, the host
+  daemon otherwise, none for a working session; a developer that goes idle while the offer is
+  still open is woken the same way. Each receiver says it in its own `wake` (`requested`,
+  `waiter`, `pending`, `limit`, `no_host` or `not_needed`); the top-level `wake` stays `null`.
+  Once taken or fallen back to the owner, the offer wakes nobody.
 - The reply has `"route": "developers"` and the developers in `receivers`. The target of the
   message is the branch address.
 - The text gets three lines after the steward's own: who it was offered to and why, what to do (for
@@ -242,7 +246,7 @@ The reply says which happened, in a field present only for branch addresses and 
 was offered to. A dry run gives the same answer without sending.
 The usual budgets apply (a steward's budget for a steward: one notice per pull request, head and
 reason, whichever way it was routed). A notice does not wake an idle session; it reads it at its
-next checkpoint. Errors: `422` for a malformed address (`--to branch:<project>/<branch>: ...`) or
+next checkpoint. The one exception is an offer to the developers (above). Errors: `422` for a malformed address (`--to branch:<project>/<branch>: ...`) or
 an ask; the other statuses as for any message.
 
 From the command line: `chappe notice --to branch:demo/feat/login --what ... --why ...`.
@@ -316,7 +320,8 @@ working session gets its messages there, as before.
 ```
 
 `text` is `null` when nothing came. Only what wakes through the host daemon wakes here too: an
-ask, or the answer to an ask sent with `--wait`; a notice waits for the next checkpoint. When
+ask, the answer to an ask sent with `--wait`, or a steward's notice still offered to the
+developers; any other notice waits for the next checkpoint. When
 something wakes, every message waiting for the session is handed over at once (the five-minute interval of the inbox does not apply), and the wake counts towards the
 session's two wakes an hour. While a session has a live waiter (one that asked in the last 45
 seconds), the host daemon is never asked to wake it, and the sender of an ask gets

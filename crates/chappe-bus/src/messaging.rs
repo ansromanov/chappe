@@ -187,6 +187,9 @@ pub struct Receiver {
     pub roles: Vec<String>,
     pub issue: Option<String>,
     pub active: bool,
+    /// Whether this idle developer was asked to be woken (a steward's offer to the
+    /// developers only; an ask reports it in [`Sent::wake`]).
+    pub wake: Option<WakeOutcome>,
 }
 
 #[derive(Clone, Debug)]
@@ -297,11 +300,13 @@ fn similar_among(what: &str, answered: Vec<AnsweredAsk>) -> Vec<Similar> {
 }
 
 /// Whether a message of `kind` wakes its receiver: an ask does, an answer only when its ask
-/// (`ask_waits`) was sent with `--wait`.
-fn wakes_receiver(kind: Kind, ask_waits: bool) -> bool {
+/// (`ask_waits`) was sent with `--wait`, a notice only when it is a steward's offer to the
+/// developers (`route`).
+fn wakes_receiver(kind: Kind, ask_waits: bool, route: Option<BranchRoute>) -> bool {
     match kind {
         Kind::Ask => true,
         Kind::Answer => ask_waits,
+        Kind::Notice => route == Some(BranchRoute::Developers),
         _ => false,
     }
 }
@@ -418,14 +423,22 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
     if let Some((code, reason)) = verdict {
         return refuse(code, reason);
     }
-    let wakes = wakes_receiver(kind, facts.ask.as_ref().is_some_and(|a| a.wait));
-    let receivers: Vec<Receiver> = route
+    let ask_waits = facts.ask.as_ref().is_some_and(|a| a.wait);
+    let wakes = wakes_receiver(kind, ask_waits, route.branch_route);
+    let mut receivers: Vec<Receiver> = route
         .receivers
         .iter()
         .map(|s| receiver_of(s, now))
         .collect();
-    let wake = match (wakes, route.receivers.as_slice()) {
-        (true, [one]) => Some(decide_wake_in(tx, one, now, o.dry_run)?),
+    let wake = match (wakes, route.branch_route, route.receivers.as_slice()) {
+        // An offer to the developers: each idle one is woken by the usual rules.
+        (true, Some(BranchRoute::Developers), sessions) => {
+            for (r, s) in receivers.iter_mut().zip(sessions) {
+                r.wake = Some(decide_wake_in(tx, s, now, o.dry_run)?);
+            }
+            None
+        }
+        (true, _, [one]) => Some(decide_wake_in(tx, one, now, o.dry_run)?),
         _ => None,
     };
     if o.dry_run {

@@ -201,6 +201,21 @@ contract_tests! {
         assert!(matches!(err, StoreError::NoSuchTopic));
         assert!(s.pulls().open_offers().unwrap().is_empty(), "rolled back");
     }
+    an_open_offer_is_marked_in_the_queue_until_taken_or_fallen_back => |s| {
+        let n = notices(s.messages());
+        let flags = |h: &str| -> Vec<(i64, bool)> {
+            s.messages().queued(h).unwrap().iter().map(|m| (m.id, m.open_offer)).collect()
+        };
+        assert_eq!(flags("dev-1"), [(n[0], false), (n[1], false)], "a plain notice");
+        let p = s.pulls();
+        p.add_offer(&new_offer(n[0], key("acme/app#7", "checks-red"), T0)).unwrap();
+        p.add_offer(&new_offer(n[1], key("acme/app#8", "checks-red"), T0)).unwrap();
+        assert_eq!(flags("dev-1"), [(n[0], true), (n[1], true)]);
+        assert_eq!(flags("dev-2"), [(n[0], true)]);
+        assert!(p.take_offer(n[0], "dev-2", T0 + 1).unwrap());
+        assert!(p.mark_fell_back(n[1], None, T0 + 2).unwrap());
+        assert_eq!(flags("dev-1"), [(n[0], false), (n[1], false)], "taken, fell back");
+    }
 }
 
 /// ADR 0004: every trait method has a contract test.

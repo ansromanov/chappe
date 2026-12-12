@@ -23,6 +23,7 @@ pub(super) fn receiver_of(s: &Session, now: i64) -> Receiver {
         roles: s.roles.clone(),
         issue: s.issue.clone(),
         active: s.state(now) == State::Active,
+        wake: None,
     }
 }
 

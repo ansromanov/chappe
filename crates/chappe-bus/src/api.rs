@@ -438,6 +438,9 @@ struct ReceiverView {
     roles: Vec<String>,
     issue: Option<String>,
     active: bool,
+    /// For a steward's offer to the developers: as `wake` below, for this developer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wake: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -476,6 +479,7 @@ fn sent_view(s: Sent) -> SentView {
         roles: r.roles,
         issue: r.issue,
         active: r.active,
+        wake: r.wake.map(|w| w.as_str()),
     };
     SentView {
         id: s.id,
