@@ -1,8 +1,6 @@
-//! The PostgreSQL backend (#126), in progress: the connection, the single-instance lock, the
-//! schema and its migrations are here, and the registry, wake, message, approval and
-//! notification areas. The other area
-//! traits are not implemented yet, and each of their methods fails with
-//! [`StoreError::NotImplemented`] (never a fallback to SQLite).
+//! The PostgreSQL backend (#126): the connection, the single-instance lock, the schema and
+//! its migrations, and every area trait. What is still missing (TLS, reconnecting, moving
+//! data over from SQLite) is listed in ADR 0004; nothing falls back to SQLite.
 //!
 //! The synchronous `postgres` client runs its own Tokio runtime and panics when it is called
 //! from inside another one, which is where the service's handlers run. So the client lives
@@ -23,18 +21,14 @@ use crate::store::{Result, StoreError};
 mod connect;
 pub(crate) use connect::describe;
 
+mod activity;
 mod approval;
+mod forge;
 mod message;
 mod notification;
 mod registry;
+mod stats;
 mod wake;
-
-mod pending {
-    //! The areas not implemented on PostgreSQL yet. Each later step replaces one of these.
-    mod activity;
-    mod forge;
-    mod stats;
-}
 
 /// The key of the session-level advisory lock that keeps a second bus off the database
 /// ("chappe" in ASCII, then 1).
@@ -163,7 +157,9 @@ macro_rules! on_both {
 }
 use on_both;
 
-/// The error of an area method that has no PostgreSQL implementation yet.
+/// The error of an area method that has no PostgreSQL implementation yet. Every method has
+/// one now; a method added to an area trait later starts with this, never with SQLite.
+#[allow(dead_code, reason = "no method is missing on PostgreSQL now")]
 pub(crate) fn not_yet<R>(area: &'static str, method: &'static str) -> Result<R> {
     Err(StoreError::NotImplemented { area, method })
 }
@@ -320,4 +316,4 @@ fn migrate(c: &mut Client) -> Result<()> {
 }
 
 #[cfg(test)]
-pub(in crate::storage) mod tests;
+pub(crate) mod tests;

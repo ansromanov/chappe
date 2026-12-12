@@ -104,10 +104,9 @@ fn id(s: &Store, a: &Agent, o: Outgoing, at: i64) -> i64 {
         .unwrap()
 }
 
-/// The same events every run: two windows of the stats (older than a day, and today), every
-/// kind of writer (agent, owner, forge), and every state the gauges count.
-fn fixture() -> Store {
-    let s = Store::open_in_memory().unwrap();
+/// The same events every run, written to `s`: two windows of the stats (older than a day, and
+/// today), every kind of writer (agent, owner, forge), and every state the gauges count.
+fn fixture(s: Store) -> Store {
     s.ensure_projects(&["all".into(), "demo".into(), "web".into()])
         .unwrap();
 
@@ -374,9 +373,31 @@ fn golden(name: &str, actual: &str) {
     );
 }
 
-#[test]
-fn metrics_and_stats_match_the_golden_files() {
-    let s = fixture();
+fn check(s: &Store) {
     golden("metrics.txt", &normalise_metrics(&s.scrape(NOW).unwrap()));
     golden("stats.txt", &render_stats_text(&s.stats(NOW).unwrap()));
+}
+
+#[test]
+fn metrics_and_stats_match_the_golden_files() {
+    check(&fixture(Store::open_in_memory().unwrap()));
+}
+
+/// The same files on PostgreSQL: nothing of either page depends on the backend but the
+/// database size, which [`normalise_metrics`] replaces already. Skipped (with a note) when no
+/// server is set, as the other PostgreSQL tests are.
+#[test]
+fn metrics_and_stats_match_the_golden_files_on_postgres() {
+    use crate::config::Database;
+    use crate::storage::PostgresTestDb;
+
+    let Some(db) = PostgresTestDb::new() else {
+        return;
+    };
+    let store = Store::open_db(&Database::parse(&db.url()).unwrap()).unwrap();
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        // The files are written from SQLite only; here they are only compared.
+        return;
+    }
+    check(&fixture(store));
 }

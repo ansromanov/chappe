@@ -81,7 +81,7 @@ fn live_sessions(c: &mut Client, filter: &OwnedFilter, now: i64) -> Result<Vec<S
                AND ($2::text IS NULL OR project = $2)
                AND (process_gone_at IS NULL OR last_seen > $3 OR steward = 1)
                AND ($4::text IS NULL OR branch = $4) AND ($5 OR steward = 0)
-             ORDER BY handle"
+             ORDER BY handle COLLATE \"C\""
         ),
         &[
             &(now - GONE_AFTER_SECS),
@@ -122,7 +122,7 @@ fn find_registered(
         "SELECT handle FROM sessions
          WHERE machine = $1 AND tool = $2 AND session_id = $3
            AND left_at IS NULL AND (last_seen > $4 OR steward = 1)
-         ORDER BY handle LIMIT 1",
+         ORDER BY handle COLLATE \"C\" LIMIT 1",
         &[&agent.machine, &agent.tool, &session_id, &seen_after],
     )?
     .map(|r| r.try_get(0))
@@ -205,7 +205,7 @@ fn end_other_stewards(c: &mut Client, agent: &Agent, keep: &str, now: i64) -> Re
 
 fn live_steward_tools(c: &mut Client) -> Result<Vec<String>> {
     c.query(
-        "SELECT DISTINCT tool FROM sessions WHERE steward = 1 AND left_at IS NULL ORDER BY tool",
+        "SELECT DISTINCT tool COLLATE \"C\" AS tool FROM sessions WHERE steward = 1 AND left_at IS NULL ORDER BY tool",
         &[],
     )?
     .iter()
@@ -263,7 +263,7 @@ fn end_session(c: &mut Client, handle: &str, now: i64) -> Result<()> {
 
 fn stored_tokens(c: &mut Client) -> Result<Vec<StoredToken>> {
     c.query(
-        "SELECT name, machine, tool, token_hash, last_used_at FROM tokens ORDER BY name",
+        "SELECT name, machine, tool, token_hash, last_used_at FROM tokens ORDER BY name COLLATE \"C\"",
         &[],
     )?
     .iter()

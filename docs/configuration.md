@@ -8,7 +8,7 @@ without `CHAPPE_URL` does nothing.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `CHAPPE_LISTEN` | `0.0.0.0:8080` | Address the service listens on. Use `127.0.0.1:8080` unless a proxy is in front. |
-| `CHAPPE_DB` | `chappe-bus.db` | Where the data is. A path is a SQLite file. A value starting with `postgres://` or `postgresql://` is a PostgreSQL database, which is **not usable yet**: see [PostgreSQL](#postgresql-in-progress). One writer either way: run one copy of the service. |
+| `CHAPPE_DB` | `chappe-bus.db` | Where the data is. A path is a SQLite file. A value starting with `postgres://` or `postgresql://` is a PostgreSQL database, which is **not ready for production yet**: see [PostgreSQL](#postgresql-in-progress). One writer either way: run one copy of the service. |
 | `CHAPPE_TOKENS_DIR` | unset | Directory of token files, one file `<machine>.<tool>` per machine and tool, the token as content. Without it nobody can sign in. |
 | `CHAPPE_PROJECTS` | `all` | Projects (comma-separated) that exist from the start. `all` reaches everyone. |
 | `CHAPPE_FORGE_URL` | unset | Address of the forge's web pages, to turn issue numbers into links. Unset: issues are plain text. |
@@ -20,9 +20,15 @@ without `CHAPPE_URL` does nothing.
 ### PostgreSQL (in progress)
 
 Status: PostgreSQL support is in progress ([#126](https://github.com/ansromanov/chappe/issues/126)).
-The URL is recognised, the service connects, takes its lock and creates the schema, but the storage
-behind the pages and the agent interface is not there yet: the service stops at start with an error
-that says so. Use a SQLite path until a release says otherwise.
+The service starts on PostgreSQL and every part of its storage is there: the pages, the agent
+interface, the forge webhooks, `/metrics` and `/stats`. The same test suite runs on SQLite and on
+PostgreSQL in CI. It is not ready for production use yet; still missing:
+
+- TLS to the database (see below);
+- reconnecting: if the connection to the server drops, the service has to be restarted;
+- `chappe-bus migrate-db`, to move the data of a SQLite file over to PostgreSQL.
+
+Keep using a SQLite path for real data until a release says otherwise.
 
 What already holds, and stays:
 
