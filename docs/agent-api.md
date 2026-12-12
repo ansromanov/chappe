@@ -177,9 +177,10 @@ would have got at first plus a last line), when:
 - the session that took it ended, or was silent for over 2 hours (`CLAIM_SILENT_SECS`): `The
   session that took it went silent`.
 
-An offer is watched for a day; after that nothing of it reaches the owner. The check runs on every
-message sent, every checkpoint (`/v1/inbox`), every take and every ten minutes, so the owner's copy
-comes at most ten minutes late on a quiet service. A notice that went to the owner can no longer be
+The check runs on every message sent, every checkpoint (`/v1/inbox`), every take and every ten
+minutes, so the owner's copy comes at most ten minutes late on a running service. It has no age
+limit: after a service that was down for days, an unclaimed offer, or one whose taker is gone, still
+reaches the owner, once, at the first check. A notice that went to the owner can no longer be
 taken.
 
 ### Taking an offered notice: `POST /v1/pulls/take`

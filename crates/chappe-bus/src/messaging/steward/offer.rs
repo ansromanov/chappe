@@ -20,8 +20,6 @@ pub const MAX_DEVS: usize = 5;
 pub const DEADLINE_SECS: i64 = 15 * 60;
 /// The session that took a notice is silent this long: the claim has expired, the owner gets it.
 pub const CLAIM_SILENT_SECS: i64 = 2 * HOUR;
-/// An offer is watched for this long; after that nothing of it reaches the owner any more.
-pub const WATCH_SECS: i64 = DAY;
 
 /// The role a notice is offered to.
 const DEVELOPER: &str = "dev";
@@ -97,7 +95,8 @@ pub enum Fallback {
     Wait,
     /// The owner gets it now.
     FallbackToOwner(FallbackReason),
-    /// Nothing more: the owner got it already, it is not an offer, or it is too old.
+    /// Nothing more: the owner got it already, or it is not an offer. However late the check
+    /// comes, an unclaimed offer or one whose taker is gone still reaches the owner, once.
     Done,
 }
 
@@ -108,10 +107,7 @@ pub fn decide_fallback(
     taker: Option<&Session>,
     now: i64,
 ) -> Fallback {
-    if offer.fell_back_at.is_some()
-        || !offered_to_developers(&offer.reason)
-        || now - offer.at > WATCH_SECS
-    {
+    if offer.fell_back_at.is_some() || !offered_to_developers(&offer.reason) {
         return Fallback::Done;
     }
     let Some(take) = take else {
@@ -135,7 +131,7 @@ pub fn decide_fallback(
 /// Returns the topic of each message posted, as `msg:<project>/<topic>`, for the owner's page.
 pub(crate) fn sweep_offers_in(tx: &dyn Tx, now: i64) -> crate::store::Result<Vec<String>> {
     let mut posted = Vec::new();
-    for offer in tx.open_offers(now - WATCH_SECS)? {
+    for offer in tx.open_offers()? {
         let taker = match &offer.take {
             Some(t) => tx.session(&t.handle)?,
             None => None,

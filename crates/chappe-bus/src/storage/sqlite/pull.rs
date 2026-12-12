@@ -56,12 +56,12 @@ fn add_offer(conn: &Connection, n: &NewOffer<'_>) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn open_offers(conn: &Connection, since: i64) -> rusqlite::Result<Vec<Offer>> {
+fn open_offers(conn: &Connection) -> rusqlite::Result<Vec<Offer>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {COLUMNS} FROM {FROM}
-         WHERE o.fell_back_at IS NULL AND o.at > ?1 ORDER BY o.message_id"
+         WHERE o.fell_back_at IS NULL ORDER BY o.message_id"
     ))?;
-    stmt.query_map([since], row)?.collect()
+    stmt.query_map([], row)?.collect()
 }
 
 fn offers_of(conn: &Connection, pull: &str, handle: &str) -> rusqlite::Result<Vec<(Offer, bool)>> {
@@ -118,8 +118,8 @@ impl<T: OnConn> PullStore for T {
     fn add_offer(&self, new: &NewOffer<'_>) -> Result<()> {
         self.on(|c| add_offer(c, new))
     }
-    fn open_offers(&self, since: i64) -> Result<Vec<Offer>> {
-        self.on(|c| open_offers(c, since))
+    fn open_offers(&self) -> Result<Vec<Offer>> {
+        self.on(open_offers)
     }
     fn offers_of(&self, pull: &str, handle: &str) -> Result<Vec<(Offer, bool)>> {
         self.on(|c| offers_of(c, pull, handle))

@@ -30,11 +30,11 @@ macro_rules! pull_over_state {
                 Ok(())
             }
 
-            fn open_offers(&self, since: i64) -> Result<Vec<Offer>> {
+            fn open_offers(&self) -> Result<Vec<Offer>> {
                 Ok(self.with(|st| {
                     st.pull_offers
                         .values()
-                        .filter(|o| o.fell_back_at.is_none() && o.at > since)
+                        .filter(|o| o.fell_back_at.is_none())
                         .cloned()
                         .collect()
                 }))

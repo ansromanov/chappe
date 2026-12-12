@@ -253,12 +253,20 @@ fn an_offer_falls_back_to_the_owner_once_when_nobody_took_it_or_the_taker_went_s
             Done,
         ),
         (
-            "too old to watch",
+            "unclaimed, found days late: still the owner's",
             red(),
             None,
             None,
-            at + WATCH_SECS + 1,
-            Done,
+            at + 3 * DAY,
+            FallbackToOwner(NobodyTook),
+        ),
+        (
+            "taken, the taker gone, found days late: still the owner's",
+            red(),
+            Some(&t),
+            None,
+            at + 3 * DAY,
+            FallbackToOwner(TakerSilent),
         ),
         (
             "main-red is not an offer",
@@ -654,4 +662,27 @@ fn a_fallback_found_by_a_send_or_a_checkpoint_names_the_topic_to_refresh() {
         .unwrap();
     assert_eq!(inbox.swept, ["msg:demo/general"]);
     assert_eq!(to_owner(&s).len(), 2);
+}
+
+#[test]
+fn an_offer_nobody_swept_for_days_still_reaches_the_owner_once() {
+    let s = store();
+    let steward = on(&s, &bot(), "steward", None, T0);
+    on(&s, &agent("host-a", "claude"), "dev", None, T0);
+    let sent = s
+        .send(
+            &bot(),
+            notice(&steward, "branch:demo/feat/x", "checks-red"),
+            T0,
+        )
+        .unwrap();
+    assert_eq!(sent.route, Some(BranchRoute::Developers));
+    // The service was down, or nobody sent or checked in, for three days.
+    assert_eq!(s.sweep_offers(T0 + 3 * DAY).unwrap(), ["msg:demo/general"]);
+    assert!(s.sweep_offers(T0 + 3 * DAY + 600).unwrap().is_empty());
+    let owner = to_owner(&s);
+    assert!(
+        owner.len() == 1 && owner[0].ends_with("\nNobody took it"),
+        "{owner:?}"
+    );
 }

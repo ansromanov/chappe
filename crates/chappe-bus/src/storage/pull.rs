@@ -52,8 +52,8 @@ pub struct Offer {
 pub trait PullStore {
     /// Stores a notice offered to developers.
     fn add_offer(&self, new: &NewOffer<'_>) -> Result<()>;
-    /// The offers sent after `since` that have not fallen back to the owner, oldest first.
-    fn open_offers(&self, since: i64) -> Result<Vec<Offer>>;
+    /// The offers that have not fallen back to the owner, however old, oldest first.
+    fn open_offers(&self) -> Result<Vec<Offer>>;
     /// The offers about `pull`, oldest first, each with whether it was queued for `handle`.
     fn offers_of(&self, pull: &str, handle: &str) -> Result<Vec<(Offer, bool)>>;
     /// `handle` takes offer `message_id`: one conditional update of the offer's row, which

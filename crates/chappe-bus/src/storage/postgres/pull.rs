@@ -88,13 +88,13 @@ fn add_offer(c: &mut Client, n: &OwnedOffer) -> Result<()> {
     Ok(())
 }
 
-fn open_offers(c: &mut Client, since: i64) -> Result<Vec<Offer>> {
+fn open_offers(c: &mut Client) -> Result<Vec<Offer>> {
     c.query(
         &format!(
             "SELECT {COLUMNS} FROM {FROM}
-             WHERE o.fell_back_at IS NULL AND o.at > $1 ORDER BY o.message_id"
+             WHERE o.fell_back_at IS NULL ORDER BY o.message_id"
         ),
-        &[&since],
+        &[],
     )?
     .iter()
     .map(row)
@@ -164,8 +164,8 @@ on_both! {
             let new = OwnedOffer::from(new);
             self.on(move |c| add_offer(c, &new))
         }
-        fn open_offers(&self, since: i64) -> Result<Vec<Offer>> {
-            self.on(move |c| open_offers(c, since))
+        fn open_offers(&self) -> Result<Vec<Offer>> {
+            self.on(open_offers)
         }
         fn offers_of(&self, pull: &str, handle: &str) -> Result<Vec<(Offer, bool)>> {
             let (pull, handle) = (pull.to_owned(), handle.to_owned());

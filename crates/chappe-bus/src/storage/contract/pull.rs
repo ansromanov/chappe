@@ -91,10 +91,10 @@ fn ids(offers: &[Offer]) -> Vec<i64> {
 contract_tests! {
     offers_are_stored_read_back_and_listed_while_open => |s| {
         s.pull_ways(notices, |p, n| {
-            assert!(p.open_offers(T0 - 1).unwrap().is_empty());
+            assert!(p.open_offers().unwrap().is_empty());
             p.add_offer(&new_offer(n[0], key("acme/app#7", "checks-red"), T0)).unwrap();
             p.add_offer(&new_offer(n[1], key("acme/app#8", "not-merging"), T0 + 1)).unwrap();
-            let open = p.open_offers(T0 - 1).unwrap();
+            let open = p.open_offers().unwrap();
             assert_eq!(ids(&open), [n[0], n[1]], "oldest first");
             assert_eq!(
                 open[0],
@@ -113,7 +113,6 @@ contract_tests! {
                     take: None,
                 }
             );
-            assert_eq!(ids(&p.open_offers(T0).unwrap()), [n[1]], "sent after `since` only");
         });
     }
 
@@ -125,7 +124,7 @@ contract_tests! {
             assert!(!p.take_offer(n[0], "dev-1", T0 + 6).unwrap(), "the second caller loses");
             assert!(!p.take_offer(n[0], "dev-2", T0 + 7).unwrap(), "taken already, even by itself");
             let first = PullTake { handle: "dev-2".into(), at: T0 + 5 };
-            assert_eq!(p.open_offers(T0 - 1).unwrap()[0].take, Some(first));
+            assert_eq!(p.open_offers().unwrap()[0].take, Some(first));
             // Another offer is taken on its own.
             p.add_offer(&new_offer(n[1], key("acme/app#7", "review-threads"), T0)).unwrap();
             assert!(p.take_offer(n[1], "dev-1", T0 + 8).unwrap());
@@ -138,10 +137,10 @@ contract_tests! {
             assert!(p.take_offer(n[0], "dev-2", T0 + 5).unwrap());
             assert!(!p.mark_fell_back(n[0], None, T0 + 900).unwrap(), "taken: not unclaimed");
             assert!(!p.mark_fell_back(n[0], Some("dev-1"), T0 + 900).unwrap(), "not that taker");
-            assert!(p.open_offers(T0 - 1).unwrap()[0].fell_back_at.is_none());
+            assert!(p.open_offers().unwrap()[0].fell_back_at.is_none());
             assert!(p.mark_fell_back(n[0], Some("dev-2"), T0 + 8000).unwrap(), "the taker went silent");
             assert!(!p.mark_fell_back(n[0], Some("dev-2"), T0 + 8001).unwrap(), "once");
-            assert!(p.open_offers(T0 - 1).unwrap().is_empty());
+            assert!(p.open_offers().unwrap().is_empty());
         });
     }
 
@@ -200,7 +199,7 @@ contract_tests! {
             })
             .unwrap_err();
         assert!(matches!(err, StoreError::NoSuchTopic));
-        assert!(s.pulls().open_offers(T0 - 1).unwrap().is_empty(), "rolled back");
+        assert!(s.pulls().open_offers().unwrap().is_empty(), "rolled back");
     }
 }
 
