@@ -218,3 +218,183 @@ fn a_changed_place_is_sent_and_a_new_branch_is_sent_at_once() {
         (true, Some(&same))
     );
 }
+
+/// The directories of a made-up Windows machine, in the one form the inference gives them.
+const WIN_DIRS: &[&str] = &[
+    "C:/",
+    "C:/Users/me",
+    "C:/Users/me/proj",
+    "C:/Users/me/proj/src",
+    "C:/Users/me/wt",
+    "C:/Users/me/wt/feat-x",
+    "C:/Users/me/wt/feat-x/src",
+    "C:/Users/me/wt/sub dir",
+    "D:/work",
+];
+
+fn win_is_dir(d: &str) -> bool {
+    WIN_DIRS.contains(&d)
+}
+
+fn win_located(cwd: &str, home: &str, calls: Value) -> Option<Located> {
+    working_dir(
+        &json!({"cwd": cwd, "tool_calls": calls}),
+        Some(home),
+        &win_is_dir,
+    )
+}
+
+fn win_bash(command: &str) -> Option<Located> {
+    win_located(
+        r"C:\Users\me\proj",
+        r"C:\Users\me",
+        json!([{"tool_name": "Bash", "tool_input": {"command": command}}]),
+    )
+}
+
+#[test]
+fn a_cd_of_git_bash_on_windows_says_where_the_session_works() {
+    let tool = |d: &str| Some(Located::Tool(d.to_string()));
+    let cwd = Some(Located::Cwd(r"C:\Users\me\proj".into()));
+    for (command, want) in [
+        // The drive as Git Bash shows it, and as Windows does.
+        (
+            "cd /c/Users/me/wt/feat-x && cargo test",
+            tool("C:/Users/me/wt/feat-x"),
+        ),
+        ("cd /C/Users/me/wt/feat-x", tool("C:/Users/me/wt/feat-x")),
+        ("cd C:/Users/me/wt/feat-x", tool("C:/Users/me/wt/feat-x")),
+        ("cd c:/Users/me/wt/feat-x/", tool("C:/Users/me/wt/feat-x")),
+        (
+            r#"cd "C:\Users\me\wt\feat-x""#,
+            tool("C:/Users/me/wt/feat-x"),
+        ),
+        (r"cd 'C:\Users\me\wt\feat-x'", tool("C:/Users/me/wt/feat-x")),
+        (
+            r#"cd "C:\\Users\\me\\wt\\feat-x""#,
+            tool("C:/Users/me/wt/feat-x"),
+        ),
+        (
+            r"cd C:\\Users\\me\\wt\\feat-x",
+            tool("C:/Users/me/wt/feat-x"),
+        ),
+        (
+            r#"cd "/c/Users/me/wt/sub dir" && ls"#,
+            tool("C:/Users/me/wt/sub dir"),
+        ),
+        (
+            r"cd /c/Users/me/wt/sub\ dir",
+            tool("C:/Users/me/wt/sub dir"),
+        ),
+        (
+            "cd /c/Users/me/wt/feat-x/src/..",
+            tool("C:/Users/me/wt/feat-x"),
+        ),
+        (
+            r"cd 'C:\Users\me\wt\feat-x\src\..\.'",
+            tool("C:/Users/me/wt/feat-x"),
+        ),
+        ("cd /d/work", tool("D:/work")),
+        ("cd /c", tool("C:/")),
+        ("cd /c/..", tool("C:/")),
+        // Relative to the session's directory, with either slash; `~` and `cd` alone go home.
+        ("cd src", tool("C:/Users/me/proj/src")),
+        ("cd ../wt/feat-x", tool("C:/Users/me/wt/feat-x")),
+        (r"cd '..\wt\feat-x'", tool("C:/Users/me/wt/feat-x")),
+        (
+            "cd /c/Users/me/wt && cd feat-x && cd src",
+            tool("C:/Users/me/wt/feat-x/src"),
+        ),
+        ("cd ~/wt/feat-x", tool("C:/Users/me/wt/feat-x")),
+        ("cd ~", tool("C:/Users/me")),
+        ("cd", tool("C:/Users/me")),
+        // An unquoted backslash escapes the next character: bash gets `C:Usersme...`.
+        (r"cd C:\Users\me\wt\feat-x", cwd.clone()),
+        (r"cd ..\wt\feat-x", cwd.clone()),
+        // A drive without a root, Git Bash's own directories, and what the shell resolves.
+        ("cd C:", cwd.clone()),
+        ("cd C:Users", cwd.clone()),
+        ("cd /usr/bin", cwd.clone()),
+        ("cd /tmp", cwd.clone()),
+        (r"cd \Users\me", cwd.clone()),
+        ("cd -", cwd.clone()),
+        ("cd $USERPROFILE/wt", cwd.clone()),
+        ("cd \"$(git rev-parse --show-toplevel)\"", cwd.clone()),
+        ("cd /c/nowhere", cwd.clone()),
+    ] {
+        assert_eq!(win_bash(command), want, "{command}");
+    }
+}
+
+#[test]
+fn an_edited_file_on_windows_says_where_the_session_works() {
+    let tool = |d: &str| Some(Located::Tool(d.to_string()));
+    for (path, want) in [
+        (
+            r"C:\Users\me\wt\feat-x\src\a.rs",
+            tool("C:/Users/me/wt/feat-x/src"),
+        ),
+        (
+            "c:/Users/me/wt/feat-x/new.md",
+            tool("C:/Users/me/wt/feat-x"),
+        ),
+        ("/c/Users/me/wt/feat-x/a.rs", tool("C:/Users/me/wt/feat-x")),
+        (r"src\a.rs", tool("C:/Users/me/proj/src")),
+        ("../wt/feat-x/a.rs", tool("C:/Users/me/wt/feat-x")),
+        (r"C:\a.rs", tool("C:/")),
+        (
+            r"C:\nowhere\a.rs",
+            Some(Located::Cwd(r"C:\Users\me\proj".into())),
+        ),
+    ] {
+        let calls = json!([{"tool_name": "Edit", "tool_input": {"file_path": path}}]);
+        assert_eq!(
+            win_located(r"C:\Users\me\proj", r"C:\Users\me", calls),
+            want,
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn every_form_of_a_windows_directory_gives_the_same_string() {
+    // The memo and the bus compare strings: one directory must always read the same, whatever
+    // form the cwd, the home and the command use.
+    let want = Some(Located::Tool("C:/Users/me/wt/feat-x".into()));
+    for cwd in [
+        r"C:\Users\me\proj",
+        r"c:\Users\me\proj\",
+        "C:/Users/me/proj",
+        "c:/Users/me/proj/",
+    ] {
+        for home in [r"C:\Users\me", "c:/Users/me", "/c/Users/me"] {
+            for command in [
+                r#"cd "C:\Users\me\wt\feat-x""#,
+                "cd c:/Users/me/wt/feat-x",
+                "cd /c/Users/me/wt/feat-x",
+                "cd ../wt/feat-x",
+                "cd ~/wt/feat-x",
+            ] {
+                let calls = json!([{"tool_name": "Bash", "tool_input": {"command": command}}]);
+                assert_eq!(
+                    win_located(cwd, home, calls),
+                    want,
+                    "{cwd} {home} {command}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_single_letter_directory_is_a_drive_only_on_windows() {
+    let is_dir = |d: &str| ["/c", "/c/x", "/w/repo"].contains(&d);
+    let tool = |d: &str| Some(Located::Tool(d.to_string()));
+    for (command, want) in [("cd /c/x", tool("/c/x")), ("cd /c", tool("/c"))] {
+        assert_eq!(
+            working_dir(&bash(command), Some("/home/u"), &is_dir),
+            want,
+            "{command}"
+        );
+    }
+}
