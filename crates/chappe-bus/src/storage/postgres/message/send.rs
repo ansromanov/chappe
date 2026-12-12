@@ -286,6 +286,15 @@ pub(super) fn dm_messages(c: &mut Client, handle: &str, limit: usize) -> Result<
     )
 }
 
+pub(super) fn session_messages(c: &mut Client, handle: &str, limit: usize) -> Result<Vec<Message>> {
+    messages_where(
+        c,
+        "sender = $1 OR (sender = 'owner' AND to_handle = $1)",
+        &[&handle],
+        limit,
+    )
+}
+
 pub(super) fn thread_root(c: &mut Client, id: i64) -> Result<Option<i64>> {
     c.query_opt(
         "SELECT COALESCE(reply_to, id) FROM messages WHERE id = $1",

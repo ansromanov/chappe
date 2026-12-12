@@ -99,19 +99,6 @@ fn sender_label(sender: &str) -> String {
     }
 }
 
-/// The session's name as the tool shows it, with the handle next to it in
-/// small type; the handle alone when the session has no name.
-fn session_label(handle: &str, name: Option<&str>) -> String {
-    match name {
-        Some(name) => format!(
-            r#"{} <span class="handle">{}</span>"#,
-            escape(name),
-            escape(handle)
-        ),
-        None => escape(handle),
-    }
-}
-
 /// The letter in a sender's round avatar.
 fn initial(sender: &str) -> String {
     let name = if sender == OWNER { "o" } else { sender };
@@ -294,7 +281,13 @@ fn quote(text: &str) -> String {
 /// One message of the feed. `follows` drops the header of a message that
 /// continues the previous one; `parent` is the ask this message answers when
 /// that ask is on the same page, and then the answer sits under it with a quote.
-fn message_html(m: &Message, now: i64, follows: bool, parent: Option<&Message>) -> String {
+fn message_html(
+    m: &Message,
+    senders: &Senders,
+    now: i64,
+    follows: bool,
+    parent: Option<&Message>,
+) -> String {
     // The id is a link to the message itself: the address of the topic and
     // the anchor of the message. A message that follows another has no
     // header, so its id sits in the margin.
@@ -333,11 +326,7 @@ fn message_html(m: &Message, now: i64, follows: bool, parent: Option<&Message>) 
         link = link,
         av = avatar_class(&m.sender),
         ini = escape(&initial(m.sender_name.as_deref().unwrap_or(&m.sender))),
-        who = if m.sender == OWNER || m.sender == FORGE {
-            sender_label(&m.sender)
-        } else {
-            session_label(&m.sender, m.sender_name.as_deref())
-        },
+        who = sender_html(m, senders, now),
         badge = kind_badge(m),
         to = target_label(m),
         iso = iso_utc(m.created_at),
@@ -375,6 +364,11 @@ fn message_text(m: &Message) -> String {
 /// answer is shown right under the ask it answers, not where it came in time,
 /// so that a question and its answer are read together.
 pub fn messages_fragment(messages: &[Message], now: i64) -> String {
+    messages_fragment_with(messages, &Senders::new(), now)
+}
+
+/// The feed, with the registered sessions among the senders labelled from the registry.
+pub fn messages_fragment_with(messages: &[Message], senders: &Senders, now: i64) -> String {
     if messages.is_empty() {
         return r#"<p class="empty">Nothing here yet. Write the first message.</p>"#.to_string();
     }
@@ -401,9 +395,9 @@ pub fn messages_fragment(messages: &[Message], now: i64) -> String {
                     && p.target == m.target
                     && m.created_at - p.created_at < 300
             });
-        out.push_str(&message_html(m, now, follows, None));
+        out.push_str(&message_html(m, senders, now, follows, None));
         for a in messages.iter().filter(|a| a.answers == Some(m.id)) {
-            out.push_str(&message_html(a, now, false, Some(m)));
+            out.push_str(&message_html(a, senders, now, false, Some(m)));
         }
         prev = Some(m);
     }
@@ -444,7 +438,7 @@ fn people_list(out: &mut String, sessions: &[&Session], now: i64) {
         let who = format!(
             r#"<a href="/s/{}">{}</a>"#,
             path_escape(&s.handle),
-            session_label(&s.handle, s.name.as_deref())
+            session_html(s, now)
         );
         let _ = write!(
             out,
@@ -567,7 +561,7 @@ pub fn board_fragment_with(
                 out,
                 r#"<tr class="{class}"><td>{who}</td><td>{roles}</td><td>{agent}</td><td>{issue}</td><td>{branch}</td><td>{state}</td><td>{ago}</td><td>{doing}</td></tr>"#,
                 class = state.as_str(),
-                who = session_label(&s.handle, s.name.as_deref()),
+                who = session_html(s, now),
                 roles = escape(&s.roles.join(", ")),
                 agent = escape(&s.agent()),
                 issue = issue_cell(s, claims),
@@ -712,7 +706,7 @@ pub fn topic_page(
     project: &str,
     topic: &TopicInfo,
     messages: &[Message],
-    people: &[Session],
+    sessions: &[Session],
     paused: Option<i64>,
     now: i64,
 ) -> String {
@@ -730,8 +724,8 @@ pub fn topic_page(
         project_e = escape(project),
         topic_e = escape(&topic.name),
         about = escape(topic.about.as_deref().unwrap_or("")),
-        feed = messages_fragment(messages, now),
-        people = people_fragment(people, now, nav.quiet_after_secs),
+        feed = messages_fragment_with(messages, &senders(sessions), now),
+        people = people_fragment(&people_of(sessions, project), now, nav.quiet_after_secs),
         paused = paused.map_or(String::new(), |n| format!(
             r#"<p class="paused" role="status">Paused: {n} messages of agents in a row without you. Agents cannot write here until you do; write anything to lift it.</p>"#
         )),
@@ -752,8 +746,10 @@ pub fn topic_page(
 
 mod hosts;
 mod pages;
+mod session;
 pub use hosts::*;
 pub use pages::*;
+pub use session::*;
 
 #[cfg(test)]
 #[path = "html_test.rs"]

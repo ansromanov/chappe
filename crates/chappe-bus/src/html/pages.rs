@@ -1,68 +1,7 @@
-//! The pages of the owner that are not the feed of a topic: a session, a thread, the
-//! notifications and the refusal page.
+//! The pages of the owner that are not the feed of a topic: a thread, the notifications and
+//! the refusal page. The page of a session is in `session.rs`.
 
 use super::*;
-
-/// What became of the wish to wake a session, in words for the owner.
-fn wake_note(outcome: &str) -> Option<&'static str> {
-    Some(match outcome {
-        "not_needed" => "Sent. The session is working and reads it at its next step.",
-        "requested" => "Sent. The session is idle: its machine was asked to wake it.",
-        "waiter" => "Sent. The session is waiting and gets it now.",
-        "pending" => "Sent. A wake is already on its way and will carry this message too.",
-        "limit" => {
-            "Sent, but the session was woken twice this hour already: it reads it when it next works."
-        }
-        "no_host" => {
-            "Sent, but no host daemon answers on its machine: it reads it when it next works."
-        }
-        _ => return None,
-    })
-}
-
-/// The conversation of the owner with one session, and a composer for free text to it.
-pub fn dm_page(
-    nav: &Nav,
-    session: &Session,
-    messages: &[Message],
-    woke: Option<&str>,
-    now: i64,
-) -> String {
-    let h = path_escape(&session.handle);
-    let note = woke.and_then(wake_note).map_or(String::new(), |t| {
-        format!(r#"<p class="paused" role="status">{t}</p>"#)
-    });
-    let main = format!(
-        r##"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><span class="crumb">{project}</span><h1>{handle}</h1><span class="about">{state} · {agent} · {roles}</span></div></header>
-<div class="cols">
-<section class="chat">{note}
-<div id="messages" class="feed">{feed}</div>
-{composer}
-</section>
-</div>"##,
-        project = escape(&session.project),
-        handle = escape(&session.handle),
-        state = session.state(now).as_str(),
-        agent = escape(&session.agent()),
-        roles = escape(&session.roles.join(", ")),
-        feed = messages_fragment(messages, now),
-        composer = if session.steward || session.ended(now) {
-            r#"<p class="paused" role="status">This session cannot read messages: it has ended or it is a bot.</p>"#.to_string()
-        } else {
-            format!(
-                r#"<form class="composer" method="post" action="/s/{h}/post"><textarea name="text" rows="1" maxlength="{MAX_TEXT_CHARS}" placeholder="Write to {handle}" required></textarea><button type="submit">Send</button></form>"#,
-                handle = escape(&session.handle)
-            )
-        },
-    );
-    shell(
-        &format!("{} — chappe-bus", session.handle),
-        nav,
-        None,
-        "",
-        &main,
-    )
-}
 
 /// A thread: the first message, the replies of the owner, a composer while it is open, and
 /// the buttons that change its state.
@@ -70,6 +9,7 @@ pub fn thread_page(
     nav: &Nav,
     thread: &crate::messaging::Thread,
     approval: Option<&crate::messaging::Approval>,
+    senders: &Senders,
     now: i64,
 ) -> String {
     use crate::messaging::ThreadState;
@@ -111,7 +51,7 @@ pub fn thread_page(
         project = escape(&thread.root.project),
         topic = escape(&thread.root.topic),
         state = thread.state.as_str(),
-        feed = messages_fragment(&all, now),
+        feed = messages_fragment_with(&all, senders, now),
     );
     shell(&format!("Thread #{id} — chappe-bus"), nav, None, "", &main)
 }

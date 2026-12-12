@@ -15,7 +15,7 @@ use crate::chat::NewMessage;
 use crate::html;
 use crate::message::{GENERAL, Kind, OWNER};
 use crate::messaging::SendError;
-use crate::registry::{Filter, Session};
+use crate::registry::Filter;
 use crate::store::{StoreError, now};
 use crate::web::{Shared, server_error};
 
@@ -57,18 +57,6 @@ fn topic_url(project: &str, topic: &str) -> String {
         html::path_escape(project),
         html::path_escape(topic)
     )
-}
-
-/// Sessions to show next to a project: its own, or all of them for `all`.
-fn people_of(sessions: Vec<Session>, project: &str) -> Vec<Session> {
-    if project == "all" {
-        sessions
-    } else {
-        sessions
-            .into_iter()
-            .filter(|s| s.project == project)
-            .collect()
-    }
 }
 
 async fn board_page(State(state): State<Shared>) -> Response {
@@ -198,14 +186,14 @@ async fn topic_page(
         Ok(sessions) => sessions,
         Err(e) => return server_error(e),
     };
-    let people = people_of(sessions, &project);
+    // One read of the registry labels the senders of the feed and lists the people.
     let paused = state
         .store
         .agent_run(&project, &topic)
         .ok()
         .filter(|n| *n >= crate::messaging::MAX_AGENT_RUN);
     Html(html::topic_page(
-        &nav, &project, &info, &messages, &people, paused, now,
+        &nav, &project, &info, &messages, &sessions, paused, now,
     ))
     .into_response()
 }
@@ -215,7 +203,7 @@ struct DmQuery {
     woke: Option<String>,
 }
 
-/// The conversation of the owner with one session.
+/// The card of one session, its recent messages and a composer to write to it.
 async fn session_page(
     State(state): State<Shared>,
     Path(handle): Path<String>,
@@ -231,11 +219,16 @@ async fn session_page(
         Ok(nav) => nav,
         Err(e) => return server_error(e),
     };
-    match state.store.dm_messages(&handle, PAGE_MESSAGES) {
+    let claims = match state.store.claims() {
+        Ok(c) => c,
+        Err(e) => return server_error(e),
+    };
+    match state.store.session_messages(&handle, PAGE_MESSAGES) {
         Ok(messages) => Html(html::dm_page(
             &nav,
             &session,
             &messages,
+            &claims,
             q.woke.as_deref(),
             now,
         ))
@@ -284,7 +277,18 @@ async fn thread_page(State(state): State<Shared>, Path(id): Path<i64>) -> Respon
         Ok(a) => a,
         Err(e) => return server_error(e),
     };
-    Html(html::thread_page(&nav, &thread, approval.as_ref(), now)).into_response()
+    let senders = match state.store.sessions(Filter::default(), now) {
+        Ok(sessions) => html::senders(&sessions),
+        Err(e) => return server_error(e),
+    };
+    Html(html::thread_page(
+        &nav,
+        &thread,
+        approval.as_ref(),
+        &senders,
+        now,
+    ))
+    .into_response()
 }
 
 /// Free text of the owner to the author of the first message of a thread.
@@ -445,8 +449,18 @@ async fn messages(
             if let Err(e) = state.store.mark_read(&project, &topic) {
                 eprintln!("chappe-bus: marking {project}/{topic} read: {e}");
             }
-            match state.store.recent_messages(&project, &topic, PAGE_MESSAGES) {
-                Ok(messages) => Html(html::messages_fragment(&messages, now())).into_response(),
+            let now = now();
+            let messages = match state.store.recent_messages(&project, &topic, PAGE_MESSAGES) {
+                Ok(messages) => messages,
+                Err(e) => return server_error(e),
+            };
+            match state.store.sessions(Filter::default(), now) {
+                Ok(sessions) => Html(html::messages_fragment_with(
+                    &messages,
+                    &html::senders(&sessions),
+                    now,
+                ))
+                .into_response(),
                 Err(e) => server_error(e),
             }
         }
@@ -460,7 +474,7 @@ async fn people(State(state): State<Shared>, Path(project): Path<String>) -> Res
     let now = now();
     match state.store.sessions(Filter::default(), now) {
         Ok(sessions) => Html(html::people_fragment(
-            &people_of(sessions, &project),
+            &html::people_of(&sessions, &project),
             now,
             state.store.quiet_after_secs(),
         ))

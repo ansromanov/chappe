@@ -157,6 +157,7 @@ through_atomic! {
     sent_counts(since: i64) -> Vec<crate::storage::SentCounts>;
     rejection_counts(since: i64) -> Vec<(String, i64)>;
     dm_messages(handle: &str, limit: usize) -> Vec<crate::chat::Message>;
+    session_messages(handle: &str, limit: usize) -> Vec<crate::chat::Message>;
     thread_root(id: i64) -> Option<i64>;
     thread_state(root: i64) -> crate::messaging::ThreadState;
     thread_messages(root: i64, limit: usize) -> Vec<crate::chat::Message>;

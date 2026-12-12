@@ -671,6 +671,10 @@ on_both! {
             let handle = handle.to_owned();
             self.on(move |c| send::dm_messages(c, &handle, limit))
         }
+        fn session_messages(&self, handle: &str, limit: usize) -> Result<Vec<Message>> {
+            let handle = handle.to_owned();
+            self.on(move |c| send::session_messages(c, &handle, limit))
+        }
         fn thread_root(&self, id: i64) -> Result<Option<i64>> {
             self.on(move |c| send::thread_root(c, id))
         }
