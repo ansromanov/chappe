@@ -377,7 +377,11 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
     }
     expire_wakes_in(tx, now)?;
     approvals::expire_approvals(tx, now)?;
-    let swept = steward::offer::sweep_offers_in(tx, now)?;
+    // A dry run sends nothing, not even the owner's copy of an overdue offer.
+    let swept = match o.dry_run {
+        true => vec![],
+        false => steward::offer::sweep_offers_in(tx, now)?,
+    };
     let facts = route_facts(tx, kind, &me, &fields, now)?;
     let mut route = decide_route(kind, &me, &fields, &facts, now)?;
     // What the owner gets of an offer nobody takes: the text without the developers' lines.

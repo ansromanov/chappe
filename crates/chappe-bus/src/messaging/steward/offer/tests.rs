@@ -686,3 +686,30 @@ fn an_offer_nobody_swept_for_days_still_reaches_the_owner_once() {
         "{owner:?}"
     );
 }
+
+#[test]
+fn a_dry_run_gives_no_offer_to_the_owner() {
+    let s = store();
+    let steward = on(&s, &bot(), "steward", None, T0);
+    on(&s, &agent("host-a", "claude"), "dev", None, T0);
+    let offer = |pull: &str, dry_run: bool, at: i64| {
+        let o = Outgoing {
+            pull: Some(pull.into()),
+            dry_run,
+            ..notice(&steward, "branch:demo/feat/x", "checks-red")
+        };
+        s.send(&bot(), o, at).unwrap()
+    };
+    offer("acme/app#1", false, T0);
+    // Overdue now; a dry run checks and sends nothing, not even the owner's copy.
+    let dry = offer("acme/app#2", true, T0 + DEADLINE_SECS + 1);
+    assert!(dry.dry_run && dry.swept.is_empty(), "{:?}", dry.swept);
+    assert!(to_owner(&s).is_empty());
+    // The next real check gives it to the owner, once.
+    assert_eq!(
+        s.sweep_offers(T0 + DEADLINE_SECS + 2).unwrap(),
+        ["msg:demo/general"]
+    );
+    assert!(s.sweep_offers(T0 + DEADLINE_SECS + 3).unwrap().is_empty());
+    assert_eq!(to_owner(&s).len(), 1);
+}
