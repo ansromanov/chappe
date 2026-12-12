@@ -1,9 +1,11 @@
-//! The Hosts view (ADR 0005): one row per machine known from the tokens, with its host
+//! The Hosts view (ADR 0005): one row per machine known from the tokens (and per expected
+//! machine that never joined), with its host
 //! daemon, the health of each harness and the connected sessions. Read the facts, decide
 //! with the pure [`health::host_health`] and [`actions::summary`], show: the page in
 //! `html/hosts.rs`, the JSON at `GET /hosts.json`.
 
 pub mod actions;
+pub mod expected;
 pub mod health;
 pub mod report;
 
@@ -14,6 +16,7 @@ use serde::Serialize;
 use crate::registry::Filter;
 use crate::store::{Result, Store};
 use actions::{Summary, summary};
+use expected::with_expected;
 use health::{HostRow, MachineFacts, host_health};
 use report::HostReport;
 
@@ -80,11 +83,12 @@ impl Store {
 
     /// The Hosts view at `now`.
     pub fn hosts(&self, now: i64) -> Result<HostsView> {
-        let hosts: Vec<HostRow> = self
+        let known = self
             .machine_facts(now)?
             .iter()
             .map(|f| host_health(f, now))
             .collect();
+        let hosts = with_expected(known, self.expected_machines());
         Ok(HostsView {
             now,
             summary: summary(&hosts),

@@ -20,6 +20,9 @@ config:
   # Tools whose tokens may register a steward, a bot that follows pull requests, for
   # example [lineworker]. Empty: nobody can.
   stewardTools: []
+  # Machines you expect (lower-case names as in the token keys, for example [host-a, host-b]).
+  # One with no token and no signal shows on the Hosts page as never joined. Empty: none.
+  expectedMachines: []
   # More environment variables for the service (a list of `name` and `value`).
   extraEnv: []
 

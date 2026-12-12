@@ -42,9 +42,10 @@ fn report(binaries: &[(&str, Option<bool>)], checks: Vec<Check>) -> HostReport {
 
 /// Three machines: `host-a`, whose daemon went quiet and whose hooks are not on the PATH of a
 /// service; `mac`, online, whose daemon does not find `codex`; `lab`, with a token and nothing
-/// else.
+/// else. `host-b` is expected and has never joined.
 pub(crate) fn hosts_fixture(s: Store) -> Store {
-    let s = fixture(s);
+    let mut s = fixture(s);
+    s.set_expected_machines(&["host-b".to_string(), "lab".to_string()]);
     let names = [
         "host-a.claude",
         "host-a.host",

@@ -1,5 +1,6 @@
 use super::*;
 use crate::hosts::actions::summary;
+use crate::hosts::expected::with_expected;
 use crate::hosts::health::{MachineFacts, host_health};
 use crate::hosts::report::{Check, HostReport, ToolReport};
 
@@ -108,4 +109,32 @@ fn a_harness_shows_its_state_and_its_notes_quietly() {
         html.contains("1 machine ok · 0 need action"),
         "not used is not an action"
     );
+}
+
+#[test]
+fn an_expected_machine_that_never_joined_is_a_row_and_an_action() {
+    let hosts = with_expected(
+        vec![host_health(&facts("host-a"), NOW)],
+        &["host-a".to_string(), "host-<b>".to_string()],
+    );
+    let view = HostsView {
+        now: NOW,
+        summary: summary(&hosts),
+        hosts,
+    };
+    let html = hosts_page(&Nav::from(vec![]), &view);
+    for text in [
+        "1 machine ok · 1 need action",
+        r#"<span class="health h-broken">○ never joined</span>"#,
+        "<li><b>host-&lt;b&gt;</b> → never joined: install chappe-host and issue a token for this machine</li>",
+        r#"<p class="about">Host daemon: never joined, no token and no signal yet</p>"#,
+    ] {
+        assert!(html.contains(text), "{text}: {html}");
+    }
+    assert_eq!(
+        html.matches(r#"<section class="host">"#).count(),
+        2,
+        "{html}"
+    );
+    assert!(!html.contains("● broken"), "its badge says never joined");
 }

@@ -31,6 +31,9 @@ pub struct Config {
     /// session without a signal behind "Show inactive" (`CHAPPE_QUIET_DAYS`), in seconds.
     /// Unset, zero or not a whole number: seven days.
     pub quiet_after_secs: i64,
+    /// Machines the operator expects (`CHAPPE_EXPECTED_MACHINES=host-a,host-b`): one with no
+    /// token and no signal is listed on the Hosts page as never joined. Empty: none.
+    pub expected_machines: Vec<String>,
 }
 
 impl Config {
@@ -61,6 +64,9 @@ impl Config {
                 ),
             },
             quiet_after_secs: quiet_after_secs(get("CHAPPE_QUIET_DAYS").as_deref()),
+            expected_machines: parse_machines(
+                &get("CHAPPE_EXPECTED_MACHINES").unwrap_or_default(),
+            )?,
         })
     }
 }
@@ -168,6 +174,24 @@ fn parse_tools(list: &str) -> Result<Vec<String>, String> {
         }
     }
     Ok(tools)
+}
+
+/// `host-a,host-b`: machine names as in the token file names (`<machine>.<tool>`), in lower
+/// case; listed twice counts once.
+fn parse_machines(list: &str) -> Result<Vec<String>, String> {
+    let mut machines: Vec<String> = Vec::new();
+    for name in list.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        let name = name.to_ascii_lowercase();
+        if crate::auth::parse_name(&format!("{name}.t")).is_none() {
+            return Err(format!(
+                "CHAPPE_EXPECTED_MACHINES: bad machine name {name:?}"
+            ));
+        }
+        if !machines.contains(&name) {
+            machines.push(name);
+        }
+    }
+    Ok(machines)
 }
 
 /// `all,demo`; `all` is always present.
@@ -307,6 +331,19 @@ mod tests {
         for bad in ["Line Worker", "a.b", "host"] {
             let c = Config::from_lookup(|k| (k == "CHAPPE_STEWARD_TOOLS").then(|| bad.to_string()));
             assert!(c.is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn expected_machines_are_machine_names_and_off_by_default() {
+        assert!(config(&[]).unwrap().expected_machines.is_empty());
+        let c = config(&[("CHAPPE_EXPECTED_MACHINES", " host-a, Host-B ,,host-a ")]).unwrap();
+        assert_eq!(c.expected_machines, ["host-a", "host-b"]);
+        for bad in ["host a", "a.b", "-a", "host-a,/x"] {
+            let c =
+                Config::from_lookup(|k| (k == "CHAPPE_EXPECTED_MACHINES").then(|| bad.to_string()));
+            let err = c.err().unwrap_or_default();
+            assert!(err.contains("CHAPPE_EXPECTED_MACHINES"), "{bad}: {err}");
         }
     }
 

@@ -58,6 +58,8 @@ pub struct Store {
     metrics: std::sync::Arc<crate::metrics::Metrics>,
     /// How long without a message makes a project quiet on the page (`CHAPPE_QUIET_DAYS`).
     quiet_after_secs: i64,
+    /// Machines the Hosts page lists even when none has joined (`CHAPPE_EXPECTED_MACHINES`).
+    expected_machines: Vec<String>,
 }
 
 pub fn now() -> i64 {
@@ -91,6 +93,7 @@ impl Store {
             steward_tools: Vec::new(),
             metrics: std::sync::Arc::new(crate::metrics::Metrics::new()),
             quiet_after_secs: crate::nav_view::DEFAULT_QUIET_AFTER_SECS,
+            expected_machines: Vec::new(),
         }
     }
 
@@ -119,6 +122,15 @@ impl Store {
     /// Sets how long without a message makes a project quiet, and a session inactive, on the page.
     pub fn set_quiet_after(&mut self, secs: i64) {
         self.quiet_after_secs = secs;
+    }
+
+    /// Sets the machines the Hosts page lists as never joined when nothing is known of them.
+    pub fn set_expected_machines(&mut self, machines: &[String]) {
+        self.expected_machines = machines.to_vec();
+    }
+
+    pub fn expected_machines(&self) -> &[String] {
+        &self.expected_machines
     }
 
     pub fn quiet_after_secs(&self) -> i64 {

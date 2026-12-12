@@ -60,9 +60,17 @@ health.
 
 ## A machine that never joined
 
-The page knows machines only from their tokens and signals. A machine with no token and no signal
-(for example a laptop that was never set up) is not listed: it cannot be told apart from a machine
-that does not exist.
+The page knows machines from their tokens and signals. A machine with no token and no signal (for
+example a laptop that was never set up) cannot be told apart from a machine that does not exist,
+so it is listed only when you name it: set `CHAPPE_EXPECTED_MACHINES=host-a,host-b` (see
+[Configuration](configuration.md); the Helm chart has `config.expectedMachines`).
+
+A named machine that has no token and no signal gets a row with the badge `○ never joined`, health
+`broken`, and the action "never joined: install chappe-host and issue a token for this machine". It
+counts as needing action in the summary and is in `GET /hosts.json` with `"never_joined": true`
+(`false` on every other row), no harnesses and no checks. Once a token or a signal exists, the
+machine has its normal row. A machine that is known but not listed is not affected, and with the
+variable unset nothing changes.
 
 ## The same as JSON
 
@@ -93,11 +101,13 @@ that does not exist.
       "last_wake": {"at": 1800252800, "result": "pending", "note": null},
       "sessions": [{"handle": "audio-7607", "name": null, "project": "demo", "branch": null,
                     "state": "idle", "last_signal": 1800252900}]
-    }]
+    }],
+    "never_joined": false
   }]
 }
 ```
 
+Every row has `never_joined`: `true` only for an expected machine with no token and no signal.
 Times are Unix seconds. `health` is `ok`, `unknown`, `degraded` or `broken`; a harness's `state` is
 `ok`, `not_used` or `broken`; an action's `subject` is `host daemon`, a tool or a check's name;
 `daemon.status` is `online`, `stale`, `never` or `none`; a session's `state` is `active`, `idle`,

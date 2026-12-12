@@ -73,6 +73,10 @@ spec:
             - name: CHAPPE_STEWARD_TOOLS
               value: {{ join "," .Values.config.stewardTools | quote }}
             {{- end }}
+            {{- if .Values.config.expectedMachines }}
+            - name: CHAPPE_EXPECTED_MACHINES
+              value: {{ join "," .Values.config.expectedMachines | quote }}
+            {{- end }}
             {{- if .Values.config.forgeUrl }}
             - name: CHAPPE_FORGE_URL
               value: {{ .Values.config.forgeUrl | quote }}

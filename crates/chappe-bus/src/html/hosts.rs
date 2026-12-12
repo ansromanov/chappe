@@ -54,6 +54,9 @@ fn list<'a>(out: &mut String, class: &str, items: impl IntoIterator<Item = &'a S
 }
 
 fn daemon_line(h: &HostRow, now: i64) -> String {
+    if h.never_joined {
+        return "Host daemon: never joined, no token and no signal yet".into();
+    }
     let d = &h.daemon;
     let status = match d.status {
         DaemonStatus::Online => format!("online, asked for work {}", ago(now, d.last_poll)),
@@ -127,7 +130,11 @@ fn host_html(out: &mut String, h: &HostRow, now: i64) {
         out,
         r#"<section class="host"><h2>{machine} {badge}</h2><p class="about">{daemon}</p>"#,
         machine = escape(&h.machine),
-        badge = health_badge(h.health),
+        badge = if h.never_joined {
+            r#"<span class="health h-broken">○ never joined</span>"#
+        } else {
+            health_badge(h.health)
+        },
         daemon = daemon_line(h, now),
     );
     list(out, "actions", h.actions.iter().map(|a| &a.text));
@@ -185,7 +192,7 @@ fn summary_html(out: &mut String, s: &Summary) {
     out.push_str("</section>");
 }
 
-/// The summary, then the machines known from the tokens, worst first, then by name.
+/// The summary, then the machines known from the tokens or expected, worst first, then by name.
 pub fn hosts_page(nav: &Nav, view: &HostsView) -> String {
     let mut hosts: Vec<&HostRow> = view.hosts.iter().collect();
     hosts.sort_by(|a, b| b.health.cmp(&a.health).then(a.machine.cmp(&b.machine)));
@@ -198,7 +205,7 @@ pub fn hosts_page(nav: &Nav, view: &HostsView) -> String {
         host_html(&mut body, h, view.now);
     }
     let main = format!(
-        r#"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><h1>Hosts</h1><span class="about">machines with a token or a signal (one that never joined is not listed), their host daemons and harnesses; the same as JSON at <a href="/hosts.json">/hosts.json</a></span></div></header>
+        r#"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><h1>Hosts</h1><span class="about">machines with a token or a signal, and the expected ones that never joined, their host daemons and harnesses; the same as JSON at <a href="/hosts.json">/hosts.json</a></span></div></header>
 <div class="scroll">{body}</div>"#
     );
     shell("Hosts — chappe-bus", nav, None, "", &main)
