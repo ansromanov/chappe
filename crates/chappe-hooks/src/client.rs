@@ -181,6 +181,9 @@ pub(crate) struct InboxBody<'a> {
     /// The tool's current name for the session, so that a rename reaches the page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) name: Option<&'a str>,
+    /// The project of the repository the session moved into.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) project: Option<&'a str>,
     /// Where the session is now, for the board to find its issue.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) worktree: Option<&'a str>,

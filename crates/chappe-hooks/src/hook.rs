@@ -196,9 +196,11 @@ fn start(
             let handle = registered.handle;
             env.remember_handle(session_id, &handle);
             // Registered where it starts: what the hook sent before no longer stands.
-            if let Some(path) = memo_path(env, session_id) {
-                let _ = std::fs::remove_file(path);
-            }
+            let memo = Memo {
+                project: Some(project.to_string()),
+                ..Memo::default()
+            };
+            write_memo(env, session_id, &Memo::default(), &memo);
             let briefing = registered
                 .briefing
                 .map_or(String::new(), |b| format!("\n{b}"));
@@ -384,7 +386,12 @@ fn inbox(
         .as_deref()
         .filter(|d| is_due || old.dir.as_deref() != Some(*d))
         .and_then(git_place);
-    let (ask, send) = workdir::decide(&old, place.as_ref(), is_due);
+    // The project follows the session into a repository below the root, by the root's rules.
+    let project = dir
+        .as_deref()
+        .filter(|_| place.is_some())
+        .and_then(|d| followed_project(env, d));
+    let (ask, send, project) = workdir::decide(&old, place.as_ref(), project.as_deref(), is_due);
     let mut memo = Memo {
         cwd: cwd.map(str::to_string).or_else(|| old.cwd.clone()),
         dir: dir.or_else(|| old.dir.clone()),
@@ -400,20 +407,24 @@ fn inbox(
         let root = git_toplevel(cwd).unwrap_or_else(|| cwd.to_string());
         crate::activity::locate(a, &root, git_remote(&root).as_deref());
     }
-    match client.post_json(
-        "/v1/inbox",
-        &InboxBody {
-            handle: &handle,
-            name: name.as_deref(),
-            worktree: send.map(|p| p.worktree.as_str()),
-            branch: send.and_then(|p| p.branch.as_deref()),
-            activity: activity.as_ref(),
-        },
-    ) {
+    let mut body = InboxBody {
+        handle: &handle,
+        name: name.as_deref(),
+        project,
+        worktree: send.map(|p| p.worktree.as_str()),
+        branch: send.and_then(|p| p.branch.as_deref()),
+        activity: activity.as_ref(),
+    };
+    let (reply, refused) = post_inbox(client, &mut body);
+    memo.project_refused |= refused;
+    match reply {
         Reply::Ok(reply) => {
             if let Some(p) = send {
                 memo.worktree = Some(p.worktree.clone());
                 memo.branch.clone_from(&p.branch);
+            }
+            if let Some(p) = body.project {
+                memo.project = Some(p.to_string());
             }
             write_memo(env, session_id, &old, &memo);
             let answer = serde_json::from_str::<InboxAnswer>(&reply).ok()?;
@@ -426,6 +437,31 @@ fn inbox(
             None
         }
     }
+}
+
+/// Asks the inbox. A service older than the field `project` refuses it (`422`): it is asked
+/// again without the field, and the answer says so, for the hook to stop sending it.
+fn post_inbox(client: &Client, body: &mut InboxBody<'_>) -> (Reply, bool) {
+    let reply = client.post_json("/v1/inbox", &*body);
+    let refused =
+        matches!(&reply, Reply::Refused { status: 422, reason } if reason.contains("project"));
+    if body.project.is_none() || !refused {
+        return (reply, false);
+    }
+    body.project = None;
+    (client.post_json("/v1/inbox", &*body), true)
+}
+
+/// The project the rules of the root give a session working in `dir`, when that is a
+/// checkout with an `origin` below `CHAPPE_PROJECTS_ROOT` and no `CHAPPE_PROJECT` is set
+/// (see [`crate::project::followed`]).
+fn followed_project(env: &Env, dir: &str) -> Option<String> {
+    let root = env.get("CHAPPE_PROJECTS_ROOT")?;
+    let explicit = env.get("CHAPPE_PROJECT").is_some();
+    let below = (!explicit).then(|| project_below_root(root, dir)).flatten();
+    let repo = below.as_ref().and_then(|_| repo_below(root, dir));
+    let map = env.get("CHAPPE_PROJECT_MAP").unwrap_or("");
+    crate::project::followed(explicit, below.as_deref(), repo.as_deref(), map)
 }
 
 /// The worktree that holds `dir` and its branch; none outside a repository.
@@ -482,6 +518,10 @@ fn due(env: &Env, session_id: &str) -> bool {
 
 #[path = "hook/antigravity.rs"]
 mod antigravity;
+
+#[cfg(test)]
+#[path = "hook/inbox_test.rs"]
+mod inbox_test;
 
 #[cfg(test)]
 mod tests {

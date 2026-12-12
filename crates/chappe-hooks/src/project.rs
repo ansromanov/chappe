@@ -83,5 +83,21 @@ pub(crate) fn choose(dir: &str, repo: Option<&str>, map: &str) -> Choice {
     }
 }
 
+/// The project a session moves to when it works in a checkout below the root: the one
+/// [`choose`] gives the directory `dir` below the root and the repository `repo` of the
+/// checkout's `origin`. None for an `explicit` project (`CHAPPE_PROJECT`), outside the root
+/// (`dir` none) or in a checkout without an origin: the session stays where it is.
+pub(crate) fn followed(
+    explicit: bool,
+    dir: Option<&str>,
+    repo: Option<&str>,
+    map: &str,
+) -> Option<String> {
+    if explicit {
+        return None;
+    }
+    Some(choose(dir?, Some(repo?), map).project)
+}
+
 #[cfg(test)]
 mod tests;

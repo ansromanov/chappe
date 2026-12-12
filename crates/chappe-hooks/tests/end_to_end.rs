@@ -1328,3 +1328,101 @@ fn a_session_that_moves_to_a_worktree_is_found_on_its_branch() {
     );
     assert!(on("feat/x"));
 }
+
+/// A projects root with a directory `parent` that is not a checkout and holds the checkouts
+/// `repo` and `other`, each with an `origin` named after it; none when git is not there.
+#[cfg(unix)]
+fn root_with_repositories(name: &str) -> Option<(String, String)> {
+    let root = std::env::temp_dir().join(format!("chappe-e2e-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let parent = root.join("parent");
+    for repo in ["repo", "other"] {
+        let dir = parent.join(repo);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(["-c", "init.defaultBranch=main", "-C"])
+                .arg(&dir)
+                .args(args)
+                .output()
+                .is_ok_and(|o| o.status.success())
+        };
+        let origin = format!("https://forge.example/owner/{repo}.git");
+        if !git(&["init", "-q"])
+            || !git(&["commit", "-q", "--allow-empty", "-m", "x"])
+            || !git(&["remote", "add", "origin", &origin])
+        {
+            return None;
+        }
+    }
+    let s = |p: &std::path::Path| p.display().to_string();
+    Some((s(&root), s(&parent)))
+}
+
+// The working directory is inferred from POSIX paths only (a Windows path is not followed).
+#[cfg(unix)]
+#[test]
+fn a_session_that_moves_into_a_repository_is_found_in_its_project() {
+    let Some((root, parent)) = root_with_repositories("project") else {
+        eprintln!("git is not available: skipped");
+        return;
+    };
+    let bus = Bus::start();
+    let session = |state: &str, id: &str, extra: &[(&str, &str)]| {
+        let mut env = in_session(bus.env(Some(DEVBOX)), state, id);
+        env.vars.insert("CHAPPE_PROJECTS_ROOT".into(), root.clone());
+        for (k, v) in extra {
+            env.vars.insert((*k).into(), (*v).into());
+        }
+        env
+    };
+    let event = |env: &Env, id: &str, name: &str, calls: serde_json::Value| {
+        let payload = serde_json::json!({
+            "session_id": id, "cwd": parent, "hook_event_name": name, "tool_calls": calls
+        });
+        let out = hook(env, name, &payload.to_string());
+        assert_eq!(out.code, 0, "{}", out.err);
+    };
+    let cd = |dir: &str| serde_json::json!([{"tool_name": "Bash", "tool_input": {"command": format!("cd {parent}/{dir} && cargo test")}}]);
+    let env = session("project-state", "sess-project", &[]);
+    let id = "sess-project";
+    let found = |filter: &str| chappe(&env, &format!("who {filter}")).out.contains("dev-");
+    event(&env, id, "SessionStart", serde_json::json!([]));
+    assert!(found("--project parent"), "registered where it started");
+    event(&env, id, "PostToolBatch", serde_json::json!([]));
+    assert!(
+        found("--project parent"),
+        "a directory that is not a checkout"
+    );
+    // Into a repository: the new project goes at once, even within the rate limit.
+    event(&env, id, "PostToolBatch", cd("repo"));
+    assert!(found("--project repo --branch main"));
+    assert!(!found("--project parent"));
+    // Back to the directory that is not a checkout: it stays where it was last.
+    event(&env, id, "PostToolBatch", cd(""));
+    assert!(found("--project repo"));
+    event(&env, id, "PostToolBatch", cd("other"));
+    assert!(found("--project other") && !found("--project repo"));
+
+    // An explicit project, or a map entry for the directory, is never moved.
+    for (state, sid, extra) in [
+        (
+            "explicit-state",
+            "sess-explicit",
+            &[("CHAPPE_PROJECT", "lab"), ("CHAPPE_ROLES", "dev")][..],
+        ),
+        (
+            "mapped-state",
+            "sess-mapped",
+            &[("CHAPPE_PROJECT_MAP", "parent=lab")][..],
+        ),
+    ] {
+        let env = session(state, sid, extra);
+        event(&env, sid, "SessionStart", serde_json::json!([]));
+        event(&env, sid, "PostToolBatch", cd("repo"));
+        let lab = chappe(&env, "who --project lab").out;
+        assert_eq!(lab.matches("dev-").count(), 1, "{sid}: {lab}");
+        chappe(&env, "leave");
+    }
+}

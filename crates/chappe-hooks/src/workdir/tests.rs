@@ -158,6 +158,7 @@ fn memo(cwd: &str, dir: &str, worktree: &str, branch: &str) -> Memo {
         dir: Some(dir.into()),
         worktree: Some(worktree.into()),
         branch: Some(branch.into()),
+        ..Memo::default()
     }
 }
 
@@ -186,6 +187,13 @@ fn the_directory_to_look_at_does_not_flap_back_to_an_unchanged_cwd() {
     assert_eq!(dir_to_check(None, &Memo::default()), None);
 }
 
+/// [`decide`] when the project is not in question.
+fn place_only<'a>(memo: &Memo, place: Option<&'a Place>, due: bool) -> (bool, Option<&'a Place>) {
+    let (ask, place, project) = decide(memo, place, None, due);
+    assert_eq!(project, None);
+    (ask, place)
+}
+
 #[test]
 fn a_changed_place_is_sent_and_a_new_branch_is_sent_at_once() {
     let place = |w: &str, b: Option<&str>| Place {
@@ -198,25 +206,87 @@ fn a_changed_place_is_sent_and_a_new_branch_is_sent_at_once() {
     let feat = place("/w/wt/feat-x", Some("feat/x"));
     let detached = place("/w/wt/old", None);
     // Nothing changed: the ask goes when it is due, without the place.
-    assert_eq!(decide(&was, Some(&same), true), (true, None));
-    assert_eq!(decide(&was, Some(&same), false), (false, None));
-    assert_eq!(decide(&was, None, true), (true, None));
+    assert_eq!(place_only(&was, Some(&same), true), (true, None));
+    assert_eq!(place_only(&was, Some(&same), false), (false, None));
+    assert_eq!(place_only(&was, None, true), (true, None));
     // Another worktree of the same branch waits for the next due ask.
     assert_eq!(
-        decide(&was, Some(&other_tree), true),
+        place_only(&was, Some(&other_tree), true),
         (true, Some(&other_tree))
     );
-    assert_eq!(decide(&was, Some(&other_tree), false), (false, None));
+    assert_eq!(place_only(&was, Some(&other_tree), false), (false, None));
     // Another branch goes at once, even when the ask is not due.
-    assert_eq!(decide(&was, Some(&feat), false), (true, Some(&feat)));
+    assert_eq!(place_only(&was, Some(&feat), false), (true, Some(&feat)));
     // A detached head has no branch to send: the worktree waits for a due ask.
-    assert_eq!(decide(&was, Some(&detached), false), (false, None));
-    assert_eq!(decide(&was, Some(&detached), true), (true, Some(&detached)));
+    assert_eq!(place_only(&was, Some(&detached), false), (false, None));
+    assert_eq!(
+        place_only(&was, Some(&detached), true),
+        (true, Some(&detached))
+    );
     // The first look sends what it finds.
     assert_eq!(
-        decide(&Memo::default(), Some(&same), true),
+        place_only(&Memo::default(), Some(&same), true),
         (true, Some(&same))
     );
+}
+
+#[test]
+fn a_new_project_is_sent_at_once_and_only_when_it_changed() {
+    let place = Place {
+        worktree: "/w/repo".into(),
+        branch: Some("main".into()),
+    };
+    let was = Memo {
+        project: Some("parent".into()),
+        ..memo("/w", "/w/repo", "/w/repo", "main")
+    };
+    // Another project goes at once, even when the ask is not due, with the place if it changed.
+    assert_eq!(
+        decide(&was, Some(&place), Some("repo"), false),
+        (true, None, Some("repo"))
+    );
+    let moved = Place {
+        worktree: "/w/other".into(),
+        ..place.clone()
+    };
+    assert_eq!(
+        decide(&was, Some(&moved), Some("repo"), false),
+        (true, Some(&moved), Some("repo"))
+    );
+    // The project registered or sent last is not sent again.
+    assert_eq!(
+        decide(&was, Some(&place), Some("parent"), false),
+        (false, None, None)
+    );
+    assert_eq!(
+        decide(&was, Some(&place), Some("parent"), true),
+        (true, None, None)
+    );
+    // No project found for the directory (outside the root, no origin, an explicit project).
+    assert_eq!(decide(&was, Some(&place), None, false), (false, None, None));
+    // A service that refused the field once is not sent it again.
+    let refused = Memo {
+        project_refused: true,
+        ..was.clone()
+    };
+    assert_eq!(
+        decide(&refused, Some(&place), Some("repo"), false),
+        (false, None, None)
+    );
+    // Unknown what was registered (a memo of an older hook): the project found is sent.
+    let old = memo("/w", "/w/repo", "/w/repo", "main");
+    assert_eq!(
+        decide(&old, Some(&place), Some("repo"), false),
+        (true, None, Some("repo"))
+    );
+}
+
+#[test]
+fn a_memo_written_by_an_older_hook_is_still_read() {
+    let old = r#"{"cwd":"/w","dir":"/w/repo","worktree":"/w/repo","branch":"main"}"#;
+    let memo: Memo = serde_json::from_str(old).unwrap();
+    assert_eq!(memo, self::memo("/w", "/w/repo", "/w/repo", "main"));
+    assert_eq!((memo.project, memo.project_refused), (None, false));
 }
 
 /// The directories of a made-up Windows machine, in the one form the inference gives them.

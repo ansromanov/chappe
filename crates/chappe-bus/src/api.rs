@@ -522,6 +522,8 @@ struct InboxRequest {
     /// The tool's current name for the session; the hook sends it so a
     /// rename in the tool reaches the page.
     name: Option<String>,
+    /// The project of the repository the session works in now, when it moved into one.
+    project: Option<String>,
     /// Where the session is now, for the board to find its issue.
     worktree: Option<String>,
     branch: Option<String>,
@@ -575,6 +577,13 @@ async fn read_inbox(
     body: Result<Json<InboxRequest>, JsonRejection>,
 ) -> Result<Json<InboxView>, ApiError> {
     let Json(req) = body.map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.body_text()))?;
+    // First, so that a refused project changes nothing else.
+    if let Some(project) = &req.project
+        && state.store.set_project(&agent, &req.handle, project)?
+    {
+        state.notify("board".into());
+        state.notify("nav".into());
+    }
     if let Some(name) = &req.name {
         // A name the service cannot take must not cost the session its inbox.
         match state.store.set_name(&agent, &req.handle, name, now()) {
