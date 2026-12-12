@@ -119,6 +119,10 @@ fn chappe(env: &Env, line: &str) -> Out {
     }
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "end-to-end test talks to the real server (ADR 0004)"
+)]
 fn get(bus: &Bus, path: &str) -> String {
     ureq::get(format!("http://{}{path}", bus.addr))
         .call()

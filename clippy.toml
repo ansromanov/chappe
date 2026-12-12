@@ -1,0 +1,32 @@
+# Guard for docs/adr/0004-storage-interface.md, decision 10: database and HTTP client types
+# stay inside their adapters (`chappe-bus` `storage::sqlite`, the `http.rs` adapters in
+# `chappe-hooks` and `chappe-host`). Each exemption is an `#[allow]` on the narrowest item.
+# TODO(#126): add the `postgres` client types when that crate becomes a dependency.
+
+disallowed-types = [
+    { path = "rusqlite::Connection", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
+    { path = "rusqlite::Transaction", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
+    { path = "rusqlite::Savepoint", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
+    { path = "rusqlite::Statement", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
+    { path = "rusqlite::CachedStatement", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
+    { path = "rusqlite::Row", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
+    { path = "rusqlite::Rows", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
+    { path = "ureq::Agent", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
+    { path = "ureq::RequestBuilder", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
+    { path = "ureq::Body", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
+]
+
+disallowed-methods = [
+    { path = "rusqlite::params_from_iter", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
+    { path = "ureq::get", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
+    { path = "ureq::post", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
+    { path = "ureq::put", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
+    { path = "ureq::patch", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
+    { path = "ureq::delete", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
+    { path = "ureq::head", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
+]
+
+disallowed-macros = [
+    { path = "rusqlite::params", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
+    { path = "rusqlite::named_params", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
+]

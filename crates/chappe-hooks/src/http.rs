@@ -32,10 +32,12 @@ pub(crate) trait HttpClient: Send + Sync {
 }
 
 /// The real client: every status is an answer, not an error.
+#[allow(clippy::disallowed_types, reason = "the ureq adapter (ADR 0004)")]
 pub(crate) struct UreqClient {
     agent: ureq::Agent,
 }
 
+#[allow(clippy::disallowed_types, reason = "the ureq adapter (ADR 0004)")]
 impl UreqClient {
     /// A client whose requests may take up to `timeout`.
     pub(crate) fn new(timeout: Duration) -> UreqClient {

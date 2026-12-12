@@ -14,11 +14,21 @@ pub mod forge;
 pub mod message;
 pub mod notification;
 pub mod registry;
+#[allow(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "the SQLite backend (ADR 0004)"
+)]
 mod sqlite;
 pub mod stats;
 pub mod wake;
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "tests seed and read rows directly (ADR 0004)"
+)]
 mod contract;
 
 pub use activity::{ActivityStore, CollisionKey, ReportedEdits};
