@@ -403,6 +403,33 @@ fn the_host_of_a_machine_claims_the_wakes_of_that_machine_with_what_it_needs() {
     assert!(w.s.claim_wakes(&mac_host(), IDLE + 2).unwrap().is_empty());
 }
 
+/// A failing wake log must not take the wake report with it. A trigger that rolls the
+/// whole transaction back on an insert into `wake_log` makes SQLite behave like PostgreSQL,
+/// where a failed statement aborts the transaction.
+#[test]
+fn a_failing_wake_log_does_not_undo_the_report_of_a_wake() {
+    let w = world();
+    send(&w, &gm(), ask(&w.browser, "@audio", "x"), IDLE);
+    let job = w.s.claim_wakes(&mac_host(), IDLE + 1).unwrap().remove(0);
+    w.s.conn()
+        .execute_batch(
+            "CREATE TRIGGER wake_log_fails BEFORE INSERT ON wake_log
+             BEGIN SELECT RAISE(ROLLBACK, 'the log is broken'); END;",
+        )
+        .unwrap();
+    w.s.finish_wake(
+        &mac_host(),
+        job.id,
+        Finish::Delivered {
+            message_ids: job.message_ids.clone(),
+        },
+        IDLE + 5,
+    )
+    .unwrap();
+    assert_eq!(wakes(&w.s), [(w.audio.clone(), "done".to_string())]);
+    assert_eq!(queued(&w.s, &w.audio), 0);
+}
+
 #[test]
 fn a_delivered_wake_marks_the_messages_delivered_and_ends() {
     let w = world();

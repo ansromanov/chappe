@@ -288,7 +288,7 @@ impl Store {
         finish: Finish,
         now: i64,
     ) -> Result<(), SessionError> {
-        self.atomically(|tx| {
+        let reported = self.atomically(|tx| {
             let Some(wake) = tx.wake(id)? else {
                 return Ok(Err(SessionError::NotFound));
             };
@@ -300,15 +300,7 @@ impl Store {
             }
             if wake.state != WakeState::Claimed {
                 // Reported twice, or too late: nothing more to do.
-                return Ok(Ok(()));
-            }
-            let outcome = outcome_label(&finish);
-            self.metrics()
-                .inc("chappe_wake_outcomes_total", &[("outcome", outcome)]);
-            // Fine on SQLite, where a failed statement leaves the transaction usable. On
-            // PostgreSQL it would abort it: the backend must make this one fatal or isolate it.
-            if let Err(e) = tx.log_wake(&session.machine, outcome, now) {
-                eprintln!("chappe-bus: wake log: {e}");
+                return Ok(Ok(None));
             }
             let handle = wake.handle.as_str();
             match finish_step(&finish, wake.attempts, now) {
@@ -358,8 +350,19 @@ impl Store {
                     tx.update_wake(id, to_state(WakeState::Expired, reason))?;
                 }
             }
-            Ok(Ok(()))
-        })
+            Ok(Ok(Some(session.machine)))
+        })?;
+        // Best effort, after the commit: nothing that may fail is swallowed inside the
+        // transaction (on PostgreSQL a failed statement would abort it).
+        if let Some(machine) = reported {
+            let outcome = outcome_label(&finish);
+            self.metrics()
+                .inc("chappe_wake_outcomes_total", &[("outcome", outcome)]);
+            if let Err(e) = self.wakes().log_wake(&machine, outcome, now) {
+                eprintln!("chappe-bus: wake log: {e}");
+            }
+        }
+        Ok(())
     }
 }
 
