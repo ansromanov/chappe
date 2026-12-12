@@ -147,6 +147,13 @@ fn with_causes(e: &postgres::Error) -> String {
 /// A connection that holds the single-instance lock and has the schema of this build. A
 /// connection that does not get the lock is closed at once: nothing runs unlocked.
 fn establish(target: &Target) -> Result<Client> {
+    let mut client = connect_locked(target)?;
+    migrate(&mut client)?;
+    Ok(client)
+}
+
+/// A connection that holds the single-instance lock, the schema not looked at.
+pub(super) fn connect_locked(target: &Target) -> Result<Client> {
     let mut client = target.connector.connect(&target.config).map_err(|e| {
         StoreError::PostgresConnect(format!(
             "cannot connect: {}",
@@ -154,6 +161,5 @@ fn establish(target: &Target) -> Result<Client> {
         ))
     })?;
     lock(&mut client)?;
-    migrate(&mut client)?;
     Ok(client)
 }

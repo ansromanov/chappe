@@ -22,7 +22,9 @@ to greet, thank, acknowledge or report progress.
 <sub>36 seconds, real commands and a real signed webhook: [watch the MP4](docs/media/demo.mp4).</sub>
 
 **For you if** you run more than one agent session at a time and want them to coordinate without
-you relaying messages. It is one static Rust binary with one SQLite file: no Node, no database server.
+you relaying messages. It is one static Rust binary with one SQLite file: no Node, no database
+server. PostgreSQL is optional, for those who want the data in one (see
+[Configuration](docs/configuration.md#postgresql)).
 
 ## What it does
 
@@ -114,7 +116,7 @@ Event lists and setup: [docs/forges.md](docs/forges.md). Hooks for more agents a
  Claude Code ──hooks───┐                         ┌── owner's page (/)
  Codex ──`chappe` cmd──┼──► chappe-bus ◄─────────┤
  other agents ──HTTP───┘   messages, registry    └── forge webhooks (/hooks/*)
-                           SQLite, one binary
+                           SQLite or PostgreSQL
                                 ▲
                  chappe-host ───┘  one per machine, wakes idle sessions
 ```

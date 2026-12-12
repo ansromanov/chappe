@@ -15,6 +15,7 @@ pub mod links;
 pub mod message;
 pub mod messaging;
 pub mod metrics;
+pub mod migrate;
 pub mod nav_view;
 pub mod notifications;
 pub mod pages;

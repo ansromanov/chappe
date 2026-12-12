@@ -8,7 +8,7 @@ without `CHAPPE_URL` does nothing.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `CHAPPE_LISTEN` | `0.0.0.0:8080` | Address the service listens on. Use `127.0.0.1:8080` unless a proxy is in front. |
-| `CHAPPE_DB` | `chappe-bus.db` | Where the data is. A path is a SQLite file. A value starting with `postgres://` or `postgresql://` is a PostgreSQL database, which is **not ready for production yet**: see [PostgreSQL](#postgresql-in-progress). One writer either way: run one copy of the service. |
+| `CHAPPE_DB` | `chappe-bus.db` | Where the data is. A path is a SQLite file. A value starting with `postgres://` or `postgresql://` is a PostgreSQL database: see [PostgreSQL](#postgresql). One writer either way: run one copy of the service. |
 | `CHAPPE_TOKENS_DIR` | unset | Directory of token files, one file `<machine>.<tool>` per machine and tool, the token as content. Without it nobody can sign in. |
 | `CHAPPE_PROJECTS` | `all` | Projects (comma-separated) that exist from the start. `all` reaches everyone. |
 | `CHAPPE_FORGE_URL` | unset | Address of the forge's web pages, to turn issue numbers into links. Unset: issues are plain text. |
@@ -17,40 +17,37 @@ without `CHAPPE_URL` does nothing.
 | `CHAPPE_METRICS_LISTEN` | unset (off) | An address such as `0.0.0.0:9090` where `/metrics` is served in the Prometheus text format, on a port of its own. Point the scraper at it and keep it off the ingress and the public Service: it has no sign-in. An address that is busy or invalid stops the service at start, on purpose: a missing scrape that nobody notices is worse. See [ADR 0003](adr/0003-observability.md). |
 | `CHAPPE_QUIET_DAYS` | `7` | Days without a message after which the owner's page folds a project into "Quiet projects" (a project with a live session or anything unread stays expanded), and after which a session without a signal is folded behind "Show inactive". Zero or a value that is not a positive whole number means the default. |
 
-### PostgreSQL (in progress)
+### PostgreSQL
 
-Status: PostgreSQL support is in progress ([#126](https://github.com/ansromanov/chappe/issues/126)).
-The service starts on PostgreSQL and every part of its storage is there: the pages, the agent
-interface, the forge webhooks, `/metrics` and `/stats`. The same test suite runs on SQLite and on
-PostgreSQL in CI. It is not ready for production use yet; still missing:
+SQLite stays the default and needs nothing else. PostgreSQL is the second backend, for a database
+that lives apart from the service (its own backups, a volume not tied to one node, SQL access for
+reports). Both run the same storage code paths and the same test suite in CI.
 
-- `chappe-bus migrate-db`, to move the data of a SQLite file over to PostgreSQL.
-
-Keep using a SQLite path for real data until a release says otherwise.
-
-What already holds, and stays:
-
-- `CHAPPE_DB=postgres://user@host:5432/dbname` (or `postgresql://`). What the URL leaves out comes from
-  the standard `PGHOST`, `PGPORT` (only when the URL names no host), `PGUSER`, `PGPASSWORD`,
-  `PGDATABASE`, `PGSSLMODE` and `PGSSLROOTCERT` variables; prefer `PGPASSWORD` (from a secret) to a password in the URL.
-  The log names only the host; the URL and the password never appear in a log line or an error.
-- TLS (rustls, no OpenSSL), set by `sslmode` in the URL or `PGSSLMODE`, as in libpq:
+- **Choosing it.** `CHAPPE_DB=postgres://user@host:5432/dbname` (or `postgresql://`). At start the
+  service connects, takes the single-instance lock and creates or updates the schema itself. What the
+  URL leaves out comes from the standard `PGHOST`, `PGPORT` (only when the URL names no host),
+  `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE` and `PGSSLROOTCERT` variables; prefer
+  `PGPASSWORD` (from a secret) to a password in the URL. The log names only the host; the URL and
+  the password never appear in a log line or an error.
+- **TLS** (rustls, no OpenSSL), set by `sslmode` in the URL or `PGSSLMODE`, as in libpq:
   - `disable`: plain text.
-  - `prefer` (the default): TLS when the server offers it, plain text otherwise. The certificate is
-    not checked, so this guards against someone listening, not against someone in the middle.
+  - `prefer` (the default): TLS when the server offers it, plain text otherwise. **It does not
+    verify the server's certificate**: it encrypts if the server offers TLS and silently falls back
+    to plain text if not, and anyone in the middle can answer in the server's place. Use it only on
+    loopback or a trusted local network.
   - `require`: TLS or no connection; the certificate is not checked, unless `sslrootcert` names a
     file, and then it is checked as with `verify-ca`.
   - `verify-ca`: TLS, and the server's certificate must be signed by a trusted authority; the host
     name is not checked.
-  - `verify-full`: as `verify-ca`, and the certificate must be for the host connected to. Use this
-    one across a network you do not trust.
+  - `verify-full`: as `verify-ca`, and the certificate must be for the host connected to.
 
-  The trusted authorities are the PEM file named by `sslrootcert` in the URL or `PGSSLROOTCERT`,
-  else the built-in Mozilla roots (`sslrootcert=system` says the same). Unlike libpq,
-  `~/.postgresql/root.crt` is not read, and client certificates (`sslcert`, `sslkey`) are not
-  supported.
-- A lost connection (the server restarted, a failover, a network cut, an administrator ending the
-  session): the call that finds it lost fails, and the next call connects again, takes the
+  For any database reached over a network, use `sslmode=verify-full` (with `sslrootcert` naming
+  the authority's PEM file if the server's certificate comes from a private authority), or at
+  least `require`. The trusted authorities are the PEM file named by `sslrootcert` in the URL or
+  `PGSSLROOTCERT`, else the built-in Mozilla roots (`sslrootcert=system` says the same). Unlike
+  libpq, `~/.postgresql/root.crt` is not read.
+- **A lost connection** (the server restarted, a failover, a network cut, an administrator ending
+  the session): the call that finds it lost fails, and the next call connects again, takes the
   advisory lock again and checks the schema. Nothing is retried on its own: a write that was cut
   off is not run twice, and a transaction cut off before its commit is not committed in part. If
   connecting again fails, calls fail at once until the next attempt: the first again at once, then
@@ -59,9 +56,44 @@ What already holds, and stays:
   lock error until it is free again; nothing runs without the lock.
 - A bug that panics inside a database call fails that call only; the service and its connection
   carry on.
-- One instance per database: the service holds a PostgreSQL advisory lock, and a second one stops at
-  start with a clear error.
-- `chappe-bus backup` copies SQLite only; back up PostgreSQL with `pg_dump` or the server's own backups.
+- **One instance per database.** The service holds a PostgreSQL advisory lock for as long as it
+  is connected, and a second one stops at start with a clear error. `migrate-db` takes the same
+  lock.
+- **Backups.** `chappe-bus backup` copies a SQLite file only and refuses on PostgreSQL. Back up
+  PostgreSQL with `pg_dump` (for example `pg_dump --format=custom --file=chappe.dump "$URL"`) or
+  the server's own backups and point-in-time recovery.
+- **Not supported:** several instances on one database (the lock stops the second), client
+  certificates (`sslcert`, `sslkey`), and logical replication of the schema (it has no publication
+  setup and was not tested with one). Moving data back from PostgreSQL to SQLite has no command.
+
+#### Moving a SQLite database to PostgreSQL
+
+`chappe-bus migrate-db` copies every row of a SQLite file into an **empty** PostgreSQL database, in
+one transaction: it creates the schema with the same migrations the service runs, copies the tables
+in dependency order with their ids, moves the id sequences past the copied ids, compares the row
+count of every table and only then commits. It opens the SQLite file read-only and never changes it.
+It refuses a database that already holds rows or has a schema of another version, and a SQLite file
+of another schema version than the build (start that build's service on the file once to bring it
+up to date). A failure part way rolls the whole copy back.
+
+1. Stop the service. The copy must see a file nobody writes to.
+2. Back up the SQLite file: `CHAPPE_DB=/path/to/chappe-bus.db chappe-bus backup /path/to/before-postgres.db`.
+3. Create an empty PostgreSQL database and a user that owns it.
+4. Copy, with the URL in a variable so that the password is not on the command line (by default
+   `CHAPPE_MIGRATE_TO`; `--to-env NAME` reads another one, `--to URL` takes it as an argument):
+
+   ```sh
+   export CHAPPE_MIGRATE_TO='postgres://chappe@db.example:5432/chappe?sslmode=verify-full'
+   export PGPASSWORD=...   # or put it in the URL
+   chappe-bus migrate-db --from /path/to/chappe-bus.db
+   ```
+
+   It prints the rows copied per table and says that the counts match. A running service on the
+   target stops it with the lock error.
+5. Set `CHAPPE_DB` to the PostgreSQL URL and start the service.
+
+To roll back, stop the service and point `CHAPPE_DB` at the SQLite file again: `migrate-db` did not
+touch it. Anything written on PostgreSQL in the meantime stays there only.
 
 ## The `chappe` command and its hooks
 

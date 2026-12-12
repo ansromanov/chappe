@@ -423,4 +423,4 @@ mod db;
 mod tests;
 
 #[cfg(test)]
-mod golden_tests;
+pub(crate) mod golden_tests;

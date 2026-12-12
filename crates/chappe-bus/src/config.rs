@@ -69,7 +69,7 @@ impl Config {
 pub enum Database {
     /// A SQLite file (the default).
     Sqlite(PathBuf),
-    /// A PostgreSQL database (in progress, #126).
+    /// A PostgreSQL database.
     Postgres(PostgresUrl),
 }
 

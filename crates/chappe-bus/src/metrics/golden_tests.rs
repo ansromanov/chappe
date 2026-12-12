@@ -20,7 +20,7 @@ use crate::wakes::{Finish, WakeOutcome};
 const T0: i64 = 1_800_000_000;
 const DAY: i64 = 86_400;
 /// When both pages are read: three days after the first events.
-const NOW: i64 = T0 + 3 * DAY;
+pub(crate) const NOW: i64 = T0 + 3 * DAY;
 /// The start of the recent events, two hours before [`NOW`].
 const R: i64 = NOW - 2 * 3600;
 
@@ -106,7 +106,7 @@ fn id(s: &Store, a: &Agent, o: Outgoing, at: i64) -> i64 {
 
 /// The same events every run, written to `s`: two windows of the stats (older than a day, and
 /// today), every kind of writer (agent, owner, forge), and every state the gauges count.
-fn fixture(s: Store) -> Store {
+pub(crate) fn fixture(s: Store) -> Store {
     s.ensure_projects(&["all".into(), "demo".into(), "web".into()])
         .unwrap();
 
@@ -236,7 +236,7 @@ fn fixture(s: Store) -> Store {
 
 /// The database size depends on how SQLite allocates pages (its version, not this service), so
 /// its value is replaced; the version of the build changes with every release. Nothing else is.
-fn normalise_metrics(text: &str) -> String {
+pub(crate) fn normalise_metrics(text: &str) -> String {
     text.lines()
         .map(|l| {
             if let Some(n) = l.strip_prefix("chappe_database_size_bytes ") {
@@ -296,7 +296,7 @@ fn period(out: &mut String, name: &str, p: &Period) {
 }
 
 /// A text of every number of the page, in the order the page shows them.
-fn render_stats_text(s: &Stats) -> String {
+pub(crate) fn render_stats_text(s: &Stats) -> String {
     let mut out = String::new();
     period(&mut out, "today", &s.today);
     period(&mut out, "week", &s.week);
