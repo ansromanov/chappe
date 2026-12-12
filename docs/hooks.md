@@ -74,6 +74,27 @@ role, so `chappe ask --to @wifi` reaches the session in `demo-wifi`. A worktree 
 `worktrees/` directory belongs to the repository it was made from. The section to paste into the
 `AGENTS.md` of that root is [`adapters/projects/AGENTS.section.md`](https://github.com/ansromanov/chappe/blob/main/adapters/projects/AGENTS.section.md).
 
+Which project a session below the root is in, in this order (`chappe doctor` names the rule
+that decided):
+
+1. A `CHAPPE_PROJECT_MAP` entry for the directory: the override, for a project that does not
+   follow the repository's name.
+2. The repository named by the `origin` remote of the git checkout the session starts in
+   (anywhere inside it): `owner/repo.git`, `group/sub/repo` and `git@host:owner/repo` are all
+   `repo`, lowercased like a directory name. A checkout whose directory was named differently,
+   or a repository renamed after it was cloned, still meets the sessions and stewards that use
+   the repository's name. The map also applies to that name (`demo-*=demo` gathers the
+   repository `demo-wifi`). Only the name is kept: the remote's address, its host and any
+   credentials in it are never sent or printed.
+3. The directory's name, when the checkout has no `origin`, or the session starts in a
+   directory that is not a checkout (a parent of several repositories).
+
+The remote never places a session that the root does not: a session outside the root, or in the
+root itself, is still not registered. The project is decided when the session starts; a session
+that later moves into another repository by `cd` keeps it (its branch and worktree follow it).
+To set the project of one repository by hand, set `CHAPPE_PROJECT` and `CHAPPE_ROLES` in its
+settings, or add a map entry for its directory.
+
 ## Antigravity CLI
 
 Copy [`adapters/antigravity/hooks.json`](https://github.com/ansromanov/chappe/blob/main/adapters/antigravity/hooks.json)

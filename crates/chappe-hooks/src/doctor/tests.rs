@@ -446,3 +446,57 @@ fn a_host_token_under_home_config_is_found_when_appdata_is_set() {
     );
     assert!(!text.contains("none in"), "{text}");
 }
+
+/// A git repository in `dir` whose `origin` is `url`; false when git is not available.
+fn git_repo(dir: &Path, url: &str) -> bool {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    git(&["init", "-q"]) && git(&["remote", "add", "origin", url])
+}
+
+#[test]
+fn the_doctor_says_the_origin_remote_decided_the_project_and_never_prints_its_address() {
+    let root = temp_dir("remote-root");
+    let checkout = root.join("old-name");
+    std::fs::create_dir_all(checkout.join("src")).unwrap();
+    // Credentials put together at run time, so that no literal looks like a password.
+    let (user, secret) = (
+        format!("usr{}x", std::process::id()),
+        format!("pw{}z", std::process::id()),
+    );
+    let url = format!("https://{user}:{secret}@forge.example/owner/Renamed.git");
+    if !git_repo(&checkout, &url) {
+        eprintln!("git is not available: skipped");
+        return;
+    }
+    let mut vars = std::collections::HashMap::new();
+    vars.insert("HOME".to_string(), root.display().to_string());
+    vars.insert("PATH".into(), String::new());
+    vars.insert("CHAPPE_DOCTOR_HOOK_PATH".into(), "/nonexistent".into());
+    vars.insert("CHAPPE_PROJECTS_ROOT".into(), root.display().to_string());
+    let env = Env {
+        vars,
+        cwd: Some(checkout.join("src").display().to_string()),
+    };
+    let mut out = Vec::new();
+    run(&env, &mut out);
+    let text = String::from_utf8(out).unwrap();
+    let line = text
+        .lines()
+        .find(|l| l.contains("project of this directory"))
+        .unwrap_or_default();
+    assert!(
+        line.contains("renamed (roles dev)") && line.contains("origin remote"),
+        "{text}"
+    );
+    assert!(
+        !text.contains(&user) && !text.contains(&secret) && !text.contains("forge.example"),
+        "{text}"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}

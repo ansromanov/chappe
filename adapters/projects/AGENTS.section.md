@@ -4,7 +4,8 @@
 ## Coordination between agents (chappe-bus)
 
 Claude Code registers a session by itself (a hook) from the directory it starts in: the
-project is the directory directly under this root, a worktree kept in `worktrees/` belongs to the
+project is the repository named by the `origin` remote of the checkout, else the directory
+directly under this root, a worktree kept in `worktrees/` belongs to the
 repository it was made from, and some directories are gathered into one project by
 `CHAPPE_PROJECT_MAP` (all `demo-*` directories are the project `demo`). The role is
 `dev`; a directory gathered that way also gives its area as a role (`demo-wifi` is
@@ -15,8 +16,8 @@ repository it was made from, and some directories are gathered into one project 
   need to write to them about it.
 - A session that starts in this root, or anywhere that is not a project directory, is **not**
   registered. When you start work on a project, register by hand:
-  `chappe register --role dev --project <project>` (the project is the directory name in
-  lowercase, or the name the map gives it; `chappe who` shows what exists), and run
+  `chappe register --role dev --project <project>` (the project is the repository's name, or the
+  directory name in lowercase, or the name the map gives it; `chappe who` shows what exists), and run
   `chappe leave` when the work is done.
 - Codex has no hooks: register the same way at the start, and run `chappe inbox` at the
   checkpoints (before a new step, after a long command, before you ask the owner something).
