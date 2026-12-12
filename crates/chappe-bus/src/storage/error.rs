@@ -8,6 +8,20 @@ use crate::message::Invalid;
 #[derive(Debug)]
 pub enum StoreError {
     Sqlite(rusqlite::Error),
+    /// An error of a statement on PostgreSQL.
+    Postgres(postgres::Error),
+    /// PostgreSQL could not be reached or set up. The text never holds the URL or the
+    /// password.
+    PostgresConnect(String),
+    /// Another chappe-bus holds the PostgreSQL database (its advisory lock).
+    PostgresLocked,
+    /// A storage method the PostgreSQL backend does not have yet (#126).
+    NotImplemented {
+        area: &'static str,
+        method: &'static str,
+    },
+    /// A backend operation that this backend does not offer, with what to do instead.
+    Unsupported(&'static str),
     Invalid(Invalid),
     NoSuchProject,
     NoSuchTopic,
@@ -25,6 +39,18 @@ impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             StoreError::Sqlite(e) => write!(f, "database error: {e}"),
+            StoreError::Postgres(e) => write!(f, "database error: {e}"),
+            StoreError::PostgresConnect(why) => write!(f, "PostgreSQL: {why}"),
+            StoreError::PostgresLocked => f.write_str(
+                "PostgreSQL: another chappe-bus is using this database (it holds the advisory \
+                 lock); run one instance only",
+            ),
+            StoreError::NotImplemented { area, method } => write!(
+                f,
+                "PostgreSQL storage is in progress (#126): `{method}` of the {area} area is not \
+                 implemented yet; use a SQLite path in CHAPPE_DB"
+            ),
+            StoreError::Unsupported(why) => f.write_str(why),
             StoreError::Invalid(e) => write!(f, "{e}"),
             StoreError::NoSuchProject => f.write_str("no such project"),
             StoreError::NoSuchTopic => f.write_str("no such topic"),
@@ -45,6 +71,12 @@ impl std::error::Error for StoreError {}
 impl From<rusqlite::Error> for StoreError {
     fn from(e: rusqlite::Error) -> Self {
         StoreError::Sqlite(e)
+    }
+}
+
+impl From<postgres::Error> for StoreError {
+    fn from(e: postgres::Error) -> Self {
+        StoreError::Postgres(e)
     }
 }
 

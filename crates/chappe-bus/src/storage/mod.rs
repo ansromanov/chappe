@@ -2,18 +2,22 @@
 //! (as areas move in, see ADR 0004) all the SQL. The rest of the crate talks to it
 //! through the area traits, which are all supertraits of [`Tx`].
 //!
-//! Layout: `sqlite` is the backend; `fake` is the in-memory fake for tests of the
+//! Layout: `sqlite` is the backend; `postgres` the second one, in progress (#126); `fake` is the in-memory fake for tests of the
 //! decision logic; `contract` holds the one test suite that every backend (the fake
 //! included) must pass.
 
 pub mod activity;
 pub mod approval;
+mod engine;
 mod error;
 pub mod fake;
 pub mod forge;
 pub mod message;
 pub mod notification;
+#[allow(clippy::disallowed_types, reason = "the PostgreSQL backend (ADR 0004)")]
+mod postgres;
 pub mod registry;
+mod schema;
 #[allow(
     clippy::disallowed_types,
     clippy::disallowed_macros,
@@ -33,6 +37,7 @@ mod contract;
 
 pub use activity::{ActivityStore, CollisionKey, ReportedEdits};
 pub use approval::{ApprovalCounts, ApprovalStore, NewApproval};
+pub use engine::Engine;
 pub use error::{Result, StoreError};
 pub use forge::{
     DueDigest, ForgeActivity, ForgeHorizon, ForgeStore, LeaseFacts, NewClaim, NewLease,
@@ -42,9 +47,11 @@ pub use message::{
     Rejection, SentCounts, StewardFacts, StewardNotice, TopicFacts,
 };
 pub use notification::{ClosedAsk, NotificationStore, OwnerQuestion, SilentHost, TopicMark};
+pub(crate) use postgres::describe as describe_postgres;
+pub use postgres::{Postgres, PostgresTx};
 pub use registry::{RegistryStore, StoredToken};
 #[cfg(test)]
-pub(crate) use sqlite::MIGRATIONS;
+pub(crate) use schema::MIGRATIONS;
 /// One session read on a raw connection, for the existing tests that read one so.
 #[cfg(test)]
 pub(crate) use sqlite::registry::session as session_on_conn;

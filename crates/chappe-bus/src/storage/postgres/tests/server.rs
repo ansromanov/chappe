@@ -1,0 +1,311 @@
+//! Tests against a PostgreSQL server: `CHAPPE_TEST_POSTGRES_URL` names one (a user that may
+//! create databases). Each test gets a database of its own and drops it at the end. Without
+//! the variable the tests are skipped on a developer's machine, but fail in CI on Linux,
+//! where the workflow provides a server (ADR 0004: PostgreSQL is not skipped in CI).
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use postgres::{Client, Config, NoTls};
+
+use super::super::connect;
+use super::super::{Postgres, StoreError};
+use crate::config::Database;
+use crate::storage::Sqlite;
+use crate::storage::schema::MIGRATIONS;
+use crate::store::Store;
+
+/// Whether a missing server is a failure: in CI (`CI` set, as GitHub Actions does) on Linux,
+/// the one platform whose jobs have a PostgreSQL service container.
+fn server_required(linux: bool, ci: Option<&str>) -> bool {
+    linux && ci.is_some_and(|v| !v.is_empty() && v != "false")
+}
+
+#[test]
+fn a_missing_server_fails_only_in_ci_on_linux() {
+    assert!(server_required(true, Some("true")));
+    assert!(!server_required(true, None));
+    assert!(!server_required(true, Some("false")));
+    assert!(
+        !server_required(false, Some("true")),
+        "macOS and Windows run SQLite only"
+    );
+}
+
+/// The server's URL, or `None` (and a note) when the tests are skipped.
+fn server() -> Option<String> {
+    match std::env::var("CHAPPE_TEST_POSTGRES_URL") {
+        Ok(url) if !url.trim().is_empty() => Some(url),
+        _ => {
+            let ci = std::env::var("CI").ok();
+            assert!(
+                !server_required(cfg!(target_os = "linux"), ci.as_deref()),
+                "CHAPPE_TEST_POSTGRES_URL is not set: in CI the PostgreSQL tests must run, \
+                 not be skipped (see the service container in .github/workflows)"
+            );
+            eprintln!("skipped: set CHAPPE_TEST_POSTGRES_URL to run the PostgreSQL tests");
+            None
+        }
+    }
+}
+
+/// A database of its own for one test, dropped at the end.
+struct TestDb {
+    base: String,
+    name: String,
+}
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+impl TestDb {
+    fn new() -> Option<TestDb> {
+        let base = server()?;
+        let name = format!(
+            "chappe_test_{}_{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let db = TestDb { base, name };
+        let mut admin = db.admin();
+        // One statement each: several in one string would run as one transaction, which
+        // these refuse.
+        admin
+            .batch_execute(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", db.name))
+            .unwrap();
+        admin
+            .batch_execute(&format!("CREATE DATABASE {}", db.name))
+            .unwrap();
+        Some(db)
+    }
+
+    fn base_config(&self) -> Config {
+        connect::settings(&self.base, |k| std::env::var(k).ok()).unwrap()
+    }
+
+    fn admin(&self) -> Client {
+        self.base_config().connect(NoTls).unwrap()
+    }
+
+    fn config(&self) -> Config {
+        let mut c = self.base_config();
+        c.dbname(&self.name);
+        c
+    }
+
+    /// The URL of the server with this test's database.
+    fn url(&self) -> String {
+        let sep = if self.base.contains('?') { '&' } else { '?' };
+        format!("{}{sep}dbname={}", self.base, self.name)
+    }
+
+    fn open(&self) -> Result<Postgres, StoreError> {
+        Postgres::open_with(self.config(), Vec::new())
+    }
+
+    /// A connection of the test's own, to look at what the backend did.
+    fn client(&self) -> Client {
+        self.config().connect(NoTls).unwrap()
+    }
+}
+
+impl Drop for TestDb {
+    fn drop(&mut self) {
+        let _ = self.admin().batch_execute(&format!(
+            "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+            self.name
+        ));
+    }
+}
+
+#[test]
+fn it_connects_by_url_and_creates_the_schema() {
+    let Some(db) = TestDb::new() else { return };
+    let pg = Postgres::open(&db.url()).unwrap();
+    pg.ping().unwrap();
+    assert_eq!(pg.schema_version().unwrap(), MIGRATIONS.len());
+}
+
+#[test]
+fn a_second_bus_is_refused_until_the_first_one_is_gone() {
+    let Some(db) = TestDb::new() else { return };
+    let first = db.open().unwrap();
+    let err = db.open().err().unwrap();
+    assert!(matches!(err, StoreError::PostgresLocked), "{err:?}");
+    assert!(err.to_string().contains("another chappe-bus"), "{err}");
+    drop(first);
+    // The server frees the lock when it has seen the connection close.
+    let start = Instant::now();
+    loop {
+        match db.open() {
+            Ok(_) => break,
+            Err(StoreError::PostgresLocked) if start.elapsed() < Duration::from_secs(5) => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => panic!("{e}"),
+        }
+    }
+}
+
+#[test]
+fn migrations_run_once() {
+    let Some(db) = TestDb::new() else { return };
+    drop(db.open().unwrap());
+    let mut c = db.client();
+    c.batch_execute("INSERT INTO projects (name) VALUES ('demo')")
+        .unwrap();
+    drop(db.open().unwrap());
+    let rows = c.query("SELECT version FROM schema_version", &[]).unwrap();
+    assert_eq!(rows.len(), 1, "one row");
+    assert_eq!(rows[0].get::<_, i64>(0), MIGRATIONS.len() as i64);
+    let n: i64 = c
+        .query_one("SELECT count(*) FROM projects", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(n, 1, "a second start changes nothing");
+}
+
+#[test]
+fn a_newer_schema_is_refused() {
+    let Some(db) = TestDb::new() else { return };
+    drop(db.open().unwrap());
+    db.client()
+        .execute(
+            "UPDATE schema_version SET version = $1",
+            &[&(MIGRATIONS.len() as i64 + 1)],
+        )
+        .unwrap();
+    let err = db.open().err().unwrap();
+    assert!(matches!(err, StoreError::NewerSchema { .. }), "{err:?}");
+}
+
+#[test]
+fn a_server_error_does_not_show_the_password() {
+    let Some(db) = TestDb::new() else { return };
+    let secret = ["made", "up", "pw"].join("-");
+    let mut c = db.config();
+    c.password(secret.as_str())
+        .dbname("chappe_no_such_database");
+    let err = Postgres::open_with(c, vec![secret.clone()]).err().unwrap();
+    let text = format!("{err} {err:?}");
+    assert!(text.contains("cannot connect"), "{text}");
+    assert!(!text.contains(&secret), "{text}");
+}
+
+/// The areas are not there yet: every method fails with a clear error, inside a transaction
+/// too, and the failed transaction is rolled back so that the connection stays usable.
+#[test]
+fn the_store_on_postgres_fails_loudly_and_stays_usable() {
+    let Some(db) = TestDb::new() else { return };
+    let store = Store::open_db(&Database::parse(&db.url()).unwrap()).unwrap();
+    let err = store.registry().session("dev-0a1b").unwrap_err();
+    assert!(matches!(err, StoreError::NotImplemented { .. }), "{err:?}");
+    let err = store.atomic(|tx| tx.session("dev-0a1b")).unwrap_err();
+    assert!(matches!(err, StoreError::NotImplemented { .. }), "{err:?}");
+    assert_eq!(store.atomic(|_| Ok(7)).unwrap(), 7);
+    store.ping().unwrap();
+    assert!(matches!(
+        store.backup_to(std::path::Path::new("copy.db")),
+        Err(StoreError::Unsupported(_))
+    ));
+}
+
+/// The client runs its own runtime on a thread of its own, so the service's handlers, which
+/// run inside Tokio, can use the store (the client alone would panic there).
+#[test]
+fn it_works_inside_the_service_runtime() {
+    let Some(db) = TestDb::new() else { return };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let pg = db.open().unwrap();
+        pg.ping().unwrap();
+        assert_eq!(pg.atomic(|_| Ok(1)).unwrap(), 1);
+    });
+}
+
+/// `(table, column, type, not null)` of every table, in column order.
+type Columns = Vec<(String, String, String, bool)>;
+
+fn sqlite_columns() -> (Columns, Vec<String>) {
+    let db = Sqlite::open_in_memory().unwrap();
+    let conn = db.conn();
+    let mut stmt = conn
+        .prepare(
+            "SELECT m.name, c.name, c.type, c.\"notnull\" OR c.pk > 0
+             FROM sqlite_master m, pragma_table_info(m.name) c
+             WHERE m.type = 'table' ORDER BY m.name, c.cid",
+        )
+        .unwrap();
+    let columns = stmt
+        .query_map([], |r| {
+            let ty: String = r.get(2)?;
+            let ty = match ty.as_str() {
+                "INTEGER" => "bigint",
+                "TEXT" => "text",
+                "BLOB" => "bytea",
+                other => panic!("type {other}"),
+            };
+            Ok((r.get(0)?, r.get(1)?, ty.to_string(), r.get(3)?))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let mut stmt = conn
+        .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name",
+        )
+        .unwrap();
+    let indexes = stmt
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    (columns, indexes)
+}
+
+/// The PostgreSQL schema has every table, column (in the same order, of the matching type and
+/// nullability) and index of the SQLite one, and no other.
+#[test]
+fn the_postgres_schema_matches_the_sqlite_one() {
+    let Some(db) = TestDb::new() else { return };
+    drop(db.open().unwrap());
+    let mut c = db.client();
+    let columns: Columns = c
+        .query(
+            "SELECT table_name::text, column_name::text, data_type::text, is_nullable = 'NO'
+             FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name <> 'schema_version'
+             ORDER BY table_name, ordinal_position",
+            &[],
+        )
+        .unwrap()
+        .iter()
+        .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+        .collect();
+    let indexes: Vec<String> = c
+        .query(
+            "SELECT indexname::text FROM pg_indexes
+             WHERE schemaname = current_schema()
+               AND indexname NOT IN (SELECT conname FROM pg_constraint)
+             ORDER BY indexname",
+            &[],
+        )
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    let (sqlite_columns, sqlite_indexes) = sqlite_columns();
+    // Sorted here, by table only (a stable sort keeps the column order): the two databases
+    // collate names differently.
+    let by_table = |mut c: Columns| {
+        c.sort_by(|a, b| a.0.cmp(&b.0));
+        c
+    };
+    let sorted = |mut i: Vec<String>| {
+        i.sort();
+        i
+    };
+    assert_eq!(by_table(columns), by_table(sqlite_columns));
+    assert_eq!(sorted(indexes), sorted(sqlite_indexes));
+}

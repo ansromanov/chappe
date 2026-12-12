@@ -1,11 +1,13 @@
 //! Settings, all from environment variables.
 
+use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
 pub struct Config {
     pub listen: SocketAddr,
-    pub db: PathBuf,
+    /// `CHAPPE_DB`: a SQLite file, or a PostgreSQL URL.
+    pub db: Database,
     /// Directory with one token file per machine and tool. Unset: no agent
     /// can authenticate (useful for a local run of the page only).
     pub tokens_dir: Option<PathBuf>,
@@ -44,9 +46,7 @@ impl Config {
         let projects = get("CHAPPE_PROJECTS").unwrap_or_else(|| "all".into());
         Ok(Config {
             listen,
-            db: get("CHAPPE_DB")
-                .unwrap_or_else(|| "chappe-bus.db".into())
-                .into(),
+            db: Database::parse(&get("CHAPPE_DB").unwrap_or_else(|| "chappe-bus.db".into()))?,
             tokens_dir: get("CHAPPE_TOKENS_DIR").map(PathBuf::from),
             projects: parse_projects(&projects)?,
             webhook_secret: webhook_secret(&get)?,
@@ -62,6 +62,62 @@ impl Config {
             },
             quiet_after_secs: quiet_after_secs(get("CHAPPE_QUIET_DAYS").as_deref()),
         })
+    }
+}
+
+/// Where the data is: `CHAPPE_DB`.
+pub enum Database {
+    /// A SQLite file (the default).
+    Sqlite(PathBuf),
+    /// A PostgreSQL database (in progress, #126).
+    Postgres(PostgresUrl),
+}
+
+/// A PostgreSQL URL. It may hold a password, so it is never shown: `Debug` hides it and
+/// [`Database::describe`] names only the host.
+pub struct PostgresUrl(String);
+
+impl PostgresUrl {
+    /// The URL itself, for the connection only.
+    pub(crate) fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for PostgresUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PostgresUrl(***)")
+    }
+}
+
+impl Database {
+    /// A value starting with `postgres://` or `postgresql://` is PostgreSQL; anything else is
+    /// a SQLite path. A value that looks like a PostgreSQL URL but is not written as one is
+    /// refused rather than taken for a file name.
+    pub fn parse(value: &str) -> Result<Database, String> {
+        if value.starts_with("postgres://") || value.starts_with("postgresql://") {
+            return Ok(Database::Postgres(PostgresUrl(value.to_string())));
+        }
+        let lower = value.trim_start().to_ascii_lowercase();
+        if lower.starts_with("postgres:") || lower.starts_with("postgresql:") {
+            // Not the value itself: it may hold a password.
+            return Err(
+                "CHAPPE_DB looks like a PostgreSQL URL but does not start with postgres:// or \
+                 postgresql://"
+                    .into(),
+            );
+        }
+        Ok(Database::Sqlite(value.into()))
+    }
+
+    /// What the log says: the SQLite path, or "postgres" and the host.
+    pub fn describe(&self) -> String {
+        match self {
+            Database::Sqlite(path) => path.display().to_string(),
+            Database::Postgres(url) => {
+                crate::storage::describe_postgres(url.expose(), |k| std::env::var(k).ok())
+            }
+        }
     }
 }
 
@@ -186,6 +242,56 @@ mod tests {
         assert!(config(&[("CHAPPE_WEBHOOK_SECRET", "short")]).is_err());
         assert!(config(&[("CHAPPE_WEBHOOK_SECRET_FILE", "/nonexistent/secret")]).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_database_is_a_sqlite_path_unless_it_is_a_postgres_url() {
+        let path = |c: Config| match c.db {
+            Database::Sqlite(p) => p,
+            Database::Postgres(_) => panic!("not a path"),
+        };
+        assert_eq!(path(config(&[]).unwrap()), PathBuf::from("chappe-bus.db"));
+        assert_eq!(
+            path(config(&[("CHAPPE_DB", "/data/bus.db")]).unwrap()),
+            PathBuf::from("/data/bus.db")
+        );
+        for url in ["postgres://db.example/bus", "postgresql://db.example/bus"] {
+            match Database::parse(url).unwrap() {
+                Database::Postgres(u) => assert_eq!(u.expose(), url),
+                Database::Sqlite(_) => panic!("{url} is PostgreSQL"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_misspelt_postgres_url_is_refused_without_echoing_it() {
+        for url in [
+            "postgres:/db.example/bus".to_string(),
+            format!("{}://u:{}@db.example/bus", "PostgreSQL", "pw-made-up"),
+        ] {
+            let err = Database::parse(&url).err().unwrap();
+            assert!(err.contains("postgres://"), "{err}");
+            assert!(
+                !err.contains("pw-made-up") && !err.contains("db.example"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_postgres_url_is_never_shown() {
+        // The scheme apart, so that no URL with a password sits in the source.
+        let url = format!(
+            "{}://alice:{}@db.example:5432/bus",
+            "postgres", "pw-made-up"
+        );
+        let db = Database::parse(&url).unwrap();
+        let Database::Postgres(u) = &db else {
+            panic!("PostgreSQL")
+        };
+        assert_eq!(format!("{u:?}"), "PostgresUrl(***)");
+        let shown = db.describe();
+        assert_eq!(shown, "postgres on db.example");
     }
 
     #[test]
