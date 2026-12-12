@@ -15,7 +15,6 @@ use crate::storage::{
 use crate::store::Result;
 
 mod send;
-pub(crate) use send::agent_run;
 
 /// Makes sure the project and its `general` and `events` topics exist.
 pub(crate) fn ensure_project(conn: &Connection, project: &str) -> rusqlite::Result<()> {

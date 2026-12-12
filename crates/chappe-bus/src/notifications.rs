@@ -14,9 +14,11 @@
 
 use std::collections::HashSet;
 
-use rusqlite::{Connection, params};
+#[cfg(test)]
+use rusqlite::params;
 
-use crate::messaging::MAX_AGENT_RUN;
+use crate::messaging::{Approval, MAX_AGENT_RUN};
+use crate::storage::{ClosedAsk, OwnerQuestion, SilentHost, TopicMark, Tx};
 use crate::store::{Result, Store};
 
 /// A host that has not asked for work for this long, with sessions on its machine, is a problem.
@@ -35,165 +37,139 @@ pub struct Notification {
     pub seen: bool,
 }
 
-/// The critical conditions now, newest first; `seen` is filled by the store.
-fn collect(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Notification>> {
+/// What the conditions are derived from, as the store reads it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Facts {
+    pub questions: Vec<OwnerQuestion>,
+    /// Each topic with its run of agents' messages since the owner last wrote in it.
+    pub topics: Vec<(TopicMark, i64)>,
+    pub closed: Vec<ClosedAsk>,
+    pub silent_hosts: Vec<SilentHost>,
+    /// The approval requests that wait for a decision.
+    pub pending: Vec<Approval>,
+}
+
+/// Reads what the conditions at `now` are derived from.
+fn facts(tx: &dyn Tx, now: i64) -> Result<Facts> {
+    let mut topics = Vec::new();
+    for mark in tx.topic_marks()? {
+        let run = tx.agent_run(&mark.project, &mark.topic)?;
+        topics.push((mark, run));
+    }
+    Ok(Facts {
+        questions: tx.open_owner_questions(now - 7 * DAY)?,
+        topics,
+        closed: tx.closed_asks(now - DAY)?,
+        silent_hosts: tx.silent_hosts(now - HOST_SILENT_SECS, now - SESSION_LIVE_SECS)?,
+        pending: tx.pending_approvals()?,
+    })
+}
+
+/// The critical conditions at `now`, newest first, each marked seen when its key is in `seen`.
+pub(crate) fn notifications_of(
+    facts: Facts,
+    seen: &HashSet<String>,
+    now: i64,
+) -> Vec<Notification> {
     let mut out: Vec<Notification> = Vec::new();
-    let item = |key: String, text: String, link: String, at: i64| Notification {
-        key,
-        text,
-        link,
-        at,
-        seen: false,
+    let mut item = |key: String, text: String, link: String, at: i64| {
+        let seen = seen.contains(&key);
+        out.push(Notification {
+            key,
+            text,
+            link,
+            at,
+            seen,
+        });
     };
 
     // 1. A question to the owner that is still open.
-    let mut stmt = conn.prepare(
-        "SELECT m.id, m.project, m.topic, COALESCE(m.sender_name, m.sender), m.text, m.created_at
-         FROM messages m
-         WHERE m.kind = 'owner' AND m.created_at > ?1
-           AND m.id NOT IN (SELECT id FROM approvals)
-           AND NOT EXISTS (SELECT 1 FROM messages o
-                           WHERE o.project = m.project AND o.topic = m.topic
-                             AND o.sender = 'owner' AND o.id > m.id)",
-    )?;
-    let rows = stmt.query_map([now - 7 * DAY], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, i64>(5)?,
-        ))
-    })?;
-    for row in rows {
-        let (id, project, topic, who, text, at) = row?;
-        let first = text
+    for q in facts.questions {
+        let first = q
+            .text
             .lines()
             .next()
             .unwrap_or("")
             .chars()
             .take(120)
             .collect::<String>();
-        out.push(item(
-            format!("owner:{id}"),
-            format!("{who} asks you in {project}/{topic}: {first}"),
-            format!("/m/{id}"),
-            at,
-        ));
+        item(
+            format!("owner:{}", q.id),
+            format!("{} asks you in {}/{}: {first}", q.who, q.project, q.topic),
+            format!("/m/{}", q.id),
+            q.at,
+        );
     }
 
     // 2. Topics the loop guard paused.
-    let mut stmt = conn.prepare(
-        "SELECT t.project, t.name, COALESCE((SELECT MAX(id) FROM messages o
-                    WHERE o.project = t.project AND o.topic = t.name AND o.sender = 'owner'), 0),
-                (SELECT MAX(created_at) FROM messages x WHERE x.project = t.project AND x.topic = t.name)
-         FROM topics t",
-    )?;
-    let topics = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, Option<i64>>(3)?,
-            ))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    for (project, topic, owner_id, last) in topics {
-        let run = crate::storage::sqlite_message::agent_run(conn, &project, &topic)?;
+    for (mark, run) in facts.topics {
         if run >= MAX_AGENT_RUN {
-            out.push(item(
-                format!("paused:{project}/{topic}:{owner_id}"),
+            let TopicMark {
+                project,
+                topic,
+                owner_last,
+                last_at,
+            } = mark;
+            item(
+                format!("paused:{project}/{topic}:{owner_last}"),
                 format!("{project}/{topic} is paused: {run} messages of agents without you"),
                 format!("/p/{project}/{topic}"),
-                last.unwrap_or(now),
-            ));
+                last_at.unwrap_or(now),
+            );
         }
     }
 
     // 3. Asks closed unanswered.
-    let mut stmt = conn.prepare(
-        "SELECT m.id, COALESCE(m.sender_name, m.sender), COALESCE(m.to_handle, m.target, '?'), c.at
-         FROM ask_closed c JOIN messages m ON m.id = c.message_id
-         WHERE c.at > ?1",
-    )?;
-    let rows = stmt.query_map([now - DAY], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, i64>(3)?,
-        ))
-    })?;
-    for row in rows {
-        let (id, from, to, at) = row?;
-        out.push(item(
-            format!("closed:{id}"),
-            format!("Request #{id} of {from} to {to} was closed without an answer"),
-            format!("/m/{id}"),
-            at,
-        ));
+    for c in facts.closed {
+        item(
+            format!("closed:{}", c.id),
+            format!(
+                "Request #{} of {} to {} was closed without an answer",
+                c.id, c.from, c.to
+            ),
+            format!("/m/{}", c.id),
+            c.at,
+        );
     }
 
     // 4. A host that went quiet while its machine has sessions.
-    let mut stmt = conn.prepare(
-        "SELECT h.machine, h.last_poll FROM hosts h
-         WHERE h.last_poll < ?1
-           AND EXISTS (SELECT 1 FROM sessions s WHERE s.machine = h.machine AND s.left_at IS NULL
-                       AND s.steward = 0 AND s.last_seen > ?2)",
-    )?;
-    let rows = stmt.query_map(
-        params![now - HOST_SILENT_SECS, now - SESSION_LIVE_SECS],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
-    )?;
-    for row in rows {
-        let (machine, last) = row?;
-        out.push(item(
-            format!("host:{machine}:{last}"),
-            format!("The host daemon of {machine} has not answered since {} UTC: sessions there cannot be woken", crate::message::format_hm(last)),
+    for h in facts.silent_hosts {
+        item(
+            format!("host:{}:{}", h.machine, h.last_poll),
+            format!(
+                "The host daemon of {} has not answered since {} UTC: sessions there cannot be woken",
+                h.machine,
+                crate::message::format_hm(h.last_poll)
+            ),
             "/".to_string(),
-            last,
-        ));
+            h.last_poll,
+        );
     }
+
     // 5. Approval requests that wait for a decision.
-    let mut stmt = conn.prepare(
-        "SELECT a.id, a.handle, a.action, a.target, a.created_at FROM approvals a
-         WHERE a.state = 'pending' AND a.expires_at > ?1",
-    )?;
-    let rows = stmt.query_map([now], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, i64>(4)?,
-        ))
-    })?;
-    for row in rows {
-        let (id, handle, action, target, at) = row?;
-        out.push(item(
-            format!("approve:{id}"),
-            format!("{handle} asks you to approve: {action} {target}"),
-            format!("/t/{id}"),
-            at,
-        ));
+    for a in facts.pending.into_iter().filter(|a| a.expires_at > now) {
+        item(
+            format!("approve:{}", a.id),
+            format!(
+                "{} asks you to approve: {} {}",
+                a.handle, a.action, a.target
+            ),
+            format!("/t/{}", a.id),
+            a.created_at,
+        );
     }
     out.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.key.cmp(&b.key)));
-    Ok(out)
+    out
 }
 
 impl Store {
     /// The critical conditions now, newest first, each marked seen or new.
     pub fn notifications(&self, now: i64) -> Result<Vec<Notification>> {
-        self.atomic(|tx| crate::messaging::expire_approvals(tx, now))?;
-        let conn = self.conn();
-        let mut items = collect(&conn, now)?;
-        let seen = seen_keys(&conn)?;
-        for i in &mut items {
-            i.seen = seen.contains(&i.key);
-        }
-        Ok(items)
+        self.atomic(|tx| {
+            crate::messaging::expire_approvals(tx, now)?;
+            let facts = facts(tx, now)?;
+            Ok(notifications_of(facts, &tx.seen_keys()?, now))
+        })
     }
 
     /// How many of them the owner has not seen.
@@ -204,26 +180,13 @@ impl Store {
     /// The owner looked at these items: they are seen. Only what was shown is marked, so an item
     /// that appeared meanwhile stays new.
     pub fn mark_notifications_seen(&self, shown: &[Notification], now: i64) -> Result<()> {
-        let conn = self.conn();
-        for item in shown {
-            conn.execute(
-                "INSERT INTO owner_seen (key, at) VALUES (?1, ?2)
-                 ON CONFLICT (key) DO UPDATE SET at = excluded.at",
-                params![item.key, now],
-            )?;
-        }
-        // What was seen long ago and is not listed any more does not need a row.
-        conn.execute("DELETE FROM owner_seen WHERE at < ?1", [now - 14 * DAY])?;
-        Ok(())
+        let keys: Vec<&str> = shown.iter().map(|n| n.key.as_str()).collect();
+        self.atomic(|tx| {
+            tx.mark_seen(&keys, now)?;
+            // What was seen long ago and is not listed any more does not need a row.
+            tx.forget_seen(now - 14 * DAY)
+        })
     }
-}
-
-fn seen_keys(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
-    let mut stmt = conn.prepare("SELECT key FROM owner_seen")?;
-    let keys = stmt
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<std::result::Result<HashSet<_>, _>>()?;
-    Ok(keys)
 }
 
 #[cfg(test)]

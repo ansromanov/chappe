@@ -6,9 +6,11 @@
 //! decision logic; `contract` holds the one test suite that every backend (the fake
 //! included) must pass.
 
+pub mod activity;
 pub mod approval;
 pub mod fake;
 pub mod message;
+pub mod notification;
 pub mod registry;
 mod sqlite;
 pub mod wake;
@@ -16,16 +18,16 @@ pub mod wake;
 #[cfg(test)]
 mod contract;
 
+pub use activity::{ActivityStore, CollisionKey, ReportedEdits};
 pub use approval::{ApprovalCounts, ApprovalStore, NewApproval};
 pub use message::{
     AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord, QueuedMessage,
     Rejection, SentCounts, StewardFacts, StewardNotice, TopicFacts,
 };
+pub use notification::{ClosedAsk, NotificationStore, OwnerQuestion, SilentHost, TopicMark};
 pub use registry::{RegistryStore, StoredToken};
 #[cfg(test)]
 pub(crate) use sqlite::MIGRATIONS;
-/// The SQL of the approval area, for the owner's reads and decisions that still query a
-/// connection. Transitional, like `sqlite_registry`.
 /// The SQL of the messaging area, for the modules that still query a connection.
 /// Transitional, like `sqlite_registry`.
 pub(crate) use sqlite::message as sqlite_message;
@@ -38,4 +40,7 @@ pub use wake::{ProcessRecord, StoredWake, WaiterSeen, WakeState, WakeStore, Wake
 /// Everything a transaction can do: a supertrait of the area traits. It grows with
 /// each area that moves behind a trait. [`crate::store::Store::atomic`] hands it to the
 /// closure it runs.
-pub trait Tx: RegistryStore + WakeStore + MessageStore + ApprovalStore {}
+pub trait Tx:
+    RegistryStore + WakeStore + MessageStore + ApprovalStore + NotificationStore + ActivityStore
+{
+}

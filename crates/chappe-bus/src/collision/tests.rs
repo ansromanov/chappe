@@ -218,3 +218,104 @@ fn a_told_collision_is_counted_once_per_pair_not_per_note() {
     let out = store.metrics().render();
     assert!(out.contains("chappe_collision_notes_total 1\n"), "{out}");
 }
+
+// The pure helpers and the read, decide, apply over the fake.
+
+#[test]
+fn a_pair_is_stored_lesser_handle_first_and_told_again_after_the_hour() {
+    assert_eq!(pair("kernel-1", "audio-1"), ("audio-1", "kernel-1"));
+    assert_eq!(pair("audio-1", "kernel-1"), ("audio-1", "kernel-1"));
+    assert!(tell_again(None, T0));
+    assert!(!tell_again(Some(T0), T0 + TELL_AGAIN_SECS - 1));
+    assert!(tell_again(Some(T0), T0 + TELL_AGAIN_SECS));
+}
+
+#[test]
+fn the_notice_names_the_path_the_other_session_and_its_branch() {
+    let text = notice("src/a.rs", REPO, "kernel-1", Some("fix/a"));
+    assert!(
+        text.starts_with("Collision: the path `src/a.rs` of github.com/acme/core"),
+        "{text}"
+    );
+    assert!(
+        text.contains("kernel-1 (branch fix/a) in another worktree"),
+        "{text}"
+    );
+    assert!(text.contains("chappe ask --to kernel-1 ..."), "{text}");
+    assert!(!notice("src/a.rs", REPO, "kernel-1", None).contains("branch"));
+}
+
+mod over_the_fake {
+    use super::*;
+    use crate::activity::Activity;
+    use crate::storage::fake::Fake;
+    use crate::storage::{ActivityStore, MessageStore, RegistryStore};
+
+    fn fake_session(fake: &Fake, handle: &str, root: &str, branch: Option<&str>) -> Session {
+        let new = NewSession {
+            roles: vec!["dev".into()],
+            project: "demo".into(),
+            branch: branch.map(str::to_string),
+            ..NewSession::default()
+        };
+        fake.insert_session(handle, &agent(), &new, false, T0)
+            .unwrap();
+        fake.set_activity(
+            handle,
+            &Activity {
+                tool: Some("Edit".into()),
+                command: None,
+                files: files(&["src/a.rs"]),
+                repo: Some(REPO.into()),
+                root: Some(root.into()),
+                at: T0 + 1,
+            },
+        )
+        .unwrap();
+        fake.session(handle).unwrap().unwrap()
+    }
+
+    #[test]
+    fn both_sessions_get_a_note_once_an_hour() {
+        let fake = Fake::new();
+        fake_session(&fake, "audio-1", "/w/one", None);
+        let me = fake_session(&fake, "kernel-1", "/w/two", Some("fix/a"));
+        let new = files(&["src/a.rs"]);
+        let told = fake.atomic(|tx| tell_in(tx, &me, &new, T0 + 2)).unwrap();
+        assert_eq!(told, 1);
+        let a = fake.take_notes("audio-1", T0 + 3).unwrap();
+        let k = fake.take_notes("kernel-1", T0 + 3).unwrap();
+        assert!(
+            a.len() == 1 && a[0].contains("kernel-1 (branch fix/a)"),
+            "{a:?}"
+        );
+        assert!(k.len() == 1 && k[0].contains("audio-1 in another"), "{k:?}");
+        assert_eq!(
+            fake.atomic(|tx| tell_in(tx, &me, &new, T0 + 600)).unwrap(),
+            0
+        );
+        assert_eq!(
+            fake.atomic(|tx| tell_in(tx, &me, &[], T0 + 4000)).unwrap(),
+            0,
+            "no new path"
+        );
+    }
+
+    #[test]
+    fn a_failed_note_leaves_no_record_of_the_pair() {
+        // The record and the notes are one transaction: a rollback leaves neither.
+        let fake = Fake::new();
+        fake_session(&fake, "audio-1", "/w/one", None);
+        let me = fake_session(&fake, "kernel-1", "/w/two", None);
+        let new = files(&["src/a.rs"]);
+        let err = fake
+            .atomic(|tx| {
+                tell_in(tx, &me, &new, T0 + 2)?;
+                Err::<(), _>(crate::store::StoreError::NoSuchTopic)
+            })
+            .unwrap_err();
+        assert!(matches!(err, crate::store::StoreError::NoSuchTopic));
+        assert!(fake.take_notes("audio-1", T0 + 3).unwrap().is_empty());
+        assert_eq!(fake.atomic(|tx| tell_in(tx, &me, &new, T0 + 4)).unwrap(), 1);
+    }
+}

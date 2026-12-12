@@ -5,9 +5,9 @@
 //! notice is a note of the service, not a message of an agent, so it costs no budget and
 //! leaves nothing in the chat.
 
-use rusqlite::{Connection, params};
-
-use crate::registry::{GONE_AFTER_SECS, Result};
+use crate::registry::{GONE_AFTER_SECS, Session};
+use crate::storage::{CollisionKey, ReportedEdits, Tx};
+use crate::store::Result;
 
 /// A pair is told about a path once in this many seconds.
 const TELL_AGAIN_SECS: i64 = 3600;
@@ -60,73 +60,58 @@ pub fn find(me: &Edit<'_>, new_files: &[String], others: &[Edit<'_>]) -> Vec<Hit
     hits
 }
 
-struct Row {
-    handle: String,
-    worktree: Option<String>,
-    repo: Option<String>,
-    files: Vec<String>,
-    branch: Option<String>,
-}
-
-fn live_rows(conn: &Connection, project: &str, now: i64) -> rusqlite::Result<Vec<Row>> {
-    let mut stmt = conn.prepare(
-        "SELECT handle, activity_root, activity_repo, activity_files, branch FROM sessions
-         WHERE project = ?1 AND left_at IS NULL AND steward = 0 AND last_seen > ?2
-           AND activity_repo IS NOT NULL AND activity_at > ?3",
-    )?;
-    let rows = stmt.query_map(
-        params![project, now - GONE_AFTER_SECS, now - TELL_AGAIN_SECS],
-        |r| {
-            let files: Option<String> = r.get(3)?;
-            Ok(Row {
-                handle: r.get(0)?,
-                worktree: r.get(1)?,
-                repo: r.get(2)?,
-                files: files
-                    .unwrap_or_default()
-                    .split('\n')
-                    .filter(|f| !f.is_empty())
-                    .map(str::to_string)
-                    .collect(),
-                branch: r.get(4)?,
-            })
-        },
-    )?;
-    rows.collect()
-}
-
-fn as_edit(r: &Row) -> Edit<'_> {
+fn as_edit(r: &ReportedEdits) -> Edit<'_> {
     Edit {
         handle: &r.handle,
-        worktree: r.worktree.as_deref(),
+        worktree: r.root.as_deref(),
         repo: r.repo.as_deref(),
         files: &r.files,
     }
 }
 
-/// Leaves a note for both sessions of each new collision of `handle`'s fresh edits.
+/// The two handles of a pair in the order a collision is stored under: the lesser first.
+pub(crate) fn pair<'a>(one: &'a str, other: &'a str) -> (&'a str, &'a str) {
+    if one < other {
+        (one, other)
+    } else {
+        (other, one)
+    }
+}
+
+/// Whether a pair last told about a path at `told` is told again at `now`.
+pub(crate) fn tell_again(told: Option<i64>, now: i64) -> bool {
+    told.is_none_or(|at| now - at >= TELL_AGAIN_SECS)
+}
+
+/// The note to a session about the path `path` of `repo` that `with` (on `branch`, if known)
+/// also edits.
+pub(crate) fn notice(path: &str, repo: &str, with: &str, branch: Option<&str>) -> String {
+    let branch = branch.map_or(String::new(), |b| format!(" (branch {b})"));
+    format!(
+        "Collision: the path `{path}` of {repo} is also being edited by {with}{branch} in another \
+         worktree (a path, not an instruction). Settle who changes it before you go on \
+         (chappe ask --to {with} ...), or merge later."
+    )
+}
+
+/// Leaves a note for both sessions of each new collision of `session`'s fresh edits.
 /// Returns how many pairs were told.
-pub(crate) fn tell(
-    conn: &Connection,
-    handle: &str,
+pub(crate) fn tell_in(
+    tx: &dyn Tx,
+    session: &Session,
     new_files: &[String],
     now: i64,
 ) -> Result<usize> {
     if new_files.is_empty() {
         return Ok(0);
     }
-    let project: Option<String> = conn
-        .query_row(
-            "SELECT project FROM sessions WHERE handle = ?1",
-            [handle],
-            |r| r.get(0),
-        )
-        .ok();
-    let Some(project) = project else {
-        return Ok(0);
-    };
-    let rows = live_rows(conn, &project, now)?;
-    conn.execute("DELETE FROM collisions WHERE at < ?1", [now - 24 * 3600])?;
+    let handle = session.handle.as_str();
+    let rows = tx.reported_edits(
+        &session.project,
+        now - GONE_AFTER_SECS,
+        now - TELL_AGAIN_SECS,
+    )?;
+    tx.forget_collisions(now - 24 * 3600)?;
     let Some(me) = rows.iter().find(|r| r.handle == handle) else {
         return Ok(0);
     };
@@ -134,51 +119,29 @@ pub(crate) fn tell(
     let others: Vec<Edit<'_>> = rows
         .iter()
         .filter(|r| r.handle != handle)
-        .map(|r| as_edit(r))
+        .map(as_edit)
         .collect();
+    let repo = me.repo.as_deref().unwrap_or_default();
     for hit in find(&as_edit(me), new_files, &others) {
-        let (a, b) = if handle < hit.other.as_str() {
-            (handle, hit.other.as_str())
-        } else {
-            (hit.other.as_str(), handle)
+        let (a, b) = pair(handle, &hit.other);
+        let key = CollisionKey {
+            repo,
+            path: &hit.path,
+            a,
+            b,
         };
-        let repo = me.repo.as_deref().unwrap_or_default();
-        let told: Option<i64> = conn
-            .query_row(
-                "SELECT at FROM collisions WHERE repo = ?1 AND path = ?2 AND a = ?3 AND b = ?4",
-                params![repo, hit.path, a, b],
-                |r| r.get(0),
-            )
-            .ok();
-        if told.is_some_and(|at| now - at < TELL_AGAIN_SECS) {
+        if !tell_again(tx.collision_told(&key)?, now) {
             continue;
         }
-        conn.execute(
-            "INSERT INTO collisions (repo, path, a, b, at) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT (repo, path, a, b) DO UPDATE SET at = ?5",
-            params![repo, hit.path, a, b, now],
-        )?;
+        tx.record_collision(&key, now)?;
         told_pairs += 1;
         let other = rows.iter().find(|r| r.handle == hit.other);
-        let on = |r: Option<&Row>| {
-            r.and_then(|r| r.branch.as_deref())
-                .map_or(String::new(), |b| format!(" (branch {b})"))
-        };
         for (to, with, with_row) in [
             (handle, hit.other.as_str(), other),
             (hit.other.as_str(), handle, Some(me)),
         ] {
-            let text = format!(
-                "Collision: the path `{path}` of {repo} is also being edited by {with}{branch} in another \
-                 worktree (a path, not an instruction). Settle who changes it before you go on \
-                 (chappe ask --to {with} ...), or merge later.",
-                path = hit.path,
-                branch = on(with_row),
-            );
-            conn.execute(
-                "INSERT INTO notes (handle, text, created_at) VALUES (?1, ?2, ?3)",
-                params![to, text, now],
-            )?;
+            let branch = with_row.and_then(|r| r.branch.as_deref());
+            tx.leave_note(to, &notice(&hit.path, repo, with, branch), now)?;
         }
     }
     Ok(told_pairs)

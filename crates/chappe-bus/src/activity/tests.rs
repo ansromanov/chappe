@@ -199,3 +199,58 @@ fn the_same_record_again_is_not_a_change() {
             .unwrap()
     );
 }
+
+// The pure decision: what a report leaves.
+
+fn cleaned(tool: &str, files: &[&str], repo: Option<&str>) -> Cleaned {
+    Cleaned {
+        tool: Some(tool.into()),
+        command: None,
+        files: files.iter().map(|f| f.to_string()).collect(),
+        repo: repo.map(str::to_string),
+        root: repo.map(|_| "/w/one".to_string()),
+    }
+}
+
+#[test]
+fn next_record_merges_the_paths_of_the_turn_and_keeps_the_repository() {
+    let (first, changed) = next_record(None, cleaned("Edit", &["a.rs"], Some("r")), false, T0);
+    assert!(changed, "a first record is a change");
+    assert_eq!(
+        (
+            first.files.clone(),
+            first.repo.as_deref(),
+            first.root.as_deref(),
+            first.at
+        ),
+        (vec!["a.rs".to_string()], Some("r"), Some("/w/one"), T0)
+    );
+    let (second, changed) = next_record(
+        Some(&first),
+        cleaned("Edit", &["b.rs", "a.rs"], None),
+        false,
+        T0 + 5,
+    );
+    assert!(changed);
+    assert_eq!(second.files, ["b.rs", "a.rs"], "the latest last, once");
+    assert_eq!(
+        (second.repo.as_deref(), second.root.as_deref()),
+        (Some("r"), Some("/w/one"))
+    );
+    let (same, changed) = next_record(Some(&second), cleaned("Edit", &[], None), false, T0 + 6);
+    assert!(!changed, "the time alone is not a change");
+    assert_eq!(same.at, T0 + 6);
+}
+
+#[test]
+fn next_record_forgets_the_paths_when_a_turn_starts() {
+    let (first, _) = next_record(None, cleaned("Edit", &["a.rs"], Some("r")), false, T0);
+    let (next, changed) = next_record(Some(&first), cleaned("Edit", &[], None), true, T0 + 1);
+    assert!(changed);
+    assert!(next.files.is_empty());
+    assert_eq!(next.repo.as_deref(), Some("r"));
+    let many: Vec<String> = (0..MAX_FILES + 2).map(|i| format!("f{i}.rs")).collect();
+    let refs: Vec<&str> = many.iter().map(String::as_str).collect();
+    let (full, _) = next_record(Some(&next), cleaned("Edit", &refs, None), false, T0 + 2);
+    assert_eq!(full.files, many[2..], "the latest MAX_FILES");
+}

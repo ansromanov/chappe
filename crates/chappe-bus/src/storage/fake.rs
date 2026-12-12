@@ -11,8 +11,10 @@ use crate::messaging::{Approval, ThreadState};
 use crate::registry::Session;
 use crate::store::Result;
 
+mod activity;
 mod approval;
 mod message;
+mod notification;
 mod registry;
 mod wake;
 
@@ -42,6 +44,10 @@ struct State {
     /// The keys of stewards' notices: agent, pull request, head, reason, and when.
     steward_notices: Vec<(String, String, String, String, i64)>,
     approvals: BTreeMap<i64, Approval>,
+    /// The keys of the notifications the owner has seen, and when.
+    owner_seen: BTreeMap<String, i64>,
+    /// When a pair was told about a path: by repository, path and the pair in order.
+    collisions: BTreeMap<(String, String, String, String), i64>,
 }
 
 /// A stored session and what the stored row has beyond [`Session`].
