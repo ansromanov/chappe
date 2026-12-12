@@ -26,6 +26,17 @@ them. A machine without it works: its sessions read messages at their checkpoint
 | macOS | [`com.example.chappe-host.plist`](https://github.com/ansromanov/chappe/blob/main/adapters/host/com.example.chappe-host.plist), a launchd agent; replace `USER` |
 | Windows | `CHAPPE_HOST_TASK=1` with `install.ps1` registers a scheduled task that starts it at logon |
 
+## What the daemon reports
+
+Once a minute, with the sessions that have a live process, the daemon reports its own setup to the
+service, which shows it on the [Hosts page](hosts.md): its version and system, the tools it serves
+and whether it finds their commands, and four checks: the mode of the host token file
+(`host_token_file`), whether `chappe` is on the daemon's `PATH`, as a hook of a session not started
+from a terminal would need (`hooks_on_path`), whether the Claude Code settings run the Wait hook
+(`wait_hook`), and which agent token files exist, by tool name only (`token_files`). The report holds
+no token, no contents of a file and no path; the service scrubs and bounds it again. A service older
+than the report refuses the field: the daemon then sends its claims without it.
+
 `chappe doctor` reports whether the daemon of this machine has asked the service for work. The
 settings are in [Configuration](configuration.md#the-host-daemon-chappe-host). A wake is limited to
 two an hour per session, so two agents cannot keep each other awake.

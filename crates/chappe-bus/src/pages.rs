@@ -31,6 +31,8 @@ pub fn routes() -> Router<Shared> {
         .route("/m/{id}", get(message))
         .route("/notifications", get(notifications))
         .route("/stats", get(stats))
+        .route("/hosts", get(hosts))
+        .route("/hosts.json", get(hosts_json))
         .route("/p/{project}", get(project_home))
         .route("/p/{project}/people", get(people))
         .route("/p/{project}/topics", post(create_topic))
@@ -412,6 +414,24 @@ async fn stats(State(state): State<Shared>) -> Response {
         Err(e) => return server_error(e),
     };
     Html(html::stats_page(&nav, &stats, now)).into_response()
+}
+
+/// The Hosts page (ADR 0005), behind the sign-on like every page.
+async fn hosts(State(state): State<Shared>) -> Response {
+    let (view, nav) = match (state.store.hosts(now()), state.store.nav()) {
+        (Ok(view), Ok(nav)) => (view, nav),
+        (Err(e), _) | (_, Err(e)) => return server_error(e),
+    };
+    Html(html::hosts_page(&nav, &view)).into_response()
+}
+
+/// The data of the Hosts page as JSON for the owner: under the sign-on, not under `/v1`,
+/// which the ingress routes around it.
+async fn hosts_json(State(state): State<Shared>) -> Response {
+    match state.store.hosts(now()) {
+        Ok(view) => axum::Json(view).into_response(),
+        Err(e) => server_error(e),
+    }
 }
 
 async fn messages(

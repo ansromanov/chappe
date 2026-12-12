@@ -1,0 +1,164 @@
+{
+  "now": 1800259200,
+  "hosts": [
+    {
+      "machine": "host-a",
+      "health": "degraded",
+      "reasons": [
+        "the host daemon has not asked for work for 103 min: idle sessions are not woken",
+        "hooks_on_path: chappe is not on the PATH of the daemon"
+      ],
+      "daemon": {
+        "status": "stale",
+        "last_poll": 1800253001,
+        "reported_at": 1800252000,
+        "version": "1.2.3",
+        "os": "linux"
+      },
+      "checks": [
+        {
+          "name": "host_token_file",
+          "ok": true,
+          "detail": "mode 0600"
+        },
+        {
+          "name": "hooks_on_path",
+          "ok": false,
+          "detail": "chappe is not on the PATH of the daemon"
+        },
+        {
+          "name": "wait_hook",
+          "ok": true,
+          "detail": "configured"
+        },
+        {
+          "name": "token_files",
+          "ok": true,
+          "detail": "shared token"
+        }
+      ],
+      "harnesses": [
+        {
+          "tool": "claude",
+          "health": "ok",
+          "reasons": [],
+          "token": true,
+          "served": true,
+          "binary_found": true,
+          "last_signal": 1800259140,
+          "last_wake": {
+            "at": 1800253000,
+            "result": "claimed",
+            "note": null
+          },
+          "sessions": [
+            {
+              "handle": "dev-<id>",
+              "name": null,
+              "project": "demo",
+              "branch": null,
+              "state": "active",
+              "last_signal": 1800259140
+            },
+            {
+              "handle": "web-<id>",
+              "name": null,
+              "project": "web",
+              "branch": null,
+              "state": "idle",
+              "last_signal": 1800253500
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "machine": "lab",
+      "health": "unknown",
+      "reasons": [],
+      "daemon": {
+        "status": "none",
+        "last_poll": null,
+        "reported_at": null,
+        "version": null,
+        "os": null
+      },
+      "checks": [],
+      "harnesses": [
+        {
+          "tool": "claude",
+          "health": "unknown",
+          "reasons": [
+            "no session of claude has signalled yet"
+          ],
+          "token": true,
+          "served": null,
+          "binary_found": null,
+          "last_signal": null,
+          "last_wake": null,
+          "sessions": []
+        }
+      ]
+    },
+    {
+      "machine": "mac",
+      "health": "broken",
+      "reasons": [],
+      "daemon": {
+        "status": "online",
+        "last_poll": 1800259170,
+        "reported_at": 1800259170,
+        "version": "1.2.3",
+        "os": "linux"
+      },
+      "checks": [
+        {
+          "name": "wait_hook",
+          "ok": null,
+          "detail": "no Claude Code settings"
+        }
+      ],
+      "harnesses": [
+        {
+          "tool": "claude",
+          "health": "unknown",
+          "reasons": [
+            "no session of claude has signalled yet"
+          ],
+          "token": true,
+          "served": true,
+          "binary_found": true,
+          "last_signal": null,
+          "last_wake": null,
+          "sessions": []
+        },
+        {
+          "tool": "codex",
+          "health": "broken",
+          "reasons": [
+            "the host daemon does not find the codex command: a wake cannot start it"
+          ],
+          "token": true,
+          "served": true,
+          "binary_found": false,
+          "last_signal": 1800252900,
+          "last_wake": {
+            "at": 1800252800,
+            "result": "pending",
+            "note": null
+          },
+          "sessions": [
+            {
+              "handle": "audio-<id>",
+              "name": null,
+              "project": "demo",
+              "branch": null,
+              "state": "idle",
+              "last_signal": 1800252900
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -13,6 +13,7 @@ mod engine;
 mod error;
 pub mod fake;
 pub mod forge;
+pub mod host;
 pub mod message;
 #[allow(
     clippy::disallowed_types,
@@ -49,6 +50,7 @@ pub use error::{Result, StoreError};
 pub use forge::{
     DueDigest, ForgeActivity, ForgeHorizon, ForgeStore, LeaseFacts, NewClaim, NewLease,
 };
+pub use host::{HostPoll, HostStore, LastWake, StoredHostReport, ToolSignal};
 pub use message::{
     AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord, QueuedMessage,
     Rejection, SentCounts, StewardFacts, StewardNotice, TopicFacts,
@@ -84,5 +86,6 @@ pub trait Tx:
     + ActivityStore
     + ForgeStore
     + StatsStore
+    + HostStore
 {
 }

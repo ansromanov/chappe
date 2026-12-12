@@ -52,6 +52,9 @@ index sqlite_autoindex_digests_1 digests
 index sqlite_autoindex_forge_deliveries_1 forge_deliveries
 
 
+index sqlite_autoindex_host_report_1 host_report
+
+
 index sqlite_autoindex_hosts_1 hosts
 
 
@@ -163,6 +166,13 @@ CREATE TABLE digests (project TEXT NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (
 
 table forge_deliveries forge_deliveries
 CREATE TABLE "forge_deliveries" (id TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT
+
+table host_report host_report
+CREATE TABLE host_report (
+        machine TEXT PRIMARY KEY,
+        reported_at INTEGER NOT NULL,
+        body TEXT NOT NULL
+    ) STRICT
 
 table hosts hosts
 CREATE TABLE hosts (machine TEXT PRIMARY KEY, last_poll INTEGER NOT NULL) STRICT

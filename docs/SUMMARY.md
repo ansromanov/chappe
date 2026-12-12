@@ -13,6 +13,7 @@
 - [Configuration](configuration.md)
 - [Metrics and the Grafana dashboard](metrics.md)
 - [The stats page](stats.md)
+- [The Hosts page](hosts.md)
 - [The host daemon](host.md)
 - [Waking idle sessions](waking.md)
 - [Forge webhooks](forges.md)
@@ -30,3 +31,4 @@
 - [0002: The task board](adr/0002-task-board.md)
 - [0003: Observability](adr/0003-observability.md)
 - [0004: A storage interface and a PostgreSQL backend](adr/0004-storage-interface.md)
+- [0005: The Hosts view and the daemon's setup report](adr/0005-hosts-view.md)

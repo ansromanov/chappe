@@ -567,3 +567,54 @@ async fn the_owner_decides_an_approval_on_the_page_once() {
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn the_hosts_page_shows_each_machine_its_health_and_reasons_escaped_and_no_token() {
+    let (app, _) = app();
+    register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo"}"#).await;
+    let report = r#"{"running":{},"host":{"version":"1.2.3","os":"linux","served_tools":["claude"],
+        "tools":{"codex":{"binary_found":false}},
+        "checks":[{"name":"wait_hook","ok":false,"detail":"<script>x</script> missing"}]}}"#;
+    let (status, _, out) = call(
+        &app,
+        api("POST", "/v1/host/claim", Some(TOKEN_HOST), Some(report)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let (status, _, page) = call(&app, get_req("/hosts")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        page.contains(r#"href="/hosts""#),
+        "the sidebar links the page"
+    );
+    for text in [
+        "<h2>mac ",
+        "<h2>host-a ",
+        "<h2>ci ",
+        r#"<span class="health h-degraded">● degraded</span>"#,
+        "not served by the host daemon: idle sessions are not woken",
+        "wait_hook: &lt;script&gt;x&lt;/script&gt; missing",
+        "Host daemon: online",
+        "Host daemon: no host daemon token",
+        "audio-",
+    ] {
+        assert!(page.contains(text), "{text}: {page}");
+    }
+    assert!(!page.contains("<script>x"), "escaped");
+    for token in [TOKEN, TOKEN_MAC, TOKEN_HOST, TOKEN_BOT] {
+        assert!(!page.contains(token));
+    }
+    let (status, headers, json) = call(&app, get_req("/hosts.json")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "application/json");
+    let view: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let machines: Vec<&str> = view["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["machine"].as_str().unwrap())
+        .collect();
+    assert_eq!(machines, vec!["ci", "host-a", "mac"]);
+    assert_eq!(view["hosts"][2]["daemon"]["status"], "online");
+    assert!(!json.contains(TOKEN_HOST));
+}

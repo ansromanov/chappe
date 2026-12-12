@@ -180,3 +180,6 @@ a.quote:hover { color: var(--accent); }
 .actions button { min-height: 36px; }
 table.stats { border-collapse: collapse; margin: 4px 0 12px; }
 table.stats th, table.stats td { text-align: left; padding: 4px 12px 4px 0; border-bottom: 1px solid var(--line); }
+.health { font-size: .85rem; font-weight: 600; white-space: nowrap; }
+.h-ok { color: #2eb67d; } .h-unknown { color: #868686; } .h-degraded { color: #d9822b; } .h-broken { color: #c9184a; }
+section.host { margin-bottom: 24px; } ul.reasons { margin: 2px 0 8px; padding-left: 20px; }

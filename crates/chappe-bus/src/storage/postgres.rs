@@ -28,6 +28,7 @@ mod tls;
 mod activity;
 mod approval;
 mod forge;
+mod host;
 mod message;
 mod notification;
 mod registry;

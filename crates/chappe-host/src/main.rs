@@ -2,10 +2,12 @@
 //! `CHAPPE_*` variables; see docs-site, "Agent Bus".
 
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use chappe_host::claude::ClaudeAdapter;
 use chappe_host::codex::CodexAdapter;
+use chappe_host::setup::RealProbe;
 use chappe_host::{Adapter, Config, Host};
 
 fn main() -> ExitCode {
@@ -36,6 +38,11 @@ fn main() -> ExitCode {
     );
     // The service manager stops the process with a signal; a wake in progress is
     // leased on the service for ten minutes and then taken again.
-    Host::new(&config.url, config.token, adapters).run(&AtomicBool::new(false));
+    let inputs = config.setup_inputs();
+    let setup: chappe_host::SetupReport =
+        Arc::new(move || chappe_host::setup::report(&inputs, &RealProbe));
+    Host::new(&config.url, config.token, adapters)
+        .with_setup(setup)
+        .run(&AtomicBool::new(false));
     ExitCode::SUCCESS
 }
