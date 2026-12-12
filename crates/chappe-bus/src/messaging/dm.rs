@@ -14,14 +14,18 @@ pub struct Dm {
     pub wake: WakeOutcome,
 }
 
+/// The session a message of the owner goes to: one that works now and is not a steward.
+fn dm_receiver(handle: &str, session: Option<Session>, now: i64) -> Result<Session> {
+    session
+        .filter(|s| !s.steward && !s.ended(now))
+        .ok_or_else(|| SendError::Unavailable(format!("{handle} is not a session that works now")))
+}
+
 impl Store {
     /// Stores a message of the owner for one session and queues it for that session only. An
     /// idle session is woken like the receiver of an ask.
     pub fn owner_dm(&self, handle: &str, text: &str, now: i64) -> Result<Dm> {
-        let project = {
-            let conn = self.conn();
-            load(&conn, handle)?.map(|s| s.project)
-        };
+        let project = self.registry().session(handle)?.map(|s| s.project);
         let project =
             project.ok_or_else(|| SendError::Unavailable(format!("no session {handle}")))?;
         self.owner_message(handle, &project, GENERAL, text, None, now)
@@ -40,23 +44,17 @@ impl Store {
     ) -> Result<Dm> {
         let text =
             crate::message::clean_text(text).map_err(|e| SendError::Invalid(e.to_string()))?;
-        let conn = self.conn();
-        let session = load(&conn, handle)?
-            .filter(|s| !s.steward && !s.ended(now))
-            .ok_or_else(|| {
-                SendError::Unavailable(format!("{handle} is not a session that works now"))
+        let (id, wake) = self.sending(|tx| {
+            let session = dm_receiver(handle, tx.session(handle)?, now)?;
+            let id = tx.add_message(&NewRecord {
+                target: Some(handle),
+                to_handle: Some(handle),
+                reply_to,
+                ..NewRecord::plain(project, topic, OWNER, Kind::Announce, &text, now)
             })?;
-        conn.execute(
-            "INSERT INTO messages (project, topic, sender, kind, text, created_at, target, to_handle, reply_to)
-             VALUES (?1, ?2, ?3, 'announce', ?4, ?5, ?6, ?6, ?7)",
-            params![project, topic, OWNER, text, now, handle, reply_to],
-        )?;
-        let id = conn.last_insert_rowid();
-        conn.execute(
-            "INSERT INTO deliveries (message_id, handle, state) VALUES (?1, ?2, 'queued')",
-            params![id, handle],
-        )?;
-        let wake = decide_wake(&conn, &session, now, false)?;
+            tx.queue_message(id, &[handle.to_string()])?;
+            Ok((id, decide_wake_in(tx, &session, now, false)?))
+        })?;
         Ok(Dm {
             message: Message {
                 id,

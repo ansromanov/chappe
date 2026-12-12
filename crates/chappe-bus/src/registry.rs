@@ -338,7 +338,7 @@ fn check_owner(session: Option<Session>, agent: &Agent) -> Result<Session> {
 }
 
 /// Active first, then by latest signal, then by handle.
-fn sort_sessions(sessions: &mut [Session], now: i64) {
+pub(crate) fn sort_sessions(sessions: &mut [Session], now: i64) {
     sessions.sort_by(|a, b| {
         (
             a.state(now) as u8,

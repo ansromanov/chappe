@@ -3,8 +3,12 @@
 //! as a message of the owner in the thread of the card. An approval is a signal, not a credential:
 //! chappe executes nothing. It names one action, one target and one commit, and is used once.
 
+use rusqlite::{OptionalExtension, params};
+
 use super::compose::Fields;
 use super::*;
+use crate::storage::sqlite_approval::{COLUMNS, row};
+use crate::storage::{ApprovalCounts, NewApproval, NewRecord, Tx};
 
 /// The closed list of actions an agent can ask about.
 pub const APPROVE_ACTIONS: [&str; 8] = [
@@ -41,7 +45,7 @@ impl ApprovalState {
         }
     }
 
-    fn parse(s: &str) -> ApprovalState {
+    pub(crate) fn parse(s: &str) -> ApprovalState {
         match s {
             "approved" => ApprovalState::Approved,
             "denied" => ApprovalState::Denied,
@@ -76,79 +80,43 @@ impl Approval {
     }
 }
 
-const COLUMNS: &str = "id, handle, project, action, target, ref, state, created_at, expires_at";
-
-fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Approval> {
-    Ok(Approval {
-        id: r.get(0)?,
-        handle: r.get(1)?,
-        project: r.get(2)?,
-        action: r.get(3)?,
-        target: r.get(4)?,
-        head: r.get(5)?,
-        state: ApprovalState::parse(&r.get::<_, String>(6)?),
-        created_at: r.get(7)?,
-        expires_at: r.get(8)?,
-    })
-}
-
 /// The budget of a session: two pending requests, six in an hour.
-pub(super) fn check_budget(
-    conn: &Connection,
-    handle: &str,
-    now: i64,
-) -> rusqlite::Result<Option<(&'static str, String)>> {
-    let pending: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM approvals WHERE handle = ?1 AND state = 'pending'",
-        [handle],
-        |r| r.get(0),
-    )?;
-    if pending >= MAX_PENDING_APPROVALS {
-        return Ok(Some((
+pub(super) fn approvals_refusal(counts: ApprovalCounts) -> Option<(&'static str, String)> {
+    if counts.pending >= MAX_PENDING_APPROVALS {
+        return Some((
             "approvals-pending",
             format!(
                 "budget: {MAX_PENDING_APPROVALS} approval requests may wait at once; wait for a decision"
             ),
-        )));
+        ));
     }
-    let hour: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM approvals WHERE handle = ?1 AND created_at > ?2",
-        params![handle, now - HOUR],
-        |r| r.get(0),
-    )?;
-    if hour >= MAX_APPROVALS_PER_HOUR {
-        return Ok(Some((
+    if counts.lately >= MAX_APPROVALS_PER_HOUR {
+        return Some((
             "approvals-hour",
             format!("budget: {MAX_APPROVALS_PER_HOUR} approval requests per hour per session"),
-        )));
+        ));
     }
-    Ok(None)
+    None
 }
 
-/// Writes the request of the card `id`.
-pub(super) fn record(
-    conn: &Connection,
-    me: &Session,
-    f: &Fields,
+/// The request of the card `id`, as it is stored.
+pub(super) fn new_approval<'a>(
+    me: &'a Session,
+    f: &'a Fields,
     id: i64,
     expires_at: i64,
     now: i64,
-) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT INTO approvals (id, handle, project, action, target, ref, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![
-            id,
-            me.handle,
-            me.project,
-            f.action.as_deref().unwrap_or_default(),
-            f.target.as_deref().unwrap_or_default(),
-            f.head,
-            now,
-            expires_at
-        ],
-    )?;
-    Ok(())
+) -> NewApproval<'a> {
+    NewApproval {
+        id,
+        handle: &me.handle,
+        project: &me.project,
+        action: f.action.as_deref().unwrap_or_default(),
+        target: f.target.as_deref().unwrap_or_default(),
+        head: f.head.as_deref(),
+        created_at: now,
+        expires_at,
+    }
 }
 
 /// The message of the owner that tells the agent how its request ended.
@@ -174,55 +142,38 @@ fn answer_text(a: &Approval, state: ApprovalState) -> String {
 /// Writes the answer into the thread of the card and queues it for the agent. Returns the id,
 /// or none when the card is gone.
 fn tell_agent(
-    conn: &Connection,
+    tx: &dyn Tx,
     a: &Approval,
     state: ApprovalState,
     now: i64,
-) -> rusqlite::Result<Option<i64>> {
-    let topic: Option<String> = conn
-        .query_row("SELECT topic FROM messages WHERE id = ?1", [a.id], |r| {
-            r.get(0)
-        })
-        .optional()?;
-    let Some(topic) = topic else {
+) -> crate::store::Result<Option<i64>> {
+    let Some((_, topic)) = tx.message_place(a.id)? else {
         return Ok(None);
     };
-    conn.execute(
-        "INSERT INTO messages (project, topic, sender, kind, text, created_at, target, to_handle, reply_to)
-         VALUES (?1, ?2, ?3, 'announce', ?4, ?5, ?6, ?6, ?7)",
-        params![a.project, topic, OWNER, answer_text(a, state), now, a.handle, a.id],
-    )?;
-    let id = conn.last_insert_rowid();
-    conn.execute(
-        "INSERT INTO deliveries (message_id, handle, state) VALUES (?1, ?2, 'queued')",
-        params![id, a.handle],
-    )?;
+    let text = answer_text(a, state);
+    let id = tx.add_message(&NewRecord {
+        target: Some(&a.handle),
+        to_handle: Some(&a.handle),
+        reply_to: Some(a.id),
+        ..NewRecord::plain(&a.project, &topic, OWNER, Kind::Announce, &text, now)
+    })?;
+    tx.queue_message(id, std::slice::from_ref(&a.handle))?;
     Ok(Some(id))
 }
 
 /// Requests whose time has passed are denied, and the agents are told.
-pub(crate) fn expire_approvals(conn: &Connection, now: i64) -> rusqlite::Result<()> {
-    let due: Vec<Approval> = {
-        let mut stmt = conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM approvals WHERE state = 'pending' AND expires_at <= ?1"
-        ))?;
-        stmt.query_map([now], row)?
-            .collect::<std::result::Result<Vec<_>, _>>()?
-    };
-    for a in due {
-        conn.execute(
-            "UPDATE approvals SET state = 'expired', decided_at = ?2 WHERE id = ?1",
-            params![a.id, now],
-        )?;
-        tell_agent(conn, &a, ApprovalState::Expired, now)?;
+pub(crate) fn expire_approvals(tx: &dyn Tx, now: i64) -> crate::store::Result<()> {
+    for a in tx.due_approvals(now)? {
+        tx.set_approval_state(a.id, ApprovalState::Expired, now)?;
+        tell_agent(tx, &a, ApprovalState::Expired, now)?;
     }
     Ok(())
 }
 
 impl Store {
     pub fn approval(&self, id: i64, now: i64) -> Result<Option<Approval>> {
+        self.atomic(|tx| expire_approvals(tx, now))?;
         let conn = self.conn();
-        expire_approvals(&conn, now)?;
         Ok(conn
             .query_row(
                 &format!("SELECT {COLUMNS} FROM approvals WHERE id = ?1"),
@@ -234,8 +185,8 @@ impl Store {
 
     /// The requests that wait for the owner, oldest first.
     pub fn pending_approvals(&self, now: i64) -> Result<Vec<Approval>> {
+        self.atomic(|tx| expire_approvals(tx, now))?;
         let conn = self.conn();
-        expire_approvals(&conn, now)?;
         let mut stmt = conn.prepare(&format!(
             "SELECT {COLUMNS} FROM approvals WHERE state = 'pending' ORDER BY id"
         ))?;
@@ -248,9 +199,9 @@ impl Store {
     /// changes nothing and returns it as it is. The agent gets the answer in the thread of the
     /// card, and an idle one is woken like the receiver of an ask.
     pub fn decide_approval(&self, id: i64, approve: bool, now: i64) -> Result<Option<Approval>> {
+        self.atomic(|tx| expire_approvals(tx, now))?;
         let decided = {
             let conn = self.conn();
-            expire_approvals(&conn, now)?;
             let Some(mut a) = conn
                 .query_row(
                     &format!("SELECT {COLUMNS} FROM approvals WHERE id = ?1"),

@@ -306,8 +306,8 @@ fn a_session_that_left_has_no_live_waiter() {
     let w = world();
     assert_eq!(wait(&w, true, T0 + 30), None);
     w.s.leave(&gm(), &w.idle, T0 + 31).unwrap();
-    let conn = w.s.conn();
-    assert_eq!(live_waiter(&conn, &w.idle, T0 + 32).unwrap(), None);
+    let seen = w.s.wakes().waiter(&w.idle).unwrap();
+    assert_eq!(live_waiter_idle(seen, T0 + 32), None);
 }
 
 #[test]

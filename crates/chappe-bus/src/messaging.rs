@@ -11,16 +11,19 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fmt;
 
-use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 
 use crate::chat::Message;
 use crate::message::{
     GENERAL, Kind, MAX_TEXT_CHARS, OWNER, clean_topic_name, format_hm, looks_like_secret,
 };
-use crate::registry::{Filter, Session, SessionError, State, live_sessions, load, owned};
+use crate::registry::{Filter, Session, SessionError, State, owned_in};
+use crate::storage::{
+    AnsweredAsk, ApprovalCounts, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord,
+    Rejection, StewardFacts, StewardNotice, Tx,
+};
 use crate::store::{Agent, Store, StoreError};
-use crate::wakes::{WakeOutcome, decide_wake, expire_wakes};
+use crate::wakes::{WakeOutcome, decide_wake_in, expire_wakes_in};
 
 mod dm;
 pub use dm::*;
@@ -35,7 +38,6 @@ mod inbox;
 pub use inbox::*;
 
 mod route;
-pub(crate) use route::agent_run as agent_run_in;
 use route::*;
 
 mod compose;
@@ -230,10 +232,18 @@ fn stems(text: &str) -> Vec<String> {
 /// Earlier asks that share enough words with `what` and were answered with
 /// something other than a refusal: the answer may be there already.
 pub(crate) fn similar_asks(
-    conn: &Connection,
+    m: &(impl MessageStore + ?Sized),
     what: &str,
     now: i64,
-) -> rusqlite::Result<Vec<Similar>> {
+) -> crate::store::Result<Vec<Similar>> {
+    if stems(what).is_empty() {
+        return Ok(vec![]);
+    }
+    Ok(similar_among(what, m.answered_asks(now - 180 * DAY)?))
+}
+
+/// Of the `answered` asks (newest first), the three that share the most words with `what`.
+fn similar_among(what: &str, answered: Vec<AnsweredAsk>) -> Vec<Similar> {
     let query = stems(what);
     let need = if query.len() < 4 {
         2.min(query.len())
@@ -241,23 +251,15 @@ pub(crate) fn similar_asks(
         query.len().div_ceil(3).max(2)
     };
     if need == 0 {
-        return Ok(vec![]);
+        return vec![];
     }
-    let mut stmt = conn.prepare(
-        "SELECT q.id, q.text, a.text FROM messages q JOIN messages a ON a.answers = q.id
-         WHERE q.kind = 'ask' AND q.created_at > ?1 ORDER BY q.id DESC LIMIT 300",
-    )?;
-    let rows = stmt
-        .query_map([now - 180 * DAY], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut scored: Vec<(usize, Similar)> = Vec::new();
-    for (id, question, answer) in rows {
+    for AnsweredAsk {
+        id,
+        question,
+        answer,
+    } in answered
+    {
         let said = answer.trim_start_matches("Answer:").trim();
         if said.to_lowercase().starts_with("can't") {
             continue;
@@ -286,7 +288,143 @@ pub(crate) fn similar_asks(
         }
     }
     scored.sort_by_key(|(shared, s)| (Reverse(*shared), Reverse(s.id)));
-    Ok(scored.into_iter().take(3).map(|(_, s)| s).collect())
+    scored.into_iter().take(3).map(|(_, s)| s).collect()
+}
+
+/// Whether a message of `kind` wakes its receiver: an ask does, an answer only when its ask
+/// (`ask_waits`) was sent with `--wait`.
+fn wakes_receiver(kind: Kind, ask_waits: bool) -> bool {
+    match kind {
+        Kind::Ask => true,
+        Kind::Answer => ask_waits,
+        _ => false,
+    }
+}
+
+/// Sends a message in `tx`: read, decide, apply. See [`Store::send`].
+fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Result<Sent> {
+    let me = owned_in(tx, agent, &o.handle)??;
+    if me.ended(now) {
+        return Err(SessionError::Gone.into());
+    }
+    let fields = Fields::clean(kind, o)?;
+    steward::check_sender(kind, &me, fields.pull.as_ref(), fields.to.as_deref())?;
+    let (text, reply_by) = compose(kind, &fields, now);
+    let length = text.chars().count();
+    if length > MAX_TEXT_CHARS {
+        return invalid(format!(
+            "the message is {length} characters, the limit is {MAX_TEXT_CHARS}: shorten it or give a link"
+        ));
+    }
+    let refuse = |code: &str, reason: String| -> Result<Sent> {
+        // A steward that polls repeats itself by design: its refusals are not noise to count.
+        if !o.dry_run && !code.starts_with("steward-") {
+            tx.add_rejection(&Rejection {
+                at: now,
+                sender: &me.handle,
+                project: &me.project,
+                kind,
+                reason: code,
+            })?;
+        }
+        Err(SendError::Refused(reason))
+    };
+    if looks_like_secret(&text) {
+        return refuse(
+            "secret",
+            "the message looks like it holds a token or a private key and is not sent".into(),
+        );
+    }
+    expire_wakes_in(tx, now)?;
+    approvals::expire_approvals(tx, now)?;
+    let facts = route_facts(tx, kind, &me, &fields, now)?;
+    let route = decide_route(kind, &me, &fields, &facts, now)?;
+    let text = match &route.note {
+        Some(note) => format!("{text}\n{note}"),
+        None => text,
+    };
+    let length = text.chars().count();
+    if length > MAX_TEXT_CHARS {
+        return invalid(format!(
+            "the message is {length} characters with the address, the limit is {MAX_TEXT_CHARS}: shorten it or give a link"
+        ));
+    }
+    let bot = me.agent();
+    let verdict = match &fields.pull {
+        Some(key) => steward::budget_refusal(key, tx.steward_facts(&key.notice(&bot), now - HOUR)?),
+        None => {
+            let q = budget_query(kind, &me.handle, &route, &text, now);
+            let approvals = match kind {
+                Kind::Approve => Some(tx.approval_counts(&me.handle, now - HOUR)?),
+                _ => None,
+            };
+            budget_refusal(kind, &q, &tx.budget_facts(&q)?, approvals)
+        }
+    };
+    if let Some((code, reason)) = verdict {
+        return refuse(code, reason);
+    }
+    let wakes = wakes_receiver(kind, facts.ask.as_ref().is_some_and(|a| a.wait));
+    let receivers: Vec<Receiver> = route
+        .receivers
+        .iter()
+        .map(|s| receiver_of(s, now))
+        .collect();
+    let wake = match (wakes, route.receivers.as_slice()) {
+        (true, [one]) => Some(decide_wake_in(tx, one, now, o.dry_run)?),
+        _ => None,
+    };
+    if o.dry_run {
+        let similar = match (kind, o.what.as_deref()) {
+            (Kind::Ask, Some(what)) => similar_asks(tx, what, now)?,
+            _ => vec![],
+        };
+        return Ok(Sent {
+            id: None,
+            project: route.project,
+            topic: route.topic,
+            kind,
+            text,
+            receivers,
+            wake,
+            dry_run: true,
+            similar,
+            route: route.branch_route,
+        });
+    }
+    let id = tx.add_message(&NewRecord {
+        sender_name: me.name.as_deref(),
+        target: Some(&route.target),
+        to_handle: route.to_handle.as_deref(),
+        reply_by,
+        answers: route.answers,
+        from_project: Some(&me.project),
+        wait: o.wait,
+        ..NewRecord::plain(&route.project, &route.topic, &me.handle, kind, &text, now)
+    })?;
+    if let Some(key) = &fields.pull {
+        tx.record_steward_notice(&key.notice(&bot), id, now)?;
+    }
+    if kind == Kind::Approve {
+        let expires_at = reply_by.unwrap_or(now);
+        tx.add_approval(&approvals::new_approval(&me, &fields, id, expires_at, now))?;
+    }
+    let handles: Vec<String> = route.receivers.iter().map(|s| s.handle.clone()).collect();
+    tx.queue_message(id, &handles)?;
+    // Sending is a sign of life.
+    tx.touch(&me.handle, now)?;
+    Ok(Sent {
+        id: Some(id),
+        project: route.project,
+        topic: route.topic,
+        kind,
+        text,
+        receivers,
+        wake,
+        dry_run: false,
+        similar: vec![],
+        route: route.branch_route,
+    })
 }
 
 impl Store {
@@ -300,7 +438,17 @@ impl Store {
 
     /// How many messages of agents the topic has had since the owner last wrote.
     pub fn agent_run(&self, project: &str, topic: &str) -> Result<i64> {
-        Ok(route::agent_run(&self.conn(), project, topic)?)
+        Ok(self.messages().agent_run(project, topic)?)
+    }
+
+    /// Runs `f` as one transaction. A database error rolls it back; a refusal commits
+    /// what was written before it (housekeeping, the record of a rejection), as each of
+    /// those statements committed on its own before sending was one transaction.
+    pub(crate) fn sending<R>(&self, f: impl FnOnce(&dyn Tx) -> Result<R>) -> Result<R> {
+        self.atomic(|tx| match f(tx) {
+            Err(SendError::Store(e) | SendError::Session(SessionError::Store(e))) => Err(e),
+            other => Ok(other),
+        })?
     }
 
     /// Sends a message, or says why not. A dry run checks everything and names
@@ -308,137 +456,7 @@ impl Store {
     pub fn send(&self, agent: &Agent, o: Outgoing, now: i64) -> Result<Sent> {
         let kind = Kind::parse(&o.kind)
             .ok_or_else(|| SendError::Invalid(format!("unknown kind {:?}", o.kind)))?;
-        let conn = self.conn();
-        let me = owned(&conn, agent, &o.handle)?;
-        if me.ended(now) {
-            return Err(SessionError::Gone.into());
-        }
-        let fields = Fields::clean(kind, &o)?;
-        steward::check_sender(kind, &me, fields.pull.as_ref(), fields.to.as_deref())?;
-        let (text, reply_by) = compose(kind, &fields, now);
-        let length = text.chars().count();
-        if length > MAX_TEXT_CHARS {
-            return invalid(format!(
-                "the message is {length} characters, the limit is {MAX_TEXT_CHARS}: shorten it or give a link"
-            ));
-        }
-        let refuse = |code: &str, reason: String| -> Result<Sent> {
-            // A steward that polls repeats itself by design: its refusals are not noise to count.
-            if !o.dry_run && !code.starts_with("steward-") {
-                conn.execute(
-                    "INSERT INTO rejections (at, sender, project, kind, reason) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![now, me.handle, me.project, kind.as_str(), code],
-                )?;
-            }
-            Err(SendError::Refused(reason))
-        };
-        if looks_like_secret(&text) {
-            return refuse(
-                "secret",
-                "the message looks like it holds a token or a private key and is not sent".into(),
-            );
-        }
-        expire_wakes(&conn, now)?;
-        approvals::expire_approvals(&conn, now)?;
-        let route = route(&conn, kind, &me, &fields, now)?;
-        let text = match &route.note {
-            Some(note) => format!("{text}\n{note}"),
-            None => text,
-        };
-        let length = text.chars().count();
-        if length > MAX_TEXT_CHARS {
-            return invalid(format!(
-                "the message is {length} characters with the address, the limit is {MAX_TEXT_CHARS}: shorten it or give a link"
-            ));
-        }
-        let verdict = match &fields.pull {
-            Some(key) => steward::check_budget(&conn, &me, key, now)?,
-            None => check_budgets(&conn, &me, kind, &route, &text, now)?,
-        };
-        if let Some((code, reason)) = verdict {
-            return refuse(code, reason);
-        }
-        // Does the receiver have to be woken? An ask wakes; an answer only if
-        // the ask said --wait.
-        let wakes = match kind {
-            Kind::Ask => true,
-            Kind::Answer => {
-                let asked_to_wait: Option<i64> = conn
-                    .query_row(
-                        "SELECT wait FROM messages WHERE id = ?1",
-                        [route.answers],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                asked_to_wait == Some(1)
-            }
-            _ => false,
-        };
-        let receivers: Vec<Receiver> = route
-            .receivers
-            .iter()
-            .map(|s| receiver_of(s, now))
-            .collect();
-        let wake = match (wakes, route.receivers.as_slice()) {
-            (true, [one]) => Some(decide_wake(&conn, one, now, o.dry_run)?),
-            _ => None,
-        };
-        if o.dry_run {
-            let similar = match (kind, o.what.as_deref()) {
-                (Kind::Ask, Some(what)) => similar_asks(&conn, what, now)?,
-                _ => vec![],
-            };
-            return Ok(Sent {
-                id: None,
-                project: route.project,
-                topic: route.topic,
-                kind,
-                text,
-                receivers,
-                wake,
-                dry_run: true,
-                similar,
-                route: route.branch_route,
-            });
-        }
-        conn.execute(
-            "INSERT INTO messages (project, topic, sender, kind, text, created_at, target, to_handle, reply_by, answers, from_project, wait, sender_name)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![
-                route.project, route.topic, me.handle, kind.stored(), text, now, route.target, route.to_handle,
-                reply_by, route.answers, me.project, o.wait, me.name
-            ],
-        )?;
-        let id = conn.last_insert_rowid();
-        if let Some(key) = &fields.pull {
-            steward::record(&conn, &me, key, id, now)?;
-        }
-        if kind == Kind::Approve {
-            approvals::record(&conn, &me, &fields, id, reply_by.unwrap_or(now), now)?;
-        }
-        for s in &route.receivers {
-            conn.execute(
-                "INSERT INTO deliveries (message_id, handle, state) VALUES (?1, ?2, 'queued')",
-                params![id, s.handle],
-            )?;
-        }
-        // Sending is a sign of life.
-        conn.execute(
-            "UPDATE sessions SET last_seen = ?2, process_gone_at = NULL, idle_since = NULL WHERE handle = ?1",
-            params![me.handle, now],
-        )?;
-        Ok(Sent {
-            id: Some(id),
-            project: route.project,
-            topic: route.topic,
-            kind,
-            text,
-            receivers,
-            wake,
-            dry_run: false,
-            similar: vec![],
-            route: route.branch_route,
-        })
+        self.sending(|tx| send_in(tx, agent, kind, &o, now))
     }
 
     /// Queues a message of the owner's page for the sessions it concerns: the
@@ -467,7 +485,7 @@ impl Store {
         // Approvals are an area of their own, still on the connection: they expire
         // just before the inbox is read, once the session is known to be the agent's.
         self.live_session(agent, handle, now)?;
-        approvals::expire_approvals(&self.conn(), now)?;
+        self.atomic(|tx| approvals::expire_approvals(tx, now))?;
         let inbox = self.atomic(|tx| inbox_in(tx, agent, handle, now))?;
         Ok(inbox?)
     }

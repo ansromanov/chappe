@@ -114,6 +114,15 @@ through_atomic! {
     mark_delivered(handle: &str, ids: &[i64], now: i64) -> ();
     hand_over(handle: &str, ids: &[i64], now: i64) -> ();
     settle_handed(handle: &str, ids: &[i64], now: i64) -> usize;
+    topic_exists(project: &str, topic: &str) -> bool;
+    project_exists(project: &str) -> bool;
+    ask_record(id: i64) -> Option<crate::storage::AskRecord>;
+    budget_facts(q: &crate::storage::BudgetQuery<'_>) -> crate::storage::BudgetFacts;
+    agent_run(project: &str, topic: &str) -> i64;
+    add_rejection(r: &crate::storage::Rejection<'_>) -> ();
+    steward_facts(notice: &crate::storage::StewardNotice<'_>, since: i64) -> crate::storage::StewardFacts;
+    record_steward_notice(notice: &crate::storage::StewardNotice<'_>, message_id: i64, now: i64) -> ();
+    answered_asks(since: i64) -> Vec<crate::storage::AnsweredAsk>;
 }
 
 /// `audio-1` on host-a gets an ask (1, from `kernel-1`) and an announcement (2); `left-1`

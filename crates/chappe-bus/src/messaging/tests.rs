@@ -1,6 +1,7 @@
 use super::*;
 use crate::chat::NewMessage;
 use crate::registry::NewSession;
+use rusqlite::params;
 
 const T0: i64 = 1_800_000_000;
 
@@ -442,7 +443,7 @@ fn looking_before_an_ask_finds_what_was_answered_before() {
         T0 + 11,
     )
     .unwrap();
-    let look = |what: &str| similar_asks(&w.s.conn(), what, T0 + 20).unwrap();
+    let look = |what: &str| similar_asks(w.s.messages(), what, T0 + 20).unwrap();
     let found = look("What token is needed to open a PR in Gitea?");
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].id, id);
@@ -1545,4 +1546,169 @@ fn an_ask_asked_before_the_pause_can_still_be_answered() {
     let r =
         w.s.send(&mac(), answer(&w.audio, sent.id.unwrap(), "works"), T0 + 2);
     assert!(r.is_ok(), "{r:?}");
+}
+
+mod decide {
+    //! The pure decisions of sending, and sending against the fake.
+
+    use super::super::*;
+    use crate::registry::NewSession;
+    use crate::storage::fake::Fake;
+    use crate::storage::{MessageStore, RegistryStore};
+
+    const T0: i64 = 1_800_000_000;
+
+    #[test]
+    fn similar_asks_are_the_answered_ones_sharing_enough_words() {
+        let asked = |id, q: &str, a: &str| AnsweredAsk {
+            id,
+            question: q.into(),
+            answer: a.into(),
+        };
+        let answered = vec![
+            asked(
+                9,
+                "Need: which token opens a pull request\nWhy: x",
+                "Answer: the forge token",
+            ),
+            asked(
+                8,
+                "Need: which token opens the mixer",
+                "Answer: can't: not mine",
+            ),
+            asked(7, "Need: where the sound mixer lives", "Answer: in core"),
+        ];
+        let found = similar_among("Which token opens pull requests?", answered.clone());
+        assert_eq!(
+            found,
+            [Similar {
+                id: 9,
+                question: "which token opens a pull request".into(),
+                answer: "the forge token".into()
+            }]
+        );
+        assert!(similar_among("why the image build fails", answered.clone()).is_empty());
+        assert!(
+            similar_among("a b", answered).is_empty(),
+            "no words that carry a subject"
+        );
+    }
+
+    #[test]
+    fn an_ask_wakes_and_an_answer_only_when_its_ask_waits() {
+        assert!(wakes_receiver(Kind::Ask, false));
+        assert!(wakes_receiver(Kind::Answer, true));
+        assert!(!wakes_receiver(Kind::Answer, false));
+        for kind in [Kind::Announce, Kind::Notice, Kind::Owner, Kind::Approve] {
+            assert!(!wakes_receiver(kind, true), "{kind:?}");
+        }
+    }
+
+    fn agent() -> Agent {
+        Agent {
+            machine: "host-a".into(),
+            tool: "claude".into(),
+        }
+    }
+
+    /// `audio-1` and `kernel-1` in `demo`.
+    fn fake() -> Fake {
+        let f = Fake::new();
+        f.ensure_project("demo").unwrap();
+        for (handle, role) in [("audio-1", "audio"), ("kernel-1", "kernel")] {
+            let new = NewSession {
+                roles: vec![role.into()],
+                project: "demo".into(),
+                ..NewSession::default()
+            };
+            f.insert_session(handle, &agent(), &new, false, T0).unwrap();
+        }
+        f
+    }
+
+    fn ask(text: &str) -> Outgoing {
+        Outgoing {
+            handle: "audio-1".into(),
+            kind: "ask".into(),
+            to: Some("@kernel".into()),
+            what: Some(text.into()),
+            why: Some("y".into()),
+            expect: Some("z".into()),
+            by: Some("30m".into()),
+            ..Outgoing::default()
+        }
+    }
+
+    /// Sends as [`Store::send`] does, over the fake.
+    fn send(f: &Fake, o: &Outgoing, now: i64) -> Result<Sent> {
+        f.atomic(
+            |tx| match send_in(tx, &agent(), Kind::parse(&o.kind).unwrap(), o, now) {
+                Err(SendError::Store(e)) => Err(e),
+                other => Ok(other),
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_message_is_stored_queued_and_counts_as_a_sign_of_life() {
+        let f = fake();
+        let sent = send(&f, &ask("which token"), T0 + 60).unwrap();
+        let id = sent.id.unwrap();
+        assert_eq!(
+            sent.receivers
+                .iter()
+                .map(|r| r.handle.as_str())
+                .collect::<Vec<_>>(),
+            ["kernel-1"]
+        );
+        assert_eq!(
+            sent.wake,
+            Some(WakeOutcome::NotNeeded),
+            "the receiver works"
+        );
+        let queued = f.queued("kernel-1").unwrap();
+        assert_eq!((queued.len(), queued[0].id), (1, id));
+        assert_eq!(f.session("audio-1").unwrap().unwrap().last_seen, T0 + 60);
+        let record = f.ask_record(id).unwrap().unwrap();
+        assert_eq!(
+            (record.to_handle.as_deref(), record.reply_by),
+            (Some("kernel-1"), Some(T0 + 60 + 1800))
+        );
+    }
+
+    #[test]
+    fn a_refusal_is_counted_and_keeps_nothing_else() {
+        let f = fake();
+        send(&f, &ask("which token"), T0 + 60).unwrap();
+        let again = send(&f, &ask("which token"), T0 + 61);
+        assert!(matches!(again, Err(SendError::Refused(_))), "a duplicate");
+        assert_eq!(
+            f.rejections(),
+            [(T0 + 61, "demo".to_string(), "duplicate".to_string())]
+        );
+        assert_eq!(f.queued("kernel-1").unwrap().len(), 1);
+        let dry = Outgoing {
+            dry_run: true,
+            ..ask("which token")
+        };
+        assert!(send(&f, &dry, T0 + 62).is_err());
+        assert_eq!(f.rejections().len(), 1, "a dry run is not counted");
+    }
+
+    #[test]
+    fn a_dry_run_names_the_receivers_and_stores_nothing() {
+        let f = fake();
+        let dry = Outgoing {
+            dry_run: true,
+            ..ask("which token")
+        };
+        let sent = send(&f, &dry, T0 + 60).unwrap();
+        assert_eq!(
+            (sent.id, sent.dry_run, sent.receivers.len()),
+            (None, true, 1)
+        );
+        assert!(f.queued("kernel-1").unwrap().is_empty());
+        assert_eq!(f.session("audio-1").unwrap().unwrap().last_seen, T0);
+    }
 }

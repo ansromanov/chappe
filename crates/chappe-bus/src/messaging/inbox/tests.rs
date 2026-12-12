@@ -153,4 +153,31 @@ mod over_the_fake {
         assert_eq!(f.queued("audio-1").unwrap().len(), 2);
         assert_eq!(f.session("audio-1").unwrap().unwrap().last_seen, T0);
     }
+
+    #[test]
+    fn what_is_held_back_waits_and_what_is_handed_over_is_rendered() {
+        let f = fake();
+        read(&f, "host-a", T0 + 10).unwrap();
+        for kind in [Kind::Notice, Kind::Ask] {
+            let id = f
+                .add_message(&NewRecord::plain(
+                    "p",
+                    GENERAL,
+                    "kernel-1",
+                    kind,
+                    "more",
+                    T0 + 20,
+                ))
+                .unwrap();
+            f.queue_message(id, &["audio-1".to_string()]).unwrap();
+        }
+        let inbox = read(&f, "host-a", T0 + 30).unwrap();
+        assert_eq!((ids(&inbox), inbox.waiting), (vec![4], 1));
+        assert!(
+            inbox.messages[0]
+                .rendered
+                .starts_with("[chappe] From kernel-1")
+        );
+        assert_eq!(f.queued("audio-1").unwrap().len(), 1, "the notice waits");
+    }
 }

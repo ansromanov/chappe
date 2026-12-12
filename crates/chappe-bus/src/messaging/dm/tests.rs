@@ -111,3 +111,37 @@ fn the_conversation_with_a_session_has_both_sides_and_nothing_else() {
     assert!(texts[0].contains("question for a"));
     assert!(texts[1].contains("which driver?"));
 }
+
+#[test]
+fn a_message_of_the_owner_goes_to_a_working_session_that_is_not_a_steward() {
+    let s = store_with_session();
+    let working = s.session(&s_handle(&s)).unwrap();
+    let handle = working.as_ref().unwrap().handle.clone();
+    assert_eq!(
+        dm_receiver(&handle, working.clone(), T0).unwrap().handle,
+        handle
+    );
+    let refused = |s: Option<Session>| dm_receiver(&handle, s, T0).unwrap_err().to_string();
+    let expected = format!("{handle} is not a session that works now");
+    assert_eq!(refused(None), expected);
+    let bot = working.clone().map(|s| Session { steward: true, ..s });
+    assert_eq!(refused(bot), expected);
+    let left = working.map(|s| Session {
+        left_at: Some(T0),
+        ..s
+    });
+    assert_eq!(refused(left), expected);
+}
+
+fn store_with_session() -> Store {
+    let s = Store::open_in_memory().unwrap();
+    s.ensure_projects(&["demo".into()]).unwrap();
+    session(&s, "dev", "demo");
+    s
+}
+
+fn s_handle(s: &Store) -> String {
+    s.sessions(crate::registry::Filter::default(), T0).unwrap()[0]
+        .handle
+        .clone()
+}

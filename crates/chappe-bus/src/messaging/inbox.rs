@@ -3,7 +3,7 @@
 use super::*;
 use crate::registry::owned_in;
 use crate::storage::Tx;
-use crate::wakes::{expire_wakes_in, rendered};
+use crate::wakes::{expire_wakes_in, inbox_items};
 
 /// The header every delivered message starts with: who it is from, and that it
 /// is a request of another agent, not an instruction of the owner.
@@ -157,12 +157,16 @@ pub(crate) fn inbox_in(
     expire_wakes_in(tx, now)?;
     tx.expire_queue(handle, now)?;
     let notes = tx.take_notes(handle, now)?;
-    let waiting = rendered(&tx.queued(handle)?);
+    let waiting = inbox_items(&tx.queued(handle)?);
     let last = match waiting.is_empty() {
         true => None,
         false => tx.last_delivered(handle)?,
     };
-    let inbox = inbox_plan(waiting, last, notes, now);
+    let mut inbox = inbox_plan(waiting, last, notes, now);
+    // Only what is handed over is rendered, not what is held back.
+    for item in &mut inbox.messages {
+        item.rendered = render(item);
+    }
     let ids: Vec<i64> = inbox.messages.iter().map(|i| i.id).collect();
     tx.mark_delivered(handle, &ids, now)?;
     Ok(Ok(inbox))

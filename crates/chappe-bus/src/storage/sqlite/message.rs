@@ -8,8 +8,14 @@ use super::OnConn;
 use crate::chat::{AskInfo, Message, TopicInfo};
 use crate::message::{GENERAL, Kind};
 use crate::messaging::{CLOSE_ASKS_WITHIN, HAND_LEASE, QUEUE_TTL, closed_ask_note};
-use crate::storage::{MessageStore, NewRecord, QueuedMessage, TopicFacts};
+use crate::storage::{
+    AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord, QueuedMessage,
+    Rejection, StewardFacts, StewardNotice, TopicFacts,
+};
 use crate::store::Result;
+
+mod send;
+pub(crate) use send::agent_run;
 
 /// Makes sure the project and its `general` and `events` topics exist.
 pub(crate) fn ensure_project(conn: &Connection, project: &str) -> rusqlite::Result<()> {
@@ -523,5 +529,37 @@ impl<T: OnConn> MessageStore for T {
     }
     fn settle_handed(&self, handle: &str, ids: &[i64], now: i64) -> Result<usize> {
         self.in_tx(|c| settle_handed(c, handle, ids, now))
+    }
+    fn topic_exists(&self, project: &str, topic: &str) -> Result<bool> {
+        self.on(|c| send::topic_exists(c, project, topic))
+    }
+    fn project_exists(&self, project: &str) -> Result<bool> {
+        self.on(|c| send::project_exists(c, project))
+    }
+    fn ask_record(&self, id: i64) -> Result<Option<AskRecord>> {
+        self.on(|c| send::ask_record(c, id))
+    }
+    fn budget_facts(&self, q: &BudgetQuery<'_>) -> Result<BudgetFacts> {
+        self.in_tx(|c| send::budget_facts(c, q))
+    }
+    fn agent_run(&self, project: &str, topic: &str) -> Result<i64> {
+        self.on(|c| send::agent_run(c, project, topic))
+    }
+    fn add_rejection(&self, r: &Rejection<'_>) -> Result<()> {
+        self.on(|c| send::add_rejection(c, r))
+    }
+    fn steward_facts(&self, notice: &StewardNotice<'_>, since: i64) -> Result<StewardFacts> {
+        self.in_tx(|c| send::steward_facts(c, notice, since))
+    }
+    fn record_steward_notice(
+        &self,
+        notice: &StewardNotice<'_>,
+        message_id: i64,
+        now: i64,
+    ) -> Result<()> {
+        self.on(|c| send::record_steward_notice(c, notice, message_id, now))
+    }
+    fn answered_asks(&self, since: i64) -> Result<Vec<AnsweredAsk>> {
+        self.on(|c| send::answered_asks(c, since))
     }
 }

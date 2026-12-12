@@ -253,7 +253,7 @@ impl Store {
         let text = clean_text(new.text)?;
         let created_at = now();
         let id = self.atomic(|tx| {
-            if tx.topic(new.project, new.topic)?.is_none() {
+            if !tx.topic_exists(new.project, new.topic)? {
                 return Err(StoreError::NoSuchTopic);
             }
             tx.add_message(&NewRecord::plain(

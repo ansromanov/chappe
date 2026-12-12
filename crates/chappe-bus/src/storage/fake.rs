@@ -7,9 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use super::{StoredToken, Tx, WakeState};
+use crate::messaging::Approval;
 use crate::registry::Session;
 use crate::store::Result;
 
+mod approval;
 mod message;
 mod registry;
 mod wake;
@@ -35,6 +37,11 @@ struct State {
     deliveries: Vec<FakeDelivery>,
     notes: Vec<FakeNote>,
     ask_closed: BTreeMap<i64, i64>,
+    /// Refused messages: when, the sender's project and the reason.
+    rejections: Vec<(i64, String, String)>,
+    /// The keys of stewards' notices: agent, pull request, head, reason, and when.
+    steward_notices: Vec<(String, String, String, String, i64)>,
+    approvals: BTreeMap<i64, Approval>,
 }
 
 /// A stored session and what the stored row has beyond [`Session`].

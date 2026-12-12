@@ -173,3 +173,73 @@ fn an_agent_has_two_pending_requests_and_six_in_an_hour() {
     s.decide_approval(first, false, T0 + 3).unwrap();
     assert!(s.send(&host(), request(&me, "o/r#3"), T0 + 4).is_ok());
 }
+
+mod over_the_fake {
+    //! The budget, and expiring requests against the in-memory fake.
+
+    use super::super::{approvals_refusal, expire_approvals};
+    use super::*;
+    use crate::storage::fake::Fake;
+    use crate::storage::{ApprovalCounts, ApprovalStore, MessageStore, NewApproval, NewRecord};
+
+    const T0: i64 = 1_800_000_000;
+
+    #[test]
+    fn the_budget_is_two_waiting_and_six_an_hour() {
+        let refusal =
+            |pending, lately| approvals_refusal(ApprovalCounts { pending, lately }).map(|(c, _)| c);
+        assert_eq!(refusal(1, 5), None);
+        assert_eq!(
+            refusal(MAX_PENDING_APPROVALS, MAX_APPROVALS_PER_HOUR),
+            Some("approvals-pending")
+        );
+        assert_eq!(refusal(0, MAX_APPROVALS_PER_HOUR), Some("approvals-hour"));
+    }
+
+    #[test]
+    fn an_expired_request_is_denied_and_the_agent_is_told_in_its_thread() {
+        let f = Fake::new();
+        f.ensure_project("demo").unwrap();
+        let card = f
+            .add_message(&NewRecord::plain(
+                "demo",
+                "general",
+                "dev-1",
+                Kind::Approve,
+                "allow",
+                T0,
+            ))
+            .unwrap();
+        f.add_approval(&NewApproval {
+            id: card,
+            handle: "dev-1",
+            project: "demo",
+            action: "merge",
+            target: "acme/app#7",
+            head: None,
+            created_at: T0,
+            expires_at: T0 + 10,
+        })
+        .unwrap();
+        f.atomic(|tx| expire_approvals(tx, T0 + 9)).unwrap();
+        assert_eq!(f.approval_counts("dev-1", 0).unwrap().pending, 1, "not yet");
+        f.atomic(|tx| expire_approvals(tx, T0 + 10)).unwrap();
+        assert_eq!(f.approval_counts("dev-1", 0).unwrap().pending, 0);
+        let told = f.queued("dev-1").unwrap();
+        assert_eq!(told.len(), 1);
+        assert_eq!(
+            told[0].text,
+            format!(
+                "Your approval request #{card}: EXPIRED, which counts as denied. It was for merge acme/app#7."
+            )
+        );
+        let feed = f.recent_messages("demo", "general", 10).unwrap();
+        assert_eq!(
+            (feed.len(), feed[1].reply_to),
+            (2, Some(card)),
+            "the answer is a reply to the card"
+        );
+        f.atomic(|tx| expire_approvals(tx, T0 + 20)).unwrap();
+        assert_eq!(f.queued("dev-1").unwrap().len(), 1, "told once");
+    }
+}

@@ -197,23 +197,28 @@ pub(crate) fn waiter_step(open: Option<&StoredWake>, wakes_lately: i64) -> Waite
 
 /// The queued messages as they are handed over, each under its fixed header.
 pub(crate) fn rendered(queue: &[QueuedMessage]) -> Vec<InboxItem> {
+    let mut items = inbox_items(queue);
+    for item in &mut items {
+        item.rendered = render(item);
+    }
+    items
+}
+
+/// The queued messages as inbox items, not rendered yet.
+pub(crate) fn inbox_items(queue: &[QueuedMessage]) -> Vec<InboxItem> {
     queue
         .iter()
-        .map(|m| {
-            let mut item = InboxItem {
-                id: m.id,
-                kind: m.kind,
-                from: m.sender.clone(),
-                from_name: m.sender_name.clone(),
-                agent: m.agent.clone(),
-                project: m.project.clone(),
-                topic: m.topic.clone(),
-                text: m.text.clone(),
-                reply_by: m.reply_by,
-                rendered: String::new(),
-            };
-            item.rendered = render(&item);
-            item
+        .map(|m| InboxItem {
+            id: m.id,
+            kind: m.kind,
+            from: m.sender.clone(),
+            from_name: m.sender_name.clone(),
+            agent: m.agent.clone(),
+            project: m.project.clone(),
+            topic: m.topic.clone(),
+            text: m.text.clone(),
+            reply_by: m.reply_by,
+            rendered: String::new(),
         })
         .collect()
 }

@@ -86,6 +86,96 @@ impl<'a> NewRecord<'a> {
     }
 }
 
+/// An ask, as an answer to it needs it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskRecord {
+    pub kind: Kind,
+    pub sender: String,
+    pub to_handle: Option<String>,
+    pub project: String,
+    pub topic: String,
+    pub reply_by: Option<i64>,
+    /// The ask was sent with `--wait`.
+    pub wait: bool,
+    /// Some message answers it already.
+    pub answered: bool,
+}
+
+/// What the budgets of a new message count (see `budget_refusal` in `messaging/route.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BudgetQuery<'a> {
+    pub sender: &'a str,
+    pub target: &'a str,
+    pub text: &'a str,
+    /// Where the message goes.
+    pub project: &'a str,
+    pub topic: &'a str,
+    /// The one session it goes to, for the budget of a pair.
+    pub peer: Option<&'a str>,
+    /// The same text to the same target after this is a duplicate.
+    pub duplicate_since: i64,
+    /// The start of the hour and of the day the budgets count in.
+    pub hour_since: i64,
+    pub day_since: i64,
+}
+
+/// What the budgets of a new message found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BudgetFacts {
+    /// The sender sent the same text to the same target lately.
+    pub duplicate: bool,
+    /// Messages of the sender in the hour, and when the oldest of them was sent.
+    pub sent_in_hour: i64,
+    pub oldest_in_hour: Option<i64>,
+    /// Asks of the sender in the hour.
+    pub asks_in_hour: i64,
+    /// Announcements of the sender in the topic in the day.
+    pub announced_in_day: i64,
+    /// Asks, answers and notices between the sender and the peer in the topic since the
+    /// owner last wrote there; 0 without a peer.
+    pub pair: i64,
+    /// Messages of agents in the topic since the owner last wrote there.
+    pub agent_run: i64,
+}
+
+/// A refused message, for the noise numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rejection<'a> {
+    pub at: i64,
+    pub sender: &'a str,
+    /// The sender's project.
+    pub project: &'a str,
+    pub kind: Kind,
+    /// The short code of the budget or rule.
+    pub reason: &'a str,
+}
+
+/// The key of a steward's notice: the bot, the pull request, its head and the reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StewardNotice<'a> {
+    pub agent: &'a str,
+    pub pull: &'a str,
+    pub head: &'a str,
+    pub reason: &'a str,
+}
+
+/// What the budget of a steward found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StewardFacts {
+    /// When a notice with this key was sent, if ever.
+    pub told_at: Option<i64>,
+    /// Notices of the bot since the start of the hour.
+    pub in_hour: i64,
+}
+
+/// An earlier ask and the text of its answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnsweredAsk {
+    pub id: i64,
+    pub question: String,
+    pub answer: String,
+}
+
 /// Projects, topics, messages, deliveries and notes. A method called outside
 /// [`crate::store::Store::atomic`] is its own transaction.
 pub trait MessageStore {
@@ -151,6 +241,30 @@ pub trait MessageStore {
     fn hand_over(&self, handle: &str, ids: &[i64], now: i64) -> Result<()>;
     /// The handed messages `ids` of the session are delivered; says how many were.
     fn settle_handed(&self, handle: &str, ids: &[i64], now: i64) -> Result<usize>;
+    /// Whether the topic is in the project.
+    fn topic_exists(&self, project: &str, topic: &str) -> Result<bool>;
+    /// Whether the project exists.
+    fn project_exists(&self, project: &str) -> Result<bool>;
+    /// The message `id`, as an answer to it needs it.
+    fn ask_record(&self, id: i64) -> Result<Option<AskRecord>>;
+    /// What the budgets of a new message count.
+    fn budget_facts(&self, q: &BudgetQuery<'_>) -> Result<BudgetFacts>;
+    /// Messages of agents (not stewards) in the topic since the owner last wrote there.
+    fn agent_run(&self, project: &str, topic: &str) -> Result<i64>;
+    /// Notes a refused message.
+    fn add_rejection(&self, r: &Rejection<'_>) -> Result<()>;
+    /// What the budget of a steward needs to know about `notice`; `in_hour` counts the
+    /// bot's notices after `since`.
+    fn steward_facts(&self, notice: &StewardNotice<'_>, since: i64) -> Result<StewardFacts>;
+    /// Uses up the key of a steward's notice, sent as message `message_id`.
+    fn record_steward_notice(
+        &self,
+        notice: &StewardNotice<'_>,
+        message_id: i64,
+        now: i64,
+    ) -> Result<()>;
+    /// Asks sent after `since` that have an answer, newest first, at most 300.
+    fn answered_asks(&self, since: i64) -> Result<Vec<AnsweredAsk>>;
 }
 
 /// The methods of [`MessageStore`]; the contract suite checks each has a test.
@@ -177,4 +291,13 @@ pub(crate) const METHODS: &[&str] = &[
     "mark_delivered",
     "hand_over",
     "settle_handed",
+    "topic_exists",
+    "project_exists",
+    "ask_record",
+    "budget_facts",
+    "agent_run",
+    "add_rejection",
+    "steward_facts",
+    "record_steward_notice",
+    "answered_asks",
 ];
