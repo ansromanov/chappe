@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.7.0 (2026-12-11)
+
+### Features
+- **page:** Fold quiet projects, hide empty topics and stale sessions (#132)
+
 ## v0.6.0 (2026-12-11)
 
 ### Bug fixes
