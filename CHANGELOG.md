@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.8.0 (2026-12-12)
+
+### Bug fixes
+- **hooks:** Keep a session's branch and worktree current as it moves (#171)
+- **bus:** Make the sidebar read deterministic so the migrate-db test stops flaking (#173)
+- **hooks:** Follow a session's worktree on Windows and Git Bash paths (#175)
+
+### Features
+- **bus:** Hosts page and /hosts.json with a health report from the daemon (#166)
+- **host:** A Windows adapter and one default host token path (#167)
+- **hooks:** Take a session's project from its git remote (#174)
+- Move a session to the project of the repository it works in (#176)
+
 ## v0.7.0 (2026-12-11)
 
 ### Features
