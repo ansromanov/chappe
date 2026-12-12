@@ -11,6 +11,8 @@ pub mod codex;
 mod http;
 pub mod runner;
 pub mod setup;
+mod token_path;
+pub use token_path::host_token_candidates;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -130,13 +132,17 @@ impl Config {
             (None, file) => {
                 let path = file
                     .or_else(|| {
-                        get("XDG_CONFIG_HOME")
-                            .or_else(|| get("APPDATA"))
-                            .map(|d| format!("{d}/chappe/host-token"))
-                            .or_else(|| {
-                                home.as_ref()
-                                    .map(|h| format!("{h}/.config/chappe/host-token"))
-                            })
+                        let found = host_token_candidates(
+                            get("XDG_CONFIG_HOME").as_deref(),
+                            get("APPDATA").as_deref(),
+                            home.as_deref(),
+                        );
+                        // The first that exists; else the first, for the error message.
+                        found
+                            .iter()
+                            .find(|p| std::path::Path::new(p).is_file())
+                            .or(found.first())
+                            .cloned()
                     })
                     .ok_or("no token: set CHAPPE_HOST_TOKEN_FILE")?;
                 let text = std::fs::read_to_string(&path)

@@ -112,7 +112,7 @@ touch it. Anything written on PostgreSQL in the meantime stays there only.
 | Variable | Meaning |
 | --- | --- |
 | `CHAPPE_URL` | Address of the service. Required. |
-| `CHAPPE_HOST_TOKEN`, `CHAPPE_HOST_TOKEN_FILE` | The host token of this machine (not an agent token). |
+| `CHAPPE_HOST_TOKEN`, `CHAPPE_HOST_TOKEN_FILE` | The host token of this machine (not an agent token). Without the file variable: `chappe/host-token` in `$XDG_CONFIG_HOME`, `%APPDATA%` or `~/.config`, the first that exists (the daemon and `chappe doctor` agree; see [the host daemon](host.md)). |
 | `CHAPPE_HOST_WAKE_TIMEOUT_SECS` | How long one wake may run. |
 | `CHAPPE_HOST_CLAUDE`, `CHAPPE_HOST_CLAUDE_MODEL`, `CHAPPE_HOST_CLAUDE_SESSIONS` | The `claude` program, the model to wake sessions with, and where Claude Code keeps its sessions. |
 | `CHAPPE_HOST_CODEX`, `CHAPPE_HOST_CODEX_MODEL`, `CHAPPE_HOST_CODEX_LOCKS` | The same for Codex. |

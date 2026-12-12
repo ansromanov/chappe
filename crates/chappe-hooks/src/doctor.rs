@@ -543,17 +543,31 @@ fn agent_token(report: &mut Report<'_>, env: &Env) -> bool {
     }
 }
 
+/// Where `chappe-host` looks for its token without `CHAPPE_HOST_TOKEN_FILE`, in order:
+/// `$XDG_CONFIG_HOME`, `%APPDATA%`, then `~/.config`, each followed by `chappe/host-token`.
+/// The same list and order as `host_token_candidates` in `chappe-host`: change both together.
+fn host_token_candidates(env: &Env) -> Vec<String> {
+    ["XDG_CONFIG_HOME", "APPDATA"]
+        .into_iter()
+        .filter_map(|k| env.get(k))
+        .map(|d| format!("{d}/chappe/host-token"))
+        .chain(env.home().map(|h| format!("{h}/.config/chappe/host-token")))
+        .collect()
+}
+
 /// The token of the host daemon: only whether it is there.
 fn other_tokens(report: &mut Report<'_>, env: &Env) {
-    // The rule of chappe-host: XDG_CONFIG_HOME, then %APPDATA% (Windows), then ~/.config.
     let host_file = env
         .get("CHAPPE_HOST_TOKEN_FILE")
         .map(str::to_string)
         .or_else(|| {
-            env.get("XDG_CONFIG_HOME")
-                .or(env.get("APPDATA"))
-                .map(|d| format!("{d}/chappe/host-token"))
-                .or_else(|| env.home().map(|h| format!("{h}/.config/chappe/host-token")))
+            let found = host_token_candidates(env);
+            // The first that exists; else the first, for the message.
+            found
+                .iter()
+                .find(|p| Path::new(p).is_file())
+                .or(found.first())
+                .cloned()
         });
     if env.get("CHAPPE_HOST_TOKEN").is_some() {
         report.line(Level::Ok, "host token", "CHAPPE_HOST_TOKEN");
