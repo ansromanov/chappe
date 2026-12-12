@@ -190,6 +190,20 @@ fn reconnecting_backs_off_to_a_cap() {
 }
 
 #[test]
+fn a_dead_peer_is_noticed_in_about_a_minute_unless_the_url_says_otherwise() {
+    let c = settings("postgres://db.example/bus", no_env).unwrap();
+    assert_eq!(c.get_tcp_user_timeout(), Some(&connect::DEAD_PEER_AFTER));
+    assert!(c.get_keepalives_idle() < std::time::Duration::from_secs(120));
+    let url = "postgres://db.example/bus?tcp_user_timeout=7&keepalives_idle=9";
+    let c = settings(url, no_env).unwrap();
+    assert_eq!(
+        c.get_tcp_user_timeout(),
+        Some(&std::time::Duration::from_millis(7))
+    );
+    assert_eq!(c.get_keepalives_idle(), std::time::Duration::from_secs(9));
+}
+
+#[test]
 fn the_log_names_only_the_host() {
     let url = url_with_password("db.example:6543/bus");
     let shown = describe(&url, no_env);

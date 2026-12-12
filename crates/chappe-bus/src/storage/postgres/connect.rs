@@ -11,6 +11,12 @@ use postgres::config::{Host, SslMode};
 /// How long a connection attempt may take unless the URL says (`connect_timeout`).
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long sent data may stay unacknowledged before the connection is dropped.
+pub(crate) const DEAD_PEER_AFTER: Duration = Duration::from_secs(60);
+/// The idle time before the first keepalive probe, and the client library's own default.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(30);
+const DEFAULT_KEEPALIVE_IDLE: Duration = Duration::from_secs(2 * 60 * 60);
+
 /// The settings for `url`, with what it leaves out taken from `PGHOST`, `PGPORT`, `PGUSER`,
 /// `PGPASSWORD`, `PGDATABASE` and `PGSSLMODE` (read through `env`). A URL that names a host
 /// has a port too (5432 unless it says), so `PGPORT` counts only for a URL without a host.
@@ -60,6 +66,15 @@ pub(crate) fn settings(url: &str, env: impl Fn(&str) -> Option<String>) -> Resul
     }
     if config.get_application_name().is_none() {
         config.application_name("chappe-bus");
+    }
+    // A half-open connection (the host gone without a reset) must fail in about a minute, not
+    // after the operating system's two hours, because one stuck query holds the single
+    // connection and so every request. What the URL sets is kept.
+    if config.get_tcp_user_timeout().is_none() {
+        config.tcp_user_timeout(DEAD_PEER_AFTER);
+    }
+    if config.get_keepalives_idle() == DEFAULT_KEEPALIVE_IDLE {
+        config.keepalives_idle(KEEPALIVE_IDLE);
     }
     Ok(config)
 }
