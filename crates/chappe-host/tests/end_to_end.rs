@@ -81,6 +81,10 @@ impl Bus {
         format!("http://{}", self.addr)
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "end-to-end test talks to the real server (ADR 0004)"
+    )]
     fn call(&self, token: &str, path: &str, body: &str) -> String {
         ureq::post(format!("{}{path}", self.url()))
             .header("Authorization", format!("Bearer {token}"))

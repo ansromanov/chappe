@@ -10,6 +10,10 @@ use std::sync::MutexGuard;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_types,
+    reason = "test-only raw connection (ADR 0004)"
+)]
 use rusqlite::Connection;
 
 #[cfg(test)]
@@ -139,6 +143,10 @@ impl Store {
     /// The raw connection, for the existing tests that seed or read rows directly.
     /// Production code goes through the storage traits.
     #[cfg(test)]
+    #[allow(
+        clippy::disallowed_types,
+        reason = "test-only raw connection (ADR 0004)"
+    )]
     pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
         self.db.conn()
     }
@@ -240,4 +248,9 @@ fn dropped_steward_tools(present: Vec<String>, listed: &[String]) -> Vec<String>
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "tests seed and read rows directly (ADR 0004)"
+)]
 mod tests;

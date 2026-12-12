@@ -496,6 +496,10 @@ impl Store {
 
 /// One session read on a connection, for the existing tests that call it.
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_types,
+    reason = "test-only raw connection (ADR 0004)"
+)]
 pub(crate) fn load(conn: &rusqlite::Connection, handle: &str) -> rusqlite::Result<Option<Session>> {
     crate::storage::session_on_conn(conn, handle)
 }

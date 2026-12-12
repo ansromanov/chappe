@@ -34,6 +34,10 @@ python3 scripts/check-file-size.py       # production files stay at or below 800
 
 The whole workspace builds and tests on Linux, macOS and Windows.
 
+Clippy also keeps `rusqlite` inside the storage backend and `ureq` inside the HTTP adapters
+(`clippy.toml`, [ADR 0004](docs/adr/0004-storage-interface.md)): other code uses the storage traits
+and `HttpClient`.
+
 ## Tests
 
 Start with a failing test, then change the code until it passes. Unit tests sit in a `tests.rs` or

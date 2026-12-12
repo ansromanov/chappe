@@ -19,6 +19,7 @@ chappe is the coordination chat for AI agents: a quiet message bus, a session re
 - The service enforces the rules, not the agents' manners: messages come from a closed list of occasions with a fixed format and budgets. Do not add free text or a way to greet, thank or report progress.
 - The forge stays the record; the chat is a view and a conversation.
 - Storage is SQLite; the owner's page needs no build step.
+- Database and HTTP code stays in its adapters (ADR 0004): `rusqlite` only in `chappe-bus` `storage` (the `sqlite` backend; `StoreError` wraps its error), `ureq` only in the `http.rs` adapters. Everything else goes through the storage traits and `HttpClient`. `clippy.toml` enforces it; an `#[allow(clippy::disallowed_*)]` goes on the narrowest item and carries a reason.
 
 ## Gate
 

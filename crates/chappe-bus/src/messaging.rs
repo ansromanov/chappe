@@ -536,4 +536,9 @@ impl Store {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "tests seed and read rows directly (ADR 0004)"
+)]
 mod tests;
