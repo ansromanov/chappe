@@ -22,6 +22,8 @@ macro_rules! contract_tests {
 }
 
 /// A backend under test.
+// One per test, short-lived: boxing the fake would only add noise to every match.
+#[allow(clippy::large_enum_variant)]
 enum Backend {
     Sqlite(Sqlite),
     Fake(Fake),
@@ -58,7 +60,9 @@ fn the_store_runs_atomic_over_sqlite() {
     assert_eq!(store.atomic(|_| Ok(1)).unwrap(), 1);
 }
 
+mod approval;
 mod message;
 mod message_queue;
+mod message_send;
 mod registry;
 mod wake;

@@ -4,8 +4,13 @@ use super::{Fake, FakeNote, FakeTopic, FakeTx, State};
 use crate::chat::{AskInfo, Message, TopicInfo};
 use crate::message::{GENERAL, Kind, OWNER};
 use crate::messaging::{CLOSE_ASKS_WITHIN, HAND_LEASE, QUEUE_TTL, closed_ask_note};
-use crate::storage::{MessageStore, NewRecord, QueuedMessage, TopicFacts};
+use crate::storage::{
+    AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord, QueuedMessage,
+    Rejection, StewardFacts, StewardNotice, TopicFacts,
+};
 use crate::store::Result;
+
+mod send;
 
 /// A stored message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -515,6 +520,52 @@ macro_rules! message_over_state {
                 Ok(self
                     .with(|st| move_deliveries(st, handle, ids, Some("handed"), "delivered", now)))
             }
+
+            fn topic_exists(&self, project: &str, topic: &str) -> Result<bool> {
+                Ok(self.with(|st| {
+                    st.topics
+                        .contains_key(&(project.to_string(), topic.to_string()))
+                }))
+            }
+
+            fn project_exists(&self, project: &str) -> Result<bool> {
+                Ok(self.with(|st| st.projects.contains(project)))
+            }
+
+            fn ask_record(&self, id: i64) -> Result<Option<AskRecord>> {
+                Ok(self.with(|st| send::ask_record(st, id)))
+            }
+
+            fn budget_facts(&self, q: &BudgetQuery<'_>) -> Result<BudgetFacts> {
+                Ok(self.with(|st| send::budget_facts(st, q)))
+            }
+
+            fn agent_run(&self, project: &str, topic: &str) -> Result<i64> {
+                Ok(self.with(|st| send::agent_run(st, project, topic)))
+            }
+
+            fn add_rejection(&self, r: &Rejection<'_>) -> Result<()> {
+                self.with(|st| send::add_rejection(st, r));
+                Ok(())
+            }
+
+            fn steward_facts(&self, n: &StewardNotice<'_>, since: i64) -> Result<StewardFacts> {
+                Ok(self.with(|st| send::steward_facts(st, n, since)))
+            }
+
+            fn record_steward_notice(
+                &self,
+                n: &StewardNotice<'_>,
+                _message_id: i64,
+                now: i64,
+            ) -> Result<()> {
+                self.with(|st| send::record_steward_notice(st, n, now));
+                Ok(())
+            }
+
+            fn answered_asks(&self, since: i64) -> Result<Vec<AnsweredAsk>> {
+                Ok(self.with(|st| send::answered_asks(st, since)))
+            }
         }
     };
 }
@@ -563,6 +614,11 @@ impl Fake {
 
     pub(crate) fn ask_told(&self, message_id: i64) -> bool {
         self.with(|st| st.ask_closed.contains_key(&message_id))
+    }
+
+    /// The refused messages: when, the sender's project and the reason.
+    pub(crate) fn rejections(&self) -> Vec<(i64, String, String)> {
+        self.with(|st| st.rejections.clone())
     }
 
     /// Archives the thread that starts with message `root`.

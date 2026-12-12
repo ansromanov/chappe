@@ -309,3 +309,40 @@ fn the_owners_posts_are_not_queued_for_a_steward_that_never_reads() {
     };
     assert_eq!((queued(&steward), queued(&author)), (0, 1));
 }
+
+mod budget {
+    use super::super::{PullKey, budget_refusal};
+    use super::*;
+    #[test]
+    fn the_steward_budget_is_one_notice_per_key_and_a_ceiling_per_hour() {
+        let key = PullKey {
+            pull: "acme/app#7".into(),
+            head: HEAD.into(),
+            reason: "checks-red",
+        };
+        assert_eq!(budget_refusal(&key, StewardFacts::default()), None);
+        let told = StewardFacts {
+            told_at: Some(T0),
+            in_hour: MAX_STEWARD_PER_HOUR,
+        };
+        let (code, why) = budget_refusal(&key, told).unwrap();
+        assert_eq!(code, "steward-repeat", "the key first");
+        assert!(
+            why.contains("acme/app#7 at 0123456789ab: a check is red was told at"),
+            "{why}"
+        );
+        let busy = StewardFacts {
+            told_at: None,
+            in_hour: MAX_STEWARD_PER_HOUR,
+        };
+        assert_eq!(
+            budget_refusal(&key, busy).map(|(c, _)| c),
+            Some("steward-hour")
+        );
+        let notice = key.notice("lineworker@ci");
+        assert_eq!(
+            (notice.agent, notice.pull, notice.head, notice.reason),
+            ("lineworker@ci", "acme/app#7", HEAD, "checks-red")
+        );
+    }
+}

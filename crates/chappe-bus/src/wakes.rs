@@ -12,19 +12,18 @@
 
 use std::collections::HashSet;
 
-use rusqlite::Connection;
 #[cfg(test)]
 use rusqlite::params;
 use serde::Deserialize;
 
 use crate::messaging::InboxItem;
 use crate::registry::{GONE_AFTER_SECS, Session, SessionError, State, owned_in};
-use crate::storage::{SqliteTx, Tx, WakeState, WakeUpdate};
+use crate::storage::{Tx, WakeState, WakeUpdate};
 use crate::store::{Agent, Store};
 
 mod decide;
-pub(crate) use decide::rendered;
 use decide::*;
+pub(crate) use decide::{inbox_items, rendered};
 
 /// Wakes of one session in an hour.
 pub const MAX_WAKES_PER_HOUR: i64 = 2;
@@ -73,25 +72,9 @@ impl WakeOutcome {
     }
 }
 
-/// Decides, and unless it is a dry run asks for, the wake of an idle receiver.
-/// Transitional: for the modules that still hold a connection (messaging).
-pub(crate) fn decide_wake(
-    conn: &Connection,
-    receiver: &Session,
-    now: i64,
-    dry_run: bool,
-) -> crate::store::Result<WakeOutcome> {
-    decide_wake_in(&SqliteTx::over(conn), receiver, now, dry_run)
-}
-
-/// Gives up wakes that nobody carried out, and tells the senders.
-/// Transitional: for the modules that still hold a connection (messaging).
-pub(crate) fn expire_wakes(conn: &Connection, now: i64) -> crate::store::Result<()> {
-    expire_wakes_in(&SqliteTx::over(conn), now)
-}
-
-/// See [`decide_wake`]: read, decide ([`wake_decision`]), apply.
-fn decide_wake_in(
+/// Decides, and unless it is a dry run asks for, the wake of an idle receiver: read,
+/// decide ([`wake_decision`]), apply.
+pub(crate) fn decide_wake_in(
     tx: &dyn Tx,
     receiver: &Session,
     now: i64,
@@ -118,7 +101,7 @@ fn decide_wake_in(
 /// woken: its ask would wait in the queue until the time ran out. The host of
 /// the machine asks every few seconds, so the question is put again here for the
 /// sessions of its machine that have an ask waiting (or an answer to an ask sent
-/// with `--wait`); the rules of [`decide_wake`] (idle only, two an hour, one
+/// with `--wait`); the rules of [`decide_wake_in`] (idle only, two an hour, one
 /// wake at a time) are the same.
 fn request_missed_wakes(tx: &dyn Tx, machine: &str, now: i64) -> crate::store::Result<()> {
     let queued = tx.queued_on(machine)?;

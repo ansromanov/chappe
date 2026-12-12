@@ -101,7 +101,7 @@ fn collect(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Notification>> {
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     for (project, topic, owner_id, last) in topics {
-        let run = crate::messaging::agent_run_in(conn, &project, &topic)?;
+        let run = crate::storage::sqlite_message::agent_run(conn, &project, &topic)?;
         if run >= MAX_AGENT_RUN {
             out.push(item(
                 format!("paused:{project}/{topic}:{owner_id}"),
@@ -186,8 +186,8 @@ fn collect(conn: &Connection, now: i64) -> rusqlite::Result<Vec<Notification>> {
 impl Store {
     /// The critical conditions now, newest first, each marked seen or new.
     pub fn notifications(&self, now: i64) -> Result<Vec<Notification>> {
+        self.atomic(|tx| crate::messaging::expire_approvals(tx, now))?;
         let conn = self.conn();
-        crate::messaging::expire_approvals(&conn, now)?;
         let mut items = collect(&conn, now)?;
         let seen = seen_keys(&conn)?;
         for i in &mut items {

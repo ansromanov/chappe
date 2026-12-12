@@ -2,6 +2,8 @@
 //! author of the message; only that session gets it. A thread is open, closed (takes no more
 //! replies) or archived (left out of the feed); the state belongs to the first message, the root.
 
+use rusqlite::{Connection, OptionalExtension, params};
+
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -127,62 +127,38 @@ pub(super) fn check_sender(
     }
 }
 
-fn bot(me: &Session) -> String {
-    me.agent()
+impl PullKey {
+    /// The key as it is stored, for the bot `agent` (`tool@machine` of the steward).
+    pub(super) fn notice<'a>(&'a self, agent: &'a str) -> StewardNotice<'a> {
+        StewardNotice {
+            agent,
+            pull: &self.pull,
+            head: &self.head,
+            reason: self.reason,
+        }
+    }
 }
 
-/// The steward's budget, instead of the ordinary ones.
-pub(super) fn check_budget(
-    conn: &Connection,
-    me: &Session,
-    key: &PullKey,
-    now: i64,
-) -> rusqlite::Result<Option<(&'static str, String)>> {
-    let agent = bot(me);
-    let sent_at: Option<i64> = conn
-        .query_row(
-            "SELECT at FROM steward_notices WHERE agent = ?1 AND pull = ?2 AND head = ?3 AND reason = ?4",
-            params![agent, key.pull, key.head, key.reason],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if let Some(at) = sent_at {
-        return Ok(Some((
+/// The steward's budget, instead of the ordinary ones: one notice per key, and
+/// [`MAX_STEWARD_PER_HOUR`] in an hour.
+pub(super) fn budget_refusal(key: &PullKey, facts: StewardFacts) -> Option<(&'static str, String)> {
+    if let Some(at) = facts.told_at {
+        return Some((
             "steward-repeat",
             format!(
                 "budget: one notice per pull request, head commit and reason; {} was told at {} UTC",
                 key.line(),
                 format_hm(at)
             ),
-        )));
+        ));
     }
-    let lately = count(
-        conn,
-        "SELECT COUNT(*) FROM steward_notices WHERE agent = ?1 AND at > ?2",
-        &[&agent, &(now - HOUR)],
-    )?;
-    if lately >= MAX_STEWARD_PER_HOUR {
-        return Ok(Some((
+    if facts.in_hour >= MAX_STEWARD_PER_HOUR {
+        return Some((
             "steward-hour",
             format!("budget: {MAX_STEWARD_PER_HOUR} notices per hour per steward, all used"),
-        )));
+        ));
     }
-    Ok(None)
-}
-
-/// Uses up the key.
-pub(super) fn record(
-    conn: &Connection,
-    me: &Session,
-    key: &PullKey,
-    message_id: i64,
-    now: i64,
-) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT INTO steward_notices (agent, pull, head, reason, message_id, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![bot(me), key.pull, key.head, key.reason, message_id, now],
-    )?;
-    Ok(())
+    None
 }
 
 #[cfg(test)]

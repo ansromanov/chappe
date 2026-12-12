@@ -36,18 +36,6 @@ pub struct Woken {
     pub topics: Vec<String>,
 }
 
-/// For a session whose waiter is alive: whether the session is idle. `None`
-/// when it has no live waiter. Over a connection, for the tests.
-#[cfg(test)]
-pub(crate) fn live_waiter(
-    conn: &Connection,
-    handle: &str,
-    now: i64,
-) -> crate::store::Result<Option<bool>> {
-    use crate::storage::WakeStore;
-    Ok(live_waiter_idle(SqliteTx::over(conn).waiter(handle)?, now))
-}
-
 impl Store {
     /// The hook has printed what the waiter handed over: now it is delivered.
     /// Returns how many messages that settled; an unknown or repeated id counts none.

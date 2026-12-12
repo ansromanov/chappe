@@ -270,7 +270,7 @@ contract_tests! {
 }
 
 /// ADR 0004: every trait method has a contract test. The list of methods must match the
-/// trait, and each must be called in this file or in `message_queue.rs`.
+/// trait, and each must be called in this file, in `message_queue.rs` or in `message_send.rs`.
 #[test]
 fn every_message_store_method_has_a_contract_test() {
     let source = include_str!("../message.rs");
@@ -285,9 +285,13 @@ fn every_message_store_method_has_a_contract_test() {
         declared, METHODS,
         "METHODS lists the trait's methods in order"
     );
-    let tests = [include_str!("message.rs"), include_str!("message_queue.rs")]
-        .map(|t| &t[t.find("contract_tests! {").unwrap()..])
-        .concat();
+    let tests = [
+        include_str!("message.rs"),
+        include_str!("message_queue.rs"),
+        include_str!("message_send.rs"),
+    ]
+    .map(|t| &t[t.find("contract_tests! {").unwrap()..])
+    .concat();
     let untested: Vec<&&str> = METHODS
         .iter()
         .filter(|m| !tests.contains(&format!(".{m}(")))

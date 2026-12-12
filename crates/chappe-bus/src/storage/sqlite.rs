@@ -10,6 +10,7 @@ use rusqlite::Connection;
 use super::Tx;
 use crate::store::{Result, StoreError};
 
+pub(crate) mod approval;
 pub(crate) mod message;
 pub(crate) mod registry;
 mod schema;
@@ -29,14 +30,6 @@ pub struct SqliteTx<'a> {
 }
 
 impl Tx for SqliteTx<'_> {}
-
-impl<'a> SqliteTx<'a> {
-    /// A handle over a connection the caller already holds. Transitional: for the
-    /// modules that still query a connection and call code that moved behind a trait.
-    pub(crate) fn over(conn: &'a Connection) -> SqliteTx<'a> {
-        SqliteTx { conn }
-    }
-}
 
 /// Where the SQL of an area runs: the store's connection, or an open transaction.
 /// The area traits are implemented once over it, for both.

@@ -283,3 +283,556 @@ fn an_address_that_is_not_a_branch_says_nothing_about_routing() {
     let sent = s.send(&mac(), notice(&me, &author), T0).unwrap();
     assert_eq!(sent.route, None);
 }
+
+/// The pure decisions of routing and the budgets, over facts made up in the test.
+mod decide {
+    use super::super::super::*;
+    use super::T0;
+
+    fn session(handle: &str, project: &str, last_seen: i64) -> Session {
+        Session {
+            handle: handle.into(),
+            machine: "host-a".into(),
+            tool: "claude".into(),
+            roles: vec!["audio".into()],
+            project: project.into(),
+            issue: None,
+            branch: None,
+            worktree: None,
+            session_id: None,
+            transcript: None,
+            name: None,
+            registered_at: T0,
+            last_seen,
+            left_at: None,
+            process_gone_at: None,
+            steward: false,
+            activity: None,
+        }
+    }
+
+    fn me() -> Session {
+        session("audio-1", "demo", T0)
+    }
+
+    fn fields(kind: Kind, to: Option<&str>) -> Fields {
+        let o = Outgoing {
+            handle: "audio-1".into(),
+            kind: kind.as_str().into(),
+            to: to.map(str::to_string),
+            what: Some("x".into()),
+            why: Some("y".into()),
+            expect: Some("z".into()),
+            by: (kind == Kind::Ask).then(|| "30m".into()),
+            ask: (kind == Kind::Answer).then_some(7),
+            result: (kind == Kind::Answer).then(|| "r".into()),
+            ..Outgoing::default()
+        };
+        let o = match kind {
+            Kind::Announce => Outgoing {
+                why: None,
+                expect: None,
+                ..o
+            },
+            Kind::Notice => Outgoing { expect: None, ..o },
+            Kind::Answer => Outgoing {
+                what: None,
+                why: None,
+                expect: None,
+                ..o
+            },
+            _ => o,
+        };
+        Fields::clean(kind, &o).unwrap()
+    }
+
+    fn facts(sessions: Vec<Session>) -> RouteFacts {
+        RouteFacts {
+            topic_exists: true,
+            sessions,
+            ..RouteFacts::default()
+        }
+    }
+
+    fn handles(r: &Route) -> Vec<&str> {
+        r.receivers.iter().map(|s| s.handle.as_str()).collect()
+    }
+
+    fn refusal(r: Result<Route>) -> String {
+        match r {
+            Err(e) => e.to_string(),
+            Ok(r) => panic!("routed to {:?}", handles(&r)),
+        }
+    }
+
+    #[test]
+    fn the_address_is_read_from_the_fields() {
+        let f = |to| fields(Kind::Notice, Some(to));
+        let at = |to| {
+            address(Kind::Notice, &me(), &f(to))
+                .map(|a| format!("{a:?}"))
+                .map_err(|e| e.to_string())
+        };
+        let ok = |a: Address<'_>| Ok(format!("{a:?}"));
+        assert_eq!(at("@kernel"), ok(Address::Role("kernel")));
+        assert_eq!(at("project:core"), ok(Address::Project("core")));
+        assert_eq!(at("kernel-1"), ok(Address::Handle("kernel-1")));
+        assert_eq!(
+            at("branch:demo/feat/x"),
+            ok(Address::Branch {
+                project: "demo",
+                branch: "feat/x"
+            })
+        );
+        assert!(at("@Kernel").unwrap_err().contains("@role"));
+        assert!(at("@steward").unwrap_err().contains("stewards are bots"));
+        assert!(at("audio-1").unwrap_err().contains("to yourself"));
+        assert!(
+            at("branch:demo")
+                .unwrap_err()
+                .contains("branch:<project>/<branch>")
+        );
+        let ask = fields(Kind::Ask, Some("branch:demo/feat/x"));
+        assert!(address(Kind::Ask, &me(), &ask).is_err(), "a notice only");
+        assert_eq!(
+            address(Kind::Announce, &me(), &fields(Kind::Announce, None)).unwrap(),
+            Address::All
+        );
+        assert_eq!(
+            address(Kind::Answer, &me(), &fields(Kind::Answer, None)).unwrap(),
+            Address::Answer(7)
+        );
+    }
+
+    #[test]
+    fn a_missing_topic_is_refused_before_a_bad_address() {
+        let f = fields(Kind::Notice, Some("audio-1"));
+        let no_topic = RouteFacts::default();
+        assert!(
+            refusal(decide_route(Kind::Notice, &me(), &f, &no_topic, T0))
+                .contains("no topic general in demo")
+        );
+        let answer = fields(Kind::Answer, None);
+        assert!(
+            refusal(decide_route(Kind::Answer, &me(), &answer, &no_topic, T0))
+                .contains("there is no message #7"),
+            "an answer goes to the topic of its ask"
+        );
+    }
+
+    #[test]
+    fn an_announcement_goes_to_everyone_else() {
+        let f = fields(Kind::Announce, None);
+        let all = facts(vec![me(), session("kernel-1", "core", T0)]);
+        let r = decide_route(Kind::Announce, &me(), &f, &all, T0).unwrap();
+        assert_eq!(
+            (r.project.as_str(), r.target.as_str(), r.to_handle.clone()),
+            ("all", "all", None)
+        );
+        assert_eq!(handles(&r), ["kernel-1"]);
+    }
+
+    #[test]
+    fn an_ask_to_a_role_goes_to_the_latest_holder_and_a_notice_to_all() {
+        let holders = facts(vec![
+            session("kernel-1", "demo", T0 - 50),
+            me(),
+            session("kernel-2", "demo", T0 - 10),
+        ]);
+        let ask = decide_route(
+            Kind::Ask,
+            &me(),
+            &fields(Kind::Ask, Some("@kernel")),
+            &holders,
+            T0,
+        )
+        .unwrap();
+        assert_eq!(
+            (handles(&ask), ask.target.as_str()),
+            (vec!["kernel-2"], "@kernel")
+        );
+        assert_eq!(ask.to_handle.as_deref(), Some("kernel-2"));
+        let notice = decide_route(
+            Kind::Notice,
+            &me(),
+            &fields(Kind::Notice, Some("@kernel")),
+            &holders,
+            T0,
+        )
+        .unwrap();
+        assert_eq!(
+            (handles(&notice), notice.to_handle.clone()),
+            (vec!["kernel-1", "kernel-2"], None)
+        );
+        let nobody = facts(vec![me()]);
+        assert!(
+            refusal(decide_route(
+                Kind::Ask,
+                &me(),
+                &fields(Kind::Ask, Some("@kernel")),
+                &nobody,
+                T0
+            ))
+            .contains("nobody is working on @kernel in demo")
+        );
+    }
+
+    #[test]
+    fn an_ask_to_a_project_goes_to_its_first_session() {
+        let there = facts(vec![
+            session("core-1", "core", T0),
+            session("core-2", "core", T0 - 5),
+        ]);
+        let r = decide_route(
+            Kind::Ask,
+            &me(),
+            &fields(Kind::Ask, Some("project:core")),
+            &there,
+            T0,
+        )
+        .unwrap();
+        assert_eq!(
+            (handles(&r), r.target.as_str()),
+            (vec!["core-1"], "project:core")
+        );
+        assert!(
+            refusal(decide_route(
+                Kind::Ask,
+                &me(),
+                &fields(Kind::Ask, Some("project:core")),
+                &facts(vec![]),
+                T0
+            ))
+            .contains("nobody is working in the project core")
+        );
+    }
+
+    #[test]
+    fn a_message_to_a_handle_needs_a_working_session_that_is_not_a_steward() {
+        let f = fields(Kind::Ask, Some("kernel-1"));
+        let with = |s: Option<Session>| RouteFacts {
+            session: s,
+            ..facts(vec![])
+        };
+        let r = decide_route(
+            Kind::Ask,
+            &me(),
+            &f,
+            &with(Some(session("kernel-1", "core", T0))),
+            T0,
+        )
+        .unwrap();
+        assert_eq!(
+            (handles(&r), r.target.as_str()),
+            (vec!["kernel-1"], "kernel-1")
+        );
+        assert!(
+            refusal(decide_route(Kind::Ask, &me(), &f, &with(None), T0))
+                .contains("there is no session kernel-1")
+        );
+        let left = Session {
+            left_at: Some(T0),
+            ..session("kernel-1", "core", T0)
+        };
+        assert!(
+            refusal(decide_route(Kind::Ask, &me(), &f, &with(Some(left)), T0))
+                .contains("has ended")
+        );
+        let bot = Session {
+            steward: true,
+            ..session("kernel-1", "core", T0)
+        };
+        assert!(
+            refusal(decide_route(Kind::Ask, &me(), &f, &with(Some(bot)), T0))
+                .contains("is a steward")
+        );
+    }
+
+    #[test]
+    fn a_notice_to_a_branch_goes_to_its_session_or_to_the_owner() {
+        let f = fields(Kind::Notice, Some("branch:core/feat/x"));
+        let on = RouteFacts {
+            project_exists: true,
+            ..facts(vec![
+                session("core-1", "core", T0),
+                session("core-2", "core", T0),
+            ])
+        };
+        let r = decide_route(Kind::Notice, &me(), &f, &on, T0).unwrap();
+        assert_eq!(
+            (handles(&r), r.target.as_str(), r.branch_route),
+            (
+                vec!["core-1"],
+                "branch:core/feat/x",
+                Some(BranchRoute::Session)
+            )
+        );
+        let empty = RouteFacts {
+            project_exists: true,
+            ..facts(vec![])
+        };
+        let r = decide_route(Kind::Notice, &me(), &f, &empty, T0).unwrap();
+        assert_eq!(
+            (r.target.as_str(), r.branch_route),
+            (OWNER, Some(BranchRoute::Owner))
+        );
+        assert_eq!(
+            r.note.as_deref(),
+            Some("Meant for: branch:core/feat/x, where nobody works now")
+        );
+        assert!(
+            refusal(decide_route(Kind::Notice, &me(), &f, &facts(vec![]), T0))
+                .contains("there is no project core")
+        );
+    }
+
+    #[test]
+    fn an_answer_goes_to_the_asker_of_an_open_ask_addressed_to_the_sender() {
+        let f = fields(Kind::Answer, None);
+        let ask = AskRecord {
+            kind: Kind::Ask,
+            sender: "kernel-1".into(),
+            to_handle: Some("audio-1".into()),
+            project: "core".into(),
+            topic: "build".into(),
+            reply_by: Some(T0 + 60),
+            wait: false,
+            answered: false,
+        };
+        let with = |ask: AskRecord, asker: Option<Session>| RouteFacts {
+            ask: Some(ask),
+            session: asker,
+            ..RouteFacts::default()
+        };
+        let asker = Some(session("kernel-1", "core", T0));
+        let r = decide_route(
+            Kind::Answer,
+            &me(),
+            &f,
+            &with(ask.clone(), asker.clone()),
+            T0,
+        )
+        .unwrap();
+        assert_eq!(
+            (r.project.as_str(), r.topic.as_str(), r.answers, handles(&r)),
+            ("core", "build", Some(7), vec!["kernel-1"])
+        );
+        let refused = |a: AskRecord, s: Option<Session>| {
+            refusal(decide_route(Kind::Answer, &me(), &f, &with(a, s), T0))
+        };
+        assert!(
+            refused(
+                AskRecord {
+                    kind: Kind::Notice,
+                    ..ask.clone()
+                },
+                asker.clone()
+            )
+            .contains("is not an ask")
+        );
+        assert!(
+            refused(
+                AskRecord {
+                    to_handle: None,
+                    ..ask.clone()
+                },
+                asker.clone()
+            )
+            .contains("not addressed to you")
+        );
+        assert!(
+            refused(
+                AskRecord {
+                    answered: true,
+                    ..ask.clone()
+                },
+                asker.clone()
+            )
+            .contains("already answered")
+        );
+        assert!(
+            refused(
+                AskRecord {
+                    reply_by: Some(T0 - 1),
+                    ..ask.clone()
+                },
+                asker.clone()
+            )
+            .contains("stopped waiting")
+        );
+        assert!(refused(ask, None).contains("the asker's session has ended"));
+    }
+
+    fn query<'a>(kind: Kind, r: &'a Route) -> BudgetQuery<'a> {
+        budget_query(kind, "audio-1", r, "text", T0)
+    }
+
+    fn route_to(peer: Option<&str>) -> Route {
+        Route {
+            project: "demo".into(),
+            topic: GENERAL.into(),
+            target: "kernel-1".into(),
+            to_handle: peer.map(str::to_string),
+            answers: None,
+            receivers: vec![],
+            branch_route: None,
+            note: None,
+        }
+    }
+
+    fn code(
+        kind: Kind,
+        facts: BudgetFacts,
+        approvals: Option<ApprovalCounts>,
+    ) -> Option<&'static str> {
+        let r = route_to(Some("kernel-1"));
+        budget_refusal(kind, &query(kind, &r), &facts, approvals).map(|(c, _)| c)
+    }
+
+    #[test]
+    fn the_budget_query_names_a_peer_only_for_a_conversation() {
+        let r = route_to(Some("kernel-1"));
+        assert_eq!(query(Kind::Ask, &r).peer, Some("kernel-1"));
+        assert_eq!(query(Kind::Announce, &r).peer, None);
+        let q = query(Kind::Ask, &r);
+        assert_eq!(
+            (q.duplicate_since, q.hour_since, q.day_since),
+            (T0 - DUPLICATE_WINDOW, T0 - HOUR, T0 - DAY)
+        );
+    }
+
+    #[test]
+    fn the_first_budget_broken_is_the_one_told() {
+        let none = BudgetFacts::default();
+        assert_eq!(code(Kind::Ask, none, None), None);
+        assert_eq!(
+            code(
+                Kind::Ask,
+                BudgetFacts {
+                    duplicate: true,
+                    sent_in_hour: MAX_PER_HOUR,
+                    ..none
+                },
+                None
+            ),
+            Some("duplicate")
+        );
+        assert_eq!(
+            code(
+                Kind::Ask,
+                BudgetFacts {
+                    sent_in_hour: MAX_PER_HOUR,
+                    asks_in_hour: MAX_ASKS_PER_HOUR,
+                    ..none
+                },
+                None
+            ),
+            Some("hour")
+        );
+        assert_eq!(
+            code(
+                Kind::Ask,
+                BudgetFacts {
+                    asks_in_hour: MAX_ASKS_PER_HOUR,
+                    ..none
+                },
+                None
+            ),
+            Some("asks")
+        );
+        assert_eq!(
+            code(
+                Kind::Notice,
+                BudgetFacts {
+                    asks_in_hour: MAX_ASKS_PER_HOUR,
+                    ..none
+                },
+                None
+            ),
+            None,
+            "asks count for an ask"
+        );
+        let full = ApprovalCounts {
+            pending: MAX_PENDING_APPROVALS,
+            lately: 0,
+        };
+        assert_eq!(
+            code(Kind::Approve, none, Some(full)),
+            Some("approvals-pending")
+        );
+        assert_eq!(
+            code(
+                Kind::Approve,
+                none,
+                Some(ApprovalCounts {
+                    pending: 0,
+                    lately: MAX_APPROVALS_PER_HOUR
+                })
+            ),
+            Some("approvals-hour")
+        );
+        assert_eq!(
+            code(
+                Kind::Announce,
+                BudgetFacts {
+                    announced_in_day: MAX_ANNOUNCE_PER_TOPIC,
+                    ..none
+                },
+                None
+            ),
+            Some("announce")
+        );
+        assert_eq!(
+            code(
+                Kind::Ask,
+                BudgetFacts {
+                    pair: MAX_PAIR,
+                    ..none
+                },
+                None
+            ),
+            Some("pair")
+        );
+        assert_eq!(
+            code(
+                Kind::Ask,
+                BudgetFacts {
+                    agent_run: MAX_AGENT_RUN,
+                    ..none
+                },
+                None
+            ),
+            Some("paused")
+        );
+        for kind in [Kind::Owner, Kind::Approve, Kind::Answer] {
+            assert_eq!(
+                code(
+                    kind,
+                    BudgetFacts {
+                        agent_run: MAX_AGENT_RUN,
+                        ..none
+                    },
+                    None
+                ),
+                None,
+                "{kind:?} lifts a pause"
+            );
+        }
+    }
+
+    #[test]
+    fn the_hour_budget_says_when_the_next_slot_opens() {
+        let r = route_to(None);
+        let facts = BudgetFacts {
+            sent_in_hour: MAX_PER_HOUR,
+            oldest_in_hour: Some(T0 - 600),
+            ..BudgetFacts::default()
+        };
+        let (_, why) =
+            budget_refusal(Kind::Notice, &query(Kind::Notice, &r), &facts, None).unwrap();
+        assert!(
+            why.ends_with(&format!("opens at {} UTC", format_hm(T0 - 600 + HOUR))),
+            "{why}"
+        );
+    }
+}
