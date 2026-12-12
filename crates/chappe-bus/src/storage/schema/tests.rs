@@ -27,7 +27,9 @@ fn sqlite_master() -> String {
 /// DDL: the golden file was written from the code before that change.
 #[test]
 fn the_sqlite_schema_is_unchanged() {
-    assert_eq!(sqlite_master(), include_str!("tests/sqlite_master.golden"));
+    // A Windows checkout may turn the golden file's line ends into CRLF.
+    let golden = include_str!("tests/sqlite_master.golden").replace("\r\n", "\n");
+    assert_eq!(sqlite_master(), golden);
 }
 
 #[test]

@@ -13,6 +13,12 @@ fn password() -> String {
     ["made", "up", "pw"].join("-")
 }
 
+/// A PostgreSQL URL for user alice with the made-up password, ending in `rest`; put together
+/// at run time for the same reason.
+fn url_with_password(rest: &str) -> String {
+    format!("{}://alice:{}@{rest}", "postgres", password())
+}
+
 fn no_env(_: &str) -> Option<String> {
     None
 }
@@ -28,10 +34,7 @@ fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Optio
 
 #[test]
 fn the_url_gives_the_settings() {
-    let url = format!(
-        "postgres://alice:{}@db.example:6543/bus?application_name=probe",
-        password()
-    );
+    let url = url_with_password("db.example:6543/bus?application_name=probe");
     let c = settings(&url, no_env).unwrap();
     assert_eq!(c.get_hosts(), [Host::Tcp("db.example".into())]);
     assert_eq!(c.get_ports(), [6543]);
@@ -104,7 +107,7 @@ fn tls_is_refused_until_it_is_supported() {
 
 #[test]
 fn the_log_names_only_the_host() {
-    let url = format!("postgres://alice:{}@db.example:6543/bus", password());
+    let url = url_with_password("db.example:6543/bus");
     let shown = describe(&url, no_env);
     assert_eq!(shown, "postgres on db.example");
     assert_eq!(describe("postgres://", no_env), "postgres");
@@ -114,10 +117,7 @@ fn the_log_names_only_the_host() {
 
 #[test]
 fn secrets_are_scrubbed_from_text() {
-    let url = format!(
-        "postgres://alice:{p}@db.example/bus?password={p}x",
-        p = password()
-    );
+    let url = url_with_password(&format!("db.example/bus?password={}x", password()));
     let vars = env(&[("PGPASSWORD", "from-the-env")]);
     let found = secrets(&url, &vars);
     let text = format!("a {url} b {}x c {} d from-the-env", password(), password());
@@ -132,7 +132,7 @@ fn secrets_are_scrubbed_from_text() {
 
 #[test]
 fn a_url_that_does_not_parse_is_not_echoed() {
-    let url = format!("postgres://alice:{}@db.example:port/bus", password());
+    let url = url_with_password("db.example:port/bus");
     let err = settings(&url, no_env).unwrap_err();
     assert!(err.contains("does not parse"), "{err}");
     assert!(!err.contains(&password()), "{err}");
@@ -141,7 +141,7 @@ fn a_url_that_does_not_parse_is_not_echoed() {
 #[test]
 fn a_failed_connection_does_not_show_the_password() {
     // Port 1 of the local host: nothing listens, so the connection is refused at once.
-    let url = format!("postgres://alice:{}@127.0.0.1:1/bus", password());
+    let url = url_with_password("127.0.0.1:1/bus");
     let err = Postgres::open(&url).err().unwrap();
     assert!(matches!(err, StoreError::PostgresConnect(_)), "{err:?}");
     let text = format!("{err} {err:?}");

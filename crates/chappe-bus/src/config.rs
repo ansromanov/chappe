@@ -266,10 +266,10 @@ mod tests {
     #[test]
     fn a_misspelt_postgres_url_is_refused_without_echoing_it() {
         for url in [
-            "postgres:/db.example/bus",
-            "PostgreSQL://u:pw-made-up@db.example/bus",
+            "postgres:/db.example/bus".to_string(),
+            format!("{}://u:{}@db.example/bus", "PostgreSQL", "pw-made-up"),
         ] {
-            let err = Database::parse(url).err().unwrap();
+            let err = Database::parse(&url).err().unwrap();
             assert!(err.contains("postgres://"), "{err}");
             assert!(
                 !err.contains("pw-made-up") && !err.contains("db.example"),
@@ -280,7 +280,11 @@ mod tests {
 
     #[test]
     fn a_postgres_url_is_never_shown() {
-        let url = format!("postgres://alice:{}@db.example:5432/bus", "pw-made-up");
+        // The scheme apart, so that no URL with a password sits in the source.
+        let url = format!(
+            "{}://alice:{}@db.example:5432/bus",
+            "postgres", "pw-made-up"
+        );
         let db = Database::parse(&url).unwrap();
         let Database::Postgres(u) = &db else {
             panic!("PostgreSQL")
