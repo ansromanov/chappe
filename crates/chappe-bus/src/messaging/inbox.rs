@@ -1,6 +1,9 @@
 //! What a session reads: the rendering of delivered messages, the inbox types, and the queue of messages waiting for a checkpoint.
 
 use super::*;
+use crate::registry::owned_in;
+use crate::storage::Tx;
+use crate::wakes::{expire_wakes_in, rendered};
 
 /// The header every delivered message starts with: who it is from, and that it
 /// is a request of another agent, not an instruction of the owner.
@@ -107,53 +110,62 @@ pub(crate) fn percentile(sorted: &[i64], percent: usize) -> Option<i64> {
     sorted.get(rank - 1).copied()
 }
 
-/// Drops what nobody read in time: an ask the sender stopped waiting for, and
-/// anything older than a day.
-pub(crate) fn expire_queue(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<()> {
-    // A handover the hook never acknowledged was lost with it: back to the queue.
-    conn.execute(
-        "UPDATE deliveries SET state = 'queued', handed_at = NULL
-         WHERE handle = ?1 AND state = 'handed' AND handed_at <= ?2",
-        params![handle, now - HAND_LEASE],
-    )?;
-    conn.execute(
-        "UPDATE deliveries SET state = 'expired'
-         WHERE handle = ?1 AND state = 'queued' AND message_id IN (
-             SELECT id FROM messages WHERE (reply_by IS NOT NULL AND reply_by < ?2) OR created_at < ?3)",
-        params![handle, now, now - QUEUE_TTL],
-    )?;
-    Ok(())
+/// What an inbox hands over of the `waiting` messages (rendered, oldest first), given
+/// when the session was last delivered a message. Inside [`INBOX_INTERVAL`] of that, only
+/// what waits for an answer comes at once (an ask, an answer, a message of the owner);
+/// notices and announcements are held back until it has passed.
+pub(crate) fn inbox_plan(
+    mut waiting: Vec<InboxItem>,
+    last_delivered: Option<i64>,
+    notes: Vec<String>,
+    now: i64,
+) -> Inbox {
+    let held = last_delivered.filter(|l| now - l < INBOX_INTERVAL);
+    let mut held_back = 0;
+    if held.is_some() {
+        let before = waiting.len();
+        waiting.retain(|i| matches!(i.kind, Kind::Ask | Kind::Answer | Kind::Owner));
+        held_back = before - waiting.len();
+    }
+    let next_in_secs = held
+        .map(|l| l + INBOX_INTERVAL - now)
+        .filter(|_| held_back > 0);
+    Inbox {
+        notes,
+        messages: waiting,
+        waiting: held_back,
+        next_in_secs,
+    }
 }
 
-/// The messages waiting for a session, oldest first, not yet rendered.
-pub(crate) fn queued_for(conn: &Connection, handle: &str) -> rusqlite::Result<Vec<InboxItem>> {
-    let mut stmt = conn.prepare(
-        "SELECT m.id, m.kind, m.sender, m.project, m.topic, m.text, m.reply_by, s.tool, s.machine, m.sender_name
-         FROM deliveries d JOIN messages m ON m.id = d.message_id LEFT JOIN sessions s ON s.handle = m.sender
-         WHERE d.handle = ?1 AND d.state = 'queued' ORDER BY m.id",
-    )?;
-    let rows = stmt.query_map([handle], |r| {
-        let kind: String = r.get(1)?;
-        let tool: Option<String> = r.get(7)?;
-        let machine: Option<String> = r.get(8)?;
-        Ok(InboxItem {
-            id: r.get(0)?,
-            kind: Kind::parse(&kind).ok_or(rusqlite::Error::InvalidColumnType(
-                1,
-                "kind".into(),
-                rusqlite::types::Type::Text,
-            ))?,
-            from: r.get(2)?,
-            from_name: r.get(9)?,
-            agent: tool.zip(machine).map(|(t, m)| format!("{t}@{m}")),
-            project: r.get(3)?,
-            topic: r.get(4)?,
-            text: r.get(5)?,
-            reply_by: r.get(6)?,
-            rendered: String::new(),
-        })
-    })?;
-    rows.collect()
+/// The inbox of the session in `tx`: read, decide ([`inbox_plan`]), apply. A refusal
+/// (not the agent's session, or one that ended) is decided before anything is written.
+pub(crate) fn inbox_in(
+    tx: &dyn Tx,
+    agent: &Agent,
+    handle: &str,
+    now: i64,
+) -> crate::store::Result<std::result::Result<Inbox, SessionError>> {
+    let me = match owned_in(tx, agent, handle)? {
+        Ok(me) => me,
+        Err(e) => return Ok(Err(e)),
+    };
+    if me.ended(now) {
+        return Ok(Err(SessionError::Gone));
+    }
+    tx.touch(handle, now)?;
+    expire_wakes_in(tx, now)?;
+    tx.expire_queue(handle, now)?;
+    let notes = tx.take_notes(handle, now)?;
+    let waiting = rendered(&tx.queued(handle)?);
+    let last = match waiting.is_empty() {
+        true => None,
+        false => tx.last_delivered(handle)?,
+    };
+    let inbox = inbox_plan(waiting, last, notes, now);
+    let ids: Vec<i64> = inbox.messages.iter().map(|i| i.id).collect();
+    tx.mark_delivered(handle, &ids, now)?;
+    Ok(Ok(inbox))
 }
 
 /// Asks whose time ran out longer ago than this are not closed with a note any more.
@@ -171,61 +183,5 @@ pub(crate) fn closed_ask_note(id: i64, to: &str, reply_by: i64, delivered: bool)
     }
 }
 
-/// Asks of `handle` whose time ran out without an answer are closed, once, and
-/// the sender finds one note about each in its inbox: silence of the other side
-/// is not left for the sender to guess. Only recent asks count.
-pub(crate) fn close_unanswered(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<()> {
-    let mut stmt = conn.prepare(
-        "SELECT m.id, COALESCE(m.to_handle, m.target, '?'), m.reply_by,
-                COALESCE((SELECT d.state FROM deliveries d WHERE d.message_id = m.id LIMIT 1), 'queued')
-         FROM messages m
-         WHERE m.sender = ?1 AND m.kind = 'ask' AND m.reply_by < ?2 AND m.reply_by > ?3
-           AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.answers = m.id)
-           AND NOT EXISTS (SELECT 1 FROM ask_closed c WHERE c.message_id = m.id)",
-    )?;
-    let due = stmt
-        .query_map(params![handle, now, now - CLOSE_ASKS_WITHIN], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, String>(3)?,
-            ))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    for (id, to, reply_by, delivery) in due {
-        let text = closed_ask_note(id, &to, reply_by, delivery == "delivered");
-        conn.execute(
-            "INSERT INTO ask_closed (message_id, at) VALUES (?1, ?2)",
-            params![id, now],
-        )?;
-        conn.execute(
-            "INSERT INTO notes (handle, text, created_at) VALUES (?1, ?2, ?3)",
-            params![handle, text, now],
-        )?;
-    }
-    Ok(())
-}
-
-/// The notes the service left for the session, marked as read.
-pub(crate) fn take_notes(
-    conn: &Connection,
-    handle: &str,
-    now: i64,
-) -> rusqlite::Result<Vec<String>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, text FROM notes WHERE handle = ?1 AND delivered_at IS NULL ORDER BY id",
-    )?;
-    let rows = stmt
-        .query_map([handle], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    for (id, _) in &rows {
-        conn.execute(
-            "UPDATE notes SET delivered_at = ?2 WHERE id = ?1",
-            params![id, now],
-        )?;
-    }
-    Ok(rows.into_iter().map(|(_, text)| text).collect())
-}
+#[cfg(test)]
+mod tests;

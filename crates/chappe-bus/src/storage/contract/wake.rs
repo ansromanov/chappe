@@ -1,5 +1,4 @@
-//! The contract of [`WakeStore`]: wakes, hosts, waiters and processes here, the queue
-//! methods in `wake_queue.rs`. Each test seeds a backend, then runs its checks once
+//! The contract of [`WakeStore`]: wakes, hosts, waiters and processes. Each test seeds a backend, then runs its checks once
 //! called directly and once, on a fresh backend seeded the same way, inside `atomic`
 //! (see [`Backend::both_ways`]).
 
@@ -74,16 +73,18 @@ impl Backend {
                 s.conn()
                     .execute(
                         "INSERT INTO messages (id, project, topic, sender, kind, text, created_at, reply_by,
-                                               answers, wait, to_handle, target, sender_name)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                               answers, wait, to_handle, target, sender_name,
+                                               from_project, reply_to)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                         rusqlite::params![
                             m.id, m.project, m.topic, m.sender, m.kind.stored(), m.text, m.created_at,
-                            m.reply_by, m.answers, m.wait, m.to_handle, m.target, m.sender_name
+                            m.reply_by, m.answers, m.wait, m.to_handle, m.target, m.sender_name,
+                            m.from_project, m.reply_to
                         ],
                     )
                     .unwrap();
             }
-            Backend::Fake(s) => s.add_message(m.clone()),
+            Backend::Fake(s) => s.seed_message(m.clone()),
         }
     }
 
@@ -105,7 +106,7 @@ impl Backend {
 
 impl Sqlite {
     fn registry_ensure(&self, project: &str) {
-        crate::chat::ensure_project(&self.conn(), project).unwrap();
+        crate::storage::sqlite_message::ensure_project(&self.conn(), project).unwrap();
     }
 }
 
@@ -125,6 +126,8 @@ pub(super) fn message(id: i64, kind: crate::message::Kind, sender: &str, at: i64
         wait: false,
         to_handle: None,
         target: None,
+        from_project: None,
+        reply_to: None,
     }
 }
 
@@ -372,7 +375,7 @@ impl Backend {
 }
 
 /// ADR 0004: every trait method has a contract test. The list of methods must match the
-/// trait, and each must be called in this file or in `wake_queue.rs`.
+/// trait, and each must be called in this file.
 #[test]
 fn every_wake_store_method_has_a_contract_test() {
     let source = include_str!("../wake.rs");
@@ -387,9 +390,8 @@ fn every_wake_store_method_has_a_contract_test() {
         declared, METHODS,
         "METHODS lists the trait's methods in order"
     );
-    let tests = [include_str!("wake.rs"), include_str!("wake_queue.rs")]
-        .map(|t| &t[t.find("contract_tests! {").unwrap()..])
-        .concat();
+    let tests = include_str!("wake.rs");
+    let tests = &tests[tests.find("contract_tests! {").unwrap()..];
     let untested: Vec<&&str> = METHODS
         .iter()
         .filter(|m| !tests.contains(&format!(".{m}(")))

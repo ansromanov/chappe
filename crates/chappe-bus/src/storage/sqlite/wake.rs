@@ -5,10 +5,7 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::OnConn;
-use crate::message::Kind;
-use crate::storage::{
-    ProcessRecord, QueuedMessage, StoredWake, WaiterSeen, WakeState, WakeStore, WakeUpdate,
-};
+use crate::storage::{ProcessRecord, StoredWake, WaiterSeen, WakeState, WakeStore, WakeUpdate};
 use crate::store::Result;
 
 /// Wake log entries are kept this long.
@@ -202,116 +199,6 @@ fn log_wake(conn: &Connection, machine: &str, outcome: &str, now: i64) -> rusqli
     Ok(())
 }
 
-const QUEUED_COLUMNS: &str =
-    "m.id, m.kind, m.sender, m.sender_name, s.tool, s.machine, m.project, m.topic, m.text,
-     m.created_at, m.reply_by,
-     m.kind = 'answer' AND EXISTS (SELECT 1 FROM messages q WHERE q.id = m.answers AND q.wait = 1)";
-
-fn row_to_queued(r: &Row<'_>, at: usize) -> rusqlite::Result<QueuedMessage> {
-    let kind: String = r.get(at + 1)?;
-    let tool: Option<String> = r.get(at + 4)?;
-    let machine: Option<String> = r.get(at + 5)?;
-    Ok(QueuedMessage {
-        id: r.get(at)?,
-        kind: Kind::parse(&kind).ok_or(rusqlite::Error::InvalidColumnType(
-            at + 1,
-            "kind".into(),
-            rusqlite::types::Type::Text,
-        ))?,
-        sender: r.get(at + 2)?,
-        sender_name: r.get(at + 3)?,
-        agent: tool.zip(machine).map(|(t, m)| format!("{t}@{m}")),
-        project: r.get(at + 6)?,
-        topic: r.get(at + 7)?,
-        text: r.get(at + 8)?,
-        created_at: r.get(at + 9)?,
-        reply_by: r.get(at + 10)?,
-        answers_waiting_ask: r.get(at + 11)?,
-    })
-}
-
-fn queued(conn: &Connection, handle: &str) -> rusqlite::Result<Vec<QueuedMessage>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {QUEUED_COLUMNS}
-         FROM deliveries d JOIN messages m ON m.id = d.message_id LEFT JOIN sessions s ON s.handle = m.sender
-         WHERE d.handle = ?1 AND d.state = 'queued' ORDER BY m.id"
-    ))?;
-    stmt.query_map([handle], |r| row_to_queued(r, 0))?.collect()
-}
-
-fn queued_on(conn: &Connection, machine: &str) -> rusqlite::Result<Vec<(String, QueuedMessage)>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT r.handle, {QUEUED_COLUMNS}
-         FROM deliveries d JOIN messages m ON m.id = d.message_id
-         JOIN sessions r ON r.handle = d.handle
-         LEFT JOIN sessions s ON s.handle = m.sender
-         WHERE d.state = 'queued' AND r.machine = ?1 AND r.left_at IS NULL
-         ORDER BY r.handle, m.id"
-    ))?;
-    stmt.query_map([machine], |r| Ok((r.get(0)?, row_to_queued(r, 1)?)))?
-        .collect()
-}
-
-fn leave_note(conn: &Connection, handle: &str, text: &str, now: i64) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT INTO notes (handle, text, created_at) VALUES (?1, ?2, ?3)",
-        params![handle, text, now],
-    )?;
-    Ok(())
-}
-
-fn mark_ask_told(conn: &Connection, message_id: i64, now: i64) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT OR IGNORE INTO ask_closed (message_id, at) VALUES (?1, ?2)",
-        params![message_id, now],
-    )?;
-    Ok(())
-}
-
-fn mark_delivered(conn: &Connection, handle: &str, ids: &[i64], now: i64) -> rusqlite::Result<()> {
-    for m in ids {
-        conn.execute(
-            "UPDATE deliveries SET state = 'delivered', delivered_at = ?3
-             WHERE message_id = ?1 AND handle = ?2 AND state = 'queued'",
-            params![m, handle, now],
-        )?;
-    }
-    Ok(())
-}
-
-fn hand_over(conn: &Connection, handle: &str, ids: &[i64], now: i64) -> rusqlite::Result<()> {
-    for id in ids {
-        conn.execute(
-            "UPDATE deliveries SET state = 'handed', handed_at = ?3 WHERE message_id = ?1 AND handle = ?2",
-            params![id, handle, now],
-        )?;
-    }
-    Ok(())
-}
-
-fn settle_handed(
-    conn: &Connection,
-    handle: &str,
-    ids: &[i64],
-    now: i64,
-) -> rusqlite::Result<usize> {
-    let mut settled = 0;
-    for id in ids {
-        settled += conn.execute(
-            "UPDATE deliveries SET state = 'delivered', delivered_at = ?3
-             WHERE message_id = ?1 AND handle = ?2 AND state = 'handed'",
-            params![id, handle, now],
-        )?;
-    }
-    Ok(settled)
-}
-
-/// Delegates to the messaging queue (transitional: it moves with the messaging area).
-fn take_notes(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<Vec<String>> {
-    crate::messaging::close_unanswered(conn, handle, now)?;
-    crate::messaging::take_notes(conn, handle, now)
-}
-
 impl<T: OnConn> WakeStore for T {
     fn host_seen(&self, machine: &str, now: i64) -> Result<()> {
         self.on(|c| host_seen(c, machine, now))
@@ -360,32 +247,5 @@ impl<T: OnConn> WakeStore for T {
     }
     fn log_wake(&self, machine: &str, outcome: &str, now: i64) -> Result<()> {
         self.in_tx(|c| log_wake(c, machine, outcome, now))
-    }
-    fn queued(&self, handle: &str) -> Result<Vec<QueuedMessage>> {
-        self.on(|c| queued(c, handle))
-    }
-    fn queued_on(&self, machine: &str) -> Result<Vec<(String, QueuedMessage)>> {
-        self.on(|c| queued_on(c, machine))
-    }
-    fn expire_queue(&self, handle: &str, now: i64) -> Result<()> {
-        self.in_tx(|c| crate::messaging::expire_queue(c, handle, now))
-    }
-    fn take_notes(&self, handle: &str, now: i64) -> Result<Vec<String>> {
-        self.in_tx(|c| take_notes(c, handle, now))
-    }
-    fn leave_note(&self, handle: &str, text: &str, now: i64) -> Result<()> {
-        self.on(|c| leave_note(c, handle, text, now))
-    }
-    fn mark_ask_told(&self, message_id: i64, now: i64) -> Result<()> {
-        self.on(|c| mark_ask_told(c, message_id, now))
-    }
-    fn mark_delivered(&self, handle: &str, ids: &[i64], now: i64) -> Result<()> {
-        self.in_tx(|c| mark_delivered(c, handle, ids, now))
-    }
-    fn hand_over(&self, handle: &str, ids: &[i64], now: i64) -> Result<()> {
-        self.in_tx(|c| hand_over(c, handle, ids, now))
-    }
-    fn settle_handed(&self, handle: &str, ids: &[i64], now: i64) -> Result<usize> {
-        self.in_tx(|c| settle_handed(c, handle, ids, now))
     }
 }

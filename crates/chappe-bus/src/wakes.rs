@@ -23,6 +23,7 @@ use crate::storage::{SqliteTx, Tx, WakeState, WakeUpdate};
 use crate::store::{Agent, Store};
 
 mod decide;
+pub(crate) use decide::rendered;
 use decide::*;
 
 /// Wakes of one session in an hour.
@@ -153,7 +154,7 @@ fn to_state(state: WakeState, note: &str) -> WakeUpdate<'_> {
     }
 }
 
-fn expire_wakes_in(tx: &dyn Tx, now: i64) -> crate::store::Result<()> {
+pub(crate) fn expire_wakes_in(tx: &dyn Tx, now: i64) -> crate::store::Result<()> {
     for wake in tx.stale_wakes(now - WAKE_EXPIRY)? {
         let handle = &wake.handle;
         tell_senders(

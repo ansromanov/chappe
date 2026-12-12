@@ -294,20 +294,8 @@ impl Store {
     /// handover nobody acknowledged returns to the queue, and what no session
     /// will read in time expires, even if its receiver never comes back.
     /// Returns how many deliveries changed.
-    pub fn sweep_queue(&self, now: i64) -> rusqlite::Result<usize> {
-        let conn = self.conn();
-        let back = conn.execute(
-            "UPDATE deliveries SET state = 'queued', handed_at = NULL
-             WHERE state = 'handed' AND handed_at <= ?1",
-            [now - HAND_LEASE],
-        )?;
-        let expired = conn.execute(
-            "UPDATE deliveries SET state = 'expired'
-             WHERE state = 'queued' AND message_id IN (
-                 SELECT id FROM messages WHERE (reply_by IS NOT NULL AND reply_by < ?1) OR created_at < ?2)",
-            params![now, now - QUEUE_TTL],
-        )?;
-        Ok(back + expired)
+    pub fn sweep_queue(&self, now: i64) -> crate::store::Result<usize> {
+        self.messages().sweep_queue(now)
     }
 
     /// How many messages of agents the topic has had since the owner last wrote.
@@ -456,86 +444,32 @@ impl Store {
     /// Queues a message of the owner's page for the sessions it concerns: the
     /// sessions of its project, or every session for the project `all`.
     pub fn deliver_owner_message(&self, message: &Message, now: i64) -> Result<usize> {
-        let conn = self.conn();
         let filter = Filter {
             project: (message.project != "all").then_some(message.project.as_str()),
             ..Filter::default()
         };
-        // Stewards are left out by the filter: a bot that does not read would only pile up.
-        let sessions = live_sessions(&conn, filter, now).map_err(SendError::Session)?;
-        for s in &sessions {
-            conn.execute(
-                "INSERT OR IGNORE INTO deliveries (message_id, handle, state) VALUES (?1, ?2, 'queued')",
-                params![message.id, s.handle],
-            )?;
-        }
-        Ok(sessions.len())
+        Ok(self.atomic(|tx| {
+            // Stewards are left out by the filter: a bot that does not read would only pile up.
+            let handles: Vec<String> = tx
+                .live_sessions(filter, now)?
+                .into_iter()
+                .map(|s| s.handle)
+                .collect();
+            tx.queue_message(message.id, &handles)?;
+            Ok(handles.len())
+        })?)
     }
 
     /// What is waiting for the session, all in one block, at most once in five
     /// minutes. Messages that were not read in time are dropped first. Notes of
     /// the service itself (an ask that could not be delivered) come at once.
     pub fn inbox(&self, agent: &Agent, handle: &str, now: i64) -> Result<Inbox> {
-        let conn = self.conn();
-        let me = owned(&conn, agent, handle)?;
-        if me.ended(now) {
-            return Err(SessionError::Gone.into());
-        }
-        conn.execute(
-            "UPDATE sessions SET last_seen = ?2, process_gone_at = NULL, idle_since = NULL WHERE handle = ?1",
-            params![handle, now],
-        )?;
-        approvals::expire_approvals(&conn, now)?;
-        expire_wakes(&conn, now)?;
-        expire_queue(&conn, handle, now)?;
-        close_unanswered(&conn, handle, now)?;
-        let notes = take_notes(&conn, handle, now)?;
-        let mut waiting = queued_for(&conn, handle)?;
-        if waiting.is_empty() {
-            return Ok(Inbox {
-                messages: vec![],
-                waiting: 0,
-                next_in_secs: None,
-                notes,
-            });
-        }
-        let last: Option<i64> = conn.query_row(
-            "SELECT MAX(delivered_at) FROM deliveries WHERE handle = ?1",
-            [handle],
-            |r| r.get(0),
-        )?;
-        // Inside the interval only what is waiting for an answer comes at once: an ask,
-        // an answer, a message of the owner. Notices and announcements wait for it.
-        let held = last.filter(|l| now - l < INBOX_INTERVAL);
-        let mut waiting_back = 0;
-        if let Some(last) = held {
-            let before = waiting.len();
-            waiting.retain(|i| matches!(i.kind, Kind::Ask | Kind::Answer | Kind::Owner));
-            waiting_back = before - waiting.len();
-            if waiting.is_empty() {
-                return Ok(Inbox {
-                    messages: vec![],
-                    waiting: waiting_back,
-                    next_in_secs: Some(last + INBOX_INTERVAL - now),
-                    notes,
-                });
-            }
-        }
-        for item in &mut waiting {
-            item.rendered = render(item);
-            conn.execute(
-                "UPDATE deliveries SET state = 'delivered', delivered_at = ?3 WHERE message_id = ?1 AND handle = ?2",
-                params![item.id, handle, now],
-            )?;
-        }
-        Ok(Inbox {
-            messages: waiting,
-            waiting: waiting_back,
-            next_in_secs: held
-                .map(|l| l + INBOX_INTERVAL - now)
-                .filter(|_| waiting_back > 0),
-            notes,
-        })
+        // Approvals are an area of their own, still on the connection: they expire
+        // just before the inbox is read, once the session is known to be the agent's.
+        self.live_session(agent, handle, now)?;
+        approvals::expire_approvals(&self.conn(), now)?;
+        let inbox = self.atomic(|tx| inbox_in(tx, agent, handle, now))?;
+        Ok(inbox?)
     }
 
     /// How the asks of the last day were answered: how many, which share, and how

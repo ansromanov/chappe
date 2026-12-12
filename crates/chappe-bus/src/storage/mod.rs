@@ -7,6 +7,7 @@
 //! included) must pass.
 
 pub mod fake;
+pub mod message;
 pub mod registry;
 mod sqlite;
 pub mod wake;
@@ -14,18 +15,20 @@ pub mod wake;
 #[cfg(test)]
 mod contract;
 
+pub use message::{MessageStore, NewRecord, QueuedMessage, TopicFacts};
 pub use registry::{RegistryStore, StoredToken};
 #[cfg(test)]
 pub(crate) use sqlite::MIGRATIONS;
+/// The SQL of the messaging area, for the modules that still query a connection.
+/// Transitional, like `sqlite_registry`.
+pub(crate) use sqlite::message as sqlite_message;
 /// The SQL of the registry area, for the modules that still query a connection.
 /// Transitional: removed when the last such caller moves behind its trait.
 pub(crate) use sqlite::registry as sqlite_registry;
 pub use sqlite::{Sqlite, SqliteTx};
-pub use wake::{
-    ProcessRecord, QueuedMessage, StoredWake, WaiterSeen, WakeState, WakeStore, WakeUpdate,
-};
+pub use wake::{ProcessRecord, StoredWake, WaiterSeen, WakeState, WakeStore, WakeUpdate};
 
 /// Everything a transaction can do: a supertrait of the area traits. It grows with
 /// each area that moves behind a trait. [`crate::store::Store::atomic`] hands it to the
 /// closure it runs.
-pub trait Tx: RegistryStore + WakeStore {}
+pub trait Tx: RegistryStore + WakeStore + MessageStore {}

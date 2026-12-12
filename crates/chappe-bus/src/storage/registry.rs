@@ -71,8 +71,6 @@ pub trait RegistryStore {
     fn touch(&self, handle: &str, now: i64) -> Result<()>;
     /// Ends the session unless it has already ended.
     fn end_session(&self, handle: &str, now: i64) -> Result<()>;
-    /// Makes sure the project exists. Moves to the chat area with it.
-    fn ensure_project(&self, project: &str) -> Result<()>;
     /// Every stored token.
     fn stored_tokens(&self) -> Result<Vec<StoredToken>>;
     /// Stores `entry` under its name (keeping the last use), first removing any other
@@ -102,7 +100,6 @@ pub(crate) const METHODS: &[&str] = &[
     "move_place",
     "touch",
     "end_session",
-    "ensure_project",
     "stored_tokens",
     "replace_token",
     "remove_token",
