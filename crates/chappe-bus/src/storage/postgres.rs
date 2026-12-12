@@ -1,5 +1,6 @@
 //! The PostgreSQL backend (#126), in progress: the connection, the single-instance lock, the
-//! schema and its migrations are here, and the registry and wake areas. The other area
+//! schema and its migrations are here, and the registry, wake, message, approval and
+//! notification areas. The other area
 //! traits are not implemented yet, and each of their methods fails with
 //! [`StoreError::NotImplemented`] (never a fallback to SQLite).
 //!
@@ -22,16 +23,16 @@ use crate::store::{Result, StoreError};
 mod connect;
 pub(crate) use connect::describe;
 
+mod approval;
+mod message;
+mod notification;
 mod registry;
 mod wake;
 
 mod pending {
     //! The areas not implemented on PostgreSQL yet. Each later step replaces one of these.
     mod activity;
-    mod approval;
     mod forge;
-    mod message;
-    mod notification;
     mod stats;
 }
 

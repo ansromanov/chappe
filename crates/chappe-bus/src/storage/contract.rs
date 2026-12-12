@@ -15,17 +15,7 @@ use crate::store::{Result, Store, StoreError};
 /// The contract modules whose areas PostgreSQL does not implement yet (#126): their tests are
 /// skipped there, with a note, until the step that implements the area removes it from here.
 /// `""` is this file's own tests.
-const PENDING_ON_POSTGRES: &[&str] = &[
-    "activity",
-    "approval",
-    "forge",
-    "message",
-    "message_queue",
-    "message_send",
-    "message_threads",
-    "notification",
-    "stats",
-];
+const PENDING_ON_POSTGRES: &[&str] = &["activity", "forge", "stats"];
 
 /// Runs each `name => |s| { body }` once per backend, with `s` a `Backend`.
 macro_rules! contract_tests {
@@ -70,12 +60,6 @@ fn contract_area(module_path: &str) -> &str {
     let rest = &module_path[module_path.find("::contract").unwrap() + "::contract".len()..];
     let rest = rest.strip_suffix("::postgres").unwrap_or(rest);
     rest.strip_prefix("::").unwrap_or(rest)
-}
-
-/// For the raw-row helpers of the areas in [`PENDING_ON_POSTGRES`], whose tests do not run on
-/// PostgreSQL yet.
-fn pending_on_postgres() -> ! {
-    panic!("this area does not run on PostgreSQL yet (#126)")
 }
 
 impl Backend {

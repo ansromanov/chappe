@@ -198,12 +198,12 @@ fn a_server_error_does_not_show_the_password() {
 fn the_store_on_postgres_fails_loudly_and_stays_usable() {
     let Some(db) = TestDb::new() else { return };
     let store = Store::open_db(&Database::parse(&db.url()).unwrap()).unwrap();
-    let err = store.messages().ensure_project("demo").unwrap_err();
+    let err = store.forge().note_delivery("delivery-1", 1).unwrap_err();
     assert!(matches!(err, StoreError::NotImplemented { .. }), "{err:?}");
     let err = store
         .atomic(|tx| {
             tx.host_seen("host-a", 1)?;
-            tx.ensure_project("demo")
+            tx.note_delivery("delivery-1", 1)
         })
         .unwrap_err();
     assert!(matches!(err, StoreError::NotImplemented { .. }), "{err:?}");
@@ -263,6 +263,101 @@ fn the_store_keeps_tokens_sessions_and_hosts_on_postgres() {
     assert_eq!(store.host_last_poll("host-a").unwrap(), Some(now + 2));
     assert_eq!(store.sync_tokens(&[]).unwrap().removed, 1);
     assert_eq!(store.authenticate(&[7; 32]).unwrap(), None);
+}
+
+/// The messaging, approval and notification areas through the store, as the service uses
+/// them: an ask sent and read, its answer, a request for approval decided by the owner, and
+/// a question to the owner in the notifications.
+#[test]
+fn the_store_sends_reads_approves_and_notifies_on_postgres() {
+    use crate::messaging::{ApprovalState, Outgoing};
+    use crate::registry::NewSession;
+    use crate::store::Agent;
+
+    let Some(db) = TestDb::new() else { return };
+    let store = Store::open_db(&Database::parse(&db.url()).unwrap()).unwrap();
+    store
+        .ensure_projects(&["all".into(), "demo".into()])
+        .unwrap();
+    let agent = |machine: &str| Agent {
+        machine: machine.into(),
+        tool: "claude".into(),
+    };
+    let register = |machine: &str, role: &str| {
+        let new = NewSession {
+            roles: vec![role.into()],
+            project: "demo".into(),
+            ..NewSession::default()
+        };
+        store.register(&agent(machine), new, 1_000).unwrap().handle
+    };
+    let dev = register("host-a", "dev");
+    let audio = register("host-b", "audio");
+    let out = |handle: &str, kind: &str| Outgoing {
+        handle: handle.into(),
+        kind: kind.into(),
+        ..Outgoing::default()
+    };
+
+    let ask = Outgoing {
+        to: Some("@audio".into()),
+        what: Some("check the sound".into()),
+        why: Some("it is broken".into()),
+        expect: Some("works or not".into()),
+        by: Some("30m".into()),
+        ..out(&dev, "ask")
+    };
+    let id = store
+        .send(&agent("host-a"), ask, 1_001)
+        .unwrap()
+        .id
+        .unwrap();
+    let inbox = store.inbox(&agent("host-b"), &audio, 1_002).unwrap();
+    assert_eq!(inbox.messages.len(), 1);
+    assert_eq!(inbox.messages[0].id, id);
+    let answer = Outgoing {
+        ask: Some(id),
+        result: Some("sound works".into()),
+        ..out(&audio, "answer")
+    };
+    store.send(&agent("host-b"), answer, 1_060).unwrap();
+    let back = store.inbox(&agent("host-a"), &dev, 1_061).unwrap();
+    assert!(back.messages[0].rendered.contains("sound works"));
+
+    let request = Outgoing {
+        action: Some("merge".into()),
+        target: Some("acme/app#7".into()),
+        head: Some("abc1234".into()),
+        why: Some("CI is green".into()),
+        ..out(&dev, "approve")
+    };
+    let card = store
+        .send(&agent("host-a"), request, 1_100)
+        .unwrap()
+        .id
+        .unwrap();
+    assert_eq!(store.pending_approvals(1_101).unwrap().len(), 1);
+    let decided = store.decide_approval(card, true, 1_102).unwrap().unwrap();
+    assert_eq!(decided.state, ApprovalState::Approved);
+    assert!(store.pending_approvals(1_103).unwrap().is_empty());
+
+    let question = Outgoing {
+        topic: Some("general".into()),
+        what: Some("which driver?".into()),
+        why: Some("two exist".into()),
+        expect: Some("a name".into()),
+        ..out(&dev, "owner")
+    };
+    store.send(&agent("host-a"), question, 1_200).unwrap();
+    let listed = store.notifications(1_201).unwrap();
+    assert!(
+        listed
+            .iter()
+            .any(|n| n.text.contains("which driver?") && !n.seen),
+        "{listed:?}"
+    );
+    store.mark_notifications_seen(&listed, 1_202).unwrap();
+    assert_eq!(store.unseen_notifications(1_203).unwrap(), 0);
 }
 
 /// The client runs its own runtime on a thread of its own, so the service's handlers, which
