@@ -1,7 +1,8 @@
 # Guard for docs/adr/0004-storage-interface.md, decision 10: database and HTTP client types
 # stay inside their adapters (`chappe-bus` `storage::sqlite` and `storage::postgres`, the
 # `http.rs` adapters in `chappe-hooks` and `chappe-host`). Each exemption is an `#[allow]` on
-# the narrowest item.
+# the narrowest item. `scripts/clippy-guard-canary.sh` (CI) proves that every entry still fires:
+# a new entry needs a use of it in `scripts/clippy-guard-canary/`.
 
 disallowed-types = [
     { path = "rusqlite::Connection", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
@@ -11,6 +12,7 @@ disallowed-types = [
     { path = "rusqlite::CachedStatement", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
     { path = "rusqlite::Row", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
     { path = "rusqlite::Rows", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
+    { path = "rusqlite::OptionalExtension", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
     { path = "postgres::Client", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
     { path = "postgres::Config", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
     { path = "postgres::Transaction", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
@@ -18,13 +20,20 @@ disallowed-types = [
     { path = "postgres::Row", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
     { path = "postgres::RowIter", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
     { path = "postgres::GenericClient", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
+    { path = "postgres::NoTls", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
+    { path = "postgres::types::ToSql", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
+    { path = "postgres::types::FromSql", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
+    { path = "postgres::types::Type", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
+    { path = "tokio_postgres_rustls::MakeRustlsConnect", reason = "database access goes through the storage traits; only `storage::postgres` may use the postgres client (ADR 0004)" },
     { path = "ureq::Agent", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
     { path = "ureq::RequestBuilder", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
     { path = "ureq::Body", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
+    { path = "ureq::Error", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
 ]
 
 disallowed-methods = [
     { path = "rusqlite::params_from_iter", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
+    { path = "rusqlite::OptionalExtension::optional", reason = "database access goes through the storage traits; only `storage::sqlite` may use rusqlite (ADR 0004)" },
     { path = "ureq::get", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
     { path = "ureq::post", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },
     { path = "ureq::put", reason = "HTTP goes through the `HttpClient` trait; only the `http.rs` adapter may use ureq (ADR 0004)" },

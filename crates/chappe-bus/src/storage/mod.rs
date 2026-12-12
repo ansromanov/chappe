@@ -26,6 +26,7 @@ pub mod registry;
 mod schema;
 #[allow(
     clippy::disallowed_types,
+    clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "the SQLite backend (ADR 0004)"
 )]
