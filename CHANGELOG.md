@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.10.1 (2026-12-13)
+
+### Bug fixes
+- **bus:** Offer a pull request to idle developers whose process is alive (#202)
+
 ## v0.10.0 (2026-12-12)
 
 ### Bug fixes
