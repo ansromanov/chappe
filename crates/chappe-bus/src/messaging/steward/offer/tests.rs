@@ -51,7 +51,7 @@ fn only_a_red_check_a_stuck_merge_and_review_threads_are_offered() {
 const PROCESS_GONE: i64 = crate::registry::PROCESS_GONE_AFTER_SECS;
 
 #[test]
-fn the_developers_are_live_dev_sessions_heard_lately_the_latest_first_at_most_five() {
+fn the_developers_are_dev_sessions_whose_process_is_alive_the_latest_first_at_most_five() {
     let now = T0;
     let steward = Session {
         steward: true,
@@ -82,14 +82,60 @@ fn the_developers_are_live_dev_sessions_heard_lately_the_latest_first_at_most_fi
         ),
         ("not a steward", vec![steward], vec![]),
         ("not one that left", vec![left], vec![]),
-        ("not one whose process is gone", vec![gone], vec![]),
+        ("not one whose process is gone", vec![gone.clone()], vec![]),
         (
-            "heard in the last 30 minutes",
+            "all active",
             vec![
-                session("dev-old", &["dev"], now - RECENT_SIGNAL_SECS - 1),
-                session("dev-edge", &["dev"], now - RECENT_SIGNAL_SECS),
+                session("dev-1", &["dev"], now - 10),
+                session("dev-2", &["dev"], now - 20),
             ],
-            vec!["dev-edge"],
+            vec!["dev-1", "dev-2"],
+        ),
+        (
+            "all idle but alive",
+            vec![
+                session("dev-1", &["dev"], now - 12 * 60),
+                session("dev-2", &["dev"], now - 3 * 60),
+            ],
+            vec!["dev-2", "dev-1"],
+        ),
+        (
+            "idle for hours, process not reported gone",
+            vec![session("dev-1", &["dev"], now - 5 * 3600)],
+            vec!["dev-1"],
+        ),
+        (
+            "all gone",
+            vec![
+                gone.clone(),
+                Session {
+                    left_at: Some(now - 1),
+                    ..session("dev-2", &["dev"], now - 1)
+                },
+            ],
+            vec![],
+        ),
+        (
+            "idle with the host finding no process now",
+            vec![Session {
+                process_gone_at: Some(now - 60),
+                ..session("dev-1", &["dev"], now - 10 * 60)
+            }],
+            vec![],
+        ),
+        (
+            "mixed active, idle, gone, steward, other role",
+            vec![
+                session("dev-idle", &["dev"], now - 600),
+                gone.clone(),
+                session("dev-active", &["dev"], now - 5),
+                Session {
+                    process_gone_at: Some(now - 60),
+                    ..session("dev-noproc", &["dev"], now - 600)
+                },
+                session("ops-1", &["ops"], now),
+            ],
+            vec!["dev-active", "dev-idle"],
         ),
         (
             "never the sender",
@@ -559,9 +605,10 @@ fn a_taken_offer_reaches_the_owner_when_the_taker_goes_silent() {
 fn without_developers_or_for_other_reasons_the_routes_stay_as_they_were() {
     let s = store();
     let steward = on(&s, &bot(), "steward", None, T0);
-    // A developer heard from too long ago is offered nothing.
-    on(&s, &agent("host-a", "claude"), "dev", None, T0);
-    let now = T0 + RECENT_SIGNAL_SECS + 1;
+    // A developer that left is offered nothing.
+    let gone = on(&s, &agent("host-a", "claude"), "dev", None, T0);
+    s.leave(&agent("host-a", "claude"), &gone, T0 + 1).unwrap();
+    let now = T0 + 2;
     let nobody = "branch:demo/feat/nobody";
     let sent = s
         .send(&bot(), notice(&steward, nobody, "checks-red"), now)
@@ -833,4 +880,23 @@ fn an_offer_that_falls_back_leaves_every_queue_and_a_pending_wake_delivers_nothi
         Some(T0 + 10),
         "a read copy stays read"
     );
+}
+
+#[test]
+fn an_offer_for_a_project_whose_developers_are_all_idle_goes_to_them_not_the_owner() {
+    let s = store();
+    let now = T0 + 3 * 3600;
+    let a = on(&s, &agent("host-a", "claude"), "dev", None, now - 600);
+    let b = on(&s, &agent("host-b", "claude"), "dev", None, now - 3 * 3600);
+    let steward = on(&s, &bot(), "steward", None, now);
+    let sent = s
+        .send(
+            &bot(),
+            notice(&steward, "branch:demo/feat/x", "checks-red"),
+            now,
+        )
+        .unwrap();
+    assert_eq!(sent.route, Some(BranchRoute::Developers));
+    assert_eq!(receivers(&sent), [a.as_str(), b.as_str()]);
+    assert!(to_owner(&s).is_empty());
 }

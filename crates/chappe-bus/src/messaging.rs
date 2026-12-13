@@ -45,8 +45,8 @@ use compose::*;
 
 mod steward;
 pub use steward::offer::{
-    CLAIM_SILENT_SECS, DEADLINE_SECS, Fallback, FallbackReason, MAX_DEVS, RECENT_SIGNAL_SECS,
-    TakeError, TakeRequest, Taken, decide_fallback,
+    CLAIM_SILENT_SECS, DEADLINE_SECS, Fallback, FallbackReason, MAX_DEVS, TakeError, TakeRequest,
+    Taken, decide_fallback,
 };
 pub use steward::{MAX_STEWARD_PER_HOUR, REASONS};
 
