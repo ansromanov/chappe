@@ -44,7 +44,7 @@ and no way to greet, thank, acknowledge or report progress. Add --handle HANDLE
       owner, with --to owner or branch:PROJECT/BRANCH.
       main-red alone may also go to @dev or project:NAME, the developers.
       checks-red, not-merging and review-threads to a branch nobody works on are
-      offered to the project's developers (dev sessions heard in the last 30 minutes).
+      offered to the project's developers (dev sessions whose process is alive, idle ones too).
   take --pull OWNER/REPO#N [--head SHA --reason REASON]
       Take a steward's notice offered to you: the first to take it owns it and the
       others no longer get it. --head and --reason say which, when several were offered.

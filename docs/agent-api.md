@@ -151,9 +151,11 @@ A steward's notice with the reason `checks-red`, `not-merging` or `review-thread
 to the project's developers first. The steward sends exactly what it sent before (the same fields,
 the same budget key, one notice per key for good); the service decides:
 
-- The receivers are the live sessions of that project with the role `dev`, not stewards, heard from
-  in the last 30 minutes (`RECENT_SIGNAL_SECS`); the most recently heard first, at most 5
-  (`MAX_DEVS`); never the sender. Unlike any other notice, an offer wakes an idle developer, by
+- The receivers are the live sessions of that project with the role `dev`, not stewards, whose
+  process is alive: working or idle, however long ago they were heard, but not gone and not
+  reported by their host as having no process; the most recently heard first, at most 5
+  (`MAX_DEVS`); never the sender. The owner gets the notice at once only when the project has no
+  such session. Unlike any other notice, an offer wakes an idle developer, by
   the rules of an ask: two wakes an hour per session, its waiter if it has a live one, the host
   daemon otherwise, none for a working session; a developer that goes idle while the offer is
   still open is woken the same way. Each receiver says it in its own `wake` (`requested`,

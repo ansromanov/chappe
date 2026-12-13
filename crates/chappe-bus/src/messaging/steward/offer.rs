@@ -12,8 +12,6 @@ use super::super::*;
 use super::{PullKey, canonical_pull};
 use crate::storage::{Offer, PullTake};
 
-/// A developer is offered a notice only if it was heard from this recently.
-pub const RECENT_SIGNAL_SECS: i64 = 30 * 60;
 /// At most this many developers are offered one notice.
 pub const MAX_DEVS: usize = 5;
 /// Nobody took an offered notice in this long: the owner gets it.
@@ -32,8 +30,9 @@ pub(in crate::messaging) fn offered_to_developers(reason: &str) -> bool {
 }
 
 /// The developers a notice from `sender` is offered to, of the live `sessions` of the
-/// project: role `dev`, not a steward, not gone, heard from in the last
-/// [`RECENT_SIGNAL_SECS`]; the most recently heard first, at most [`MAX_DEVS`].
+/// project: role `dev`, not a steward, not gone and whose process the host did not find
+/// missing (an idle session that is alive counts); the most recently heard first, at most
+/// [`MAX_DEVS`].
 pub(in crate::messaging) fn pick_developers(
     sessions: &[Session],
     sender: &str,
@@ -45,8 +44,8 @@ pub(in crate::messaging) fn pick_developers(
             s.handle != sender
                 && !s.steward
                 && s.state(now) != State::Gone
+                && s.process_gone_at.is_none()
                 && s.roles.iter().any(|r| r == DEVELOPER)
-                && now - s.last_seen <= RECENT_SIGNAL_SECS
         })
         .cloned()
         .collect();
