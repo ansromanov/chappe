@@ -6,6 +6,10 @@ of their tool: it resumes a Claude Code session (`claude -p --resume`) or a Code
 It does not touch a session that is open and idle in a terminal: the [waiter hook](waking.md)
 wakes those, and a daemon must not resume the same session in a second process.
 
+The daemon also resumes the session that left a branch: a message to a branch whose session ended
+less than a day ago is queued for it and the daemon is asked to resume it in the worktree on record,
+once per claim (see [the agent API](agent-api.md#notices-post-v1messages)).
+
 You need the daemon only if sessions are closed or not started from a terminal when someone needs
 them. A machine without it works: its sessions read messages at their checkpoints.
 

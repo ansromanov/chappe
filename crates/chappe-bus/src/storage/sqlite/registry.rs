@@ -78,6 +78,20 @@ pub(crate) fn live_sessions(
     Ok(sessions)
 }
 
+pub(crate) fn branch_sessions(
+    conn: &Connection,
+    project: &str,
+    branch: &str,
+    seen_after: i64,
+) -> rusqlite::Result<Vec<Session>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM sessions
+         WHERE project = ?1 AND branch = ?2 AND steward = 0 AND last_seen > ?3"
+    ))?;
+    let rows = stmt.query_map(params![project, branch, seen_after], row_to_session)?;
+    rows.collect()
+}
+
 pub(crate) fn purge_sessions(
     conn: &Connection,
     seen_before: i64,
@@ -350,6 +364,14 @@ impl RegistryStore for Sqlite {
     fn live_sessions(&self, filter: Filter<'_>, now: i64) -> Result<Vec<Session>> {
         Ok(live_sessions(&self.conn(), filter, now)?)
     }
+    fn branch_sessions(
+        &self,
+        project: &str,
+        branch: &str,
+        seen_after: i64,
+    ) -> Result<Vec<Session>> {
+        Ok(branch_sessions(&self.conn(), project, branch, seen_after)?)
+    }
     fn purge_sessions(&self, seen_before: i64, silent_before: i64) -> Result<()> {
         Ok(purge_sessions(&self.conn(), seen_before, silent_before)?)
     }
@@ -429,6 +451,14 @@ impl RegistryStore for SqliteTx<'_> {
     }
     fn live_sessions(&self, filter: Filter<'_>, now: i64) -> Result<Vec<Session>> {
         Ok(live_sessions(self.conn, filter, now)?)
+    }
+    fn branch_sessions(
+        &self,
+        project: &str,
+        branch: &str,
+        seen_after: i64,
+    ) -> Result<Vec<Session>> {
+        Ok(branch_sessions(self.conn, project, branch, seen_after)?)
     }
     fn purge_sessions(&self, seen_before: i64, silent_before: i64) -> Result<()> {
         Ok(purge_sessions(self.conn, seen_before, silent_before)?)

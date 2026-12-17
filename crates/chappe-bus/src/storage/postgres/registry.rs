@@ -101,6 +101,23 @@ fn live_sessions(c: &mut Client, filter: &OwnedFilter, now: i64) -> Result<Vec<S
     Ok(sessions)
 }
 
+fn branch_sessions(
+    c: &mut Client,
+    project: &str,
+    branch: &str,
+    seen_after: i64,
+) -> Result<Vec<Session>> {
+    let rows = c.query(
+        &format!(
+            "SELECT {COLUMNS} FROM sessions
+             WHERE project = $1 AND branch = $2 AND steward = 0 AND last_seen > $3
+             ORDER BY handle COLLATE \"C\""
+        ),
+        &[&project, &branch, &seen_after],
+    )?;
+    rows.iter().map(row_to_session).collect()
+}
+
 fn purge_sessions(c: &mut Client, seen_before: i64, silent_before: i64) -> Result<()> {
     c.execute(
         "DELETE FROM sessions WHERE last_seen < $1
@@ -351,6 +368,10 @@ on_both! {
         fn live_sessions(&self, filter: Filter<'_>, now: i64) -> Result<Vec<Session>> {
             let filter = OwnedFilter::from(filter);
             self.on(move |c| live_sessions(c, &filter, now))
+        }
+        fn branch_sessions(&self, project: &str, branch: &str, seen_after: i64) -> Result<Vec<Session>> {
+            let (project, branch) = (project.to_owned(), branch.to_owned());
+            self.on(move |c| branch_sessions(c, &project, &branch, seen_after))
         }
         fn purge_sessions(&self, seen_before: i64, silent_before: i64) -> Result<()> {
             self.on(move |c| purge_sessions(c, seen_before, silent_before))

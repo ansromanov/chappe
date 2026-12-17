@@ -167,6 +167,9 @@ pub enum BranchRoute {
     /// Nobody works on the branch, and a steward's notice was offered to the project's
     /// developers instead (see `steward/offer.rs`).
     Developers,
+    /// The branch's session ended less than a day ago (a dormant claim, see `dormant.rs`): the
+    /// message waits in its queue and the host of its machine is asked to resume it.
+    Dormant,
 }
 
 impl BranchRoute {
@@ -175,6 +178,7 @@ impl BranchRoute {
             BranchRoute::Session => "session",
             BranchRoute::Owner => "owner",
             BranchRoute::Developers => "developers",
+            BranchRoute::Dormant => "dormant",
         }
     }
 }
@@ -306,7 +310,7 @@ fn wakes_receiver(kind: Kind, ask_waits: bool, route: Option<BranchRoute>) -> bo
     match kind {
         Kind::Ask => true,
         Kind::Answer => ask_waits,
-        Kind::Notice => route == Some(BranchRoute::Developers),
+        Kind::Notice => matches!(route, Some(BranchRoute::Developers | BranchRoute::Dormant)),
         _ => false,
     }
 }
@@ -389,6 +393,16 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
     };
     let facts = route_facts(tx, kind, &me, &fields, now)?;
     let mut route = decide_route(kind, &me, &fields, &facts, now)?;
+    // A claim nobody can be woken for (no host on its machine, resumed once already) would
+    // only collect the message in a queue nobody reads: the owner gets it, as without a claim.
+    if let (Some(BranchRoute::Dormant), [claim]) = (route.branch_route, route.receivers.as_slice())
+        && !matches!(
+            decide_wake_in(tx, claim, now, true)?,
+            WakeOutcome::Requested | WakeOutcome::Pending
+        )
+    {
+        route = to_owner_instead(route);
+    }
     // What the owner gets of an offer nobody takes: the text without the developers' lines.
     let owner_text = format!("{text}\n{}", nobody_works_on(&route.target));
     let with_note = route.note.as_ref().map_or(0, |n| n.chars().count() + 1);

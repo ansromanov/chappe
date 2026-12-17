@@ -23,6 +23,10 @@ pub trait RegistryStore {
     /// Sessions that have not left, seen after `now - GONE_AFTER_SECS` (stewards whenever),
     /// not gone for want of a process, matching `filter`. In no particular order.
     fn live_sessions(&self, filter: Filter<'_>, now: i64) -> Result<Vec<Session>>;
+    /// The sessions of `branch` in `project` (stewards left out) of any state, seen after
+    /// `seen_after`. In no particular order.
+    fn branch_sessions(&self, project: &str, branch: &str, seen_after: i64)
+    -> Result<Vec<Session>>;
     /// Deletes the records last seen before `seen_before` that left, or (not stewards)
     /// were last seen before `silent_before`.
     fn purge_sessions(&self, seen_before: i64, silent_before: i64) -> Result<()>;
@@ -92,6 +96,7 @@ pub trait RegistryStore {
 pub(crate) const METHODS: &[&str] = &[
     "session",
     "live_sessions",
+    "branch_sessions",
     "purge_sessions",
     "find_registered",
     "insert_session",

@@ -134,6 +134,9 @@ pub(super) struct RouteFacts {
     /// The live sessions the address picks from (all, a role, a project, a branch):
     /// active first, then by latest signal.
     pub(super) sessions: Vec<Session>,
+    /// For a message to a branch nobody works on: the session that held it and ended less
+    /// than a day ago ([`crate::dormant`]).
+    pub(super) dormant: Option<Session>,
     /// For a steward's notice to a branch nobody works on that may be offered to developers
     /// ([`super::steward::offer::offered_to_developers`]): the live developers of its project.
     pub(super) developers: Vec<Session>,
@@ -189,6 +192,9 @@ pub(super) fn route_facts(
                 .pull
                 .as_ref()
                 .is_some_and(|k| super::steward::offer::offered_to_developers(k.reason));
+            let history =
+                tx.branch_sessions(project, branch, now - crate::dormant::LOOKBACK_SECS)?;
+            facts.dormant = crate::dormant::claim_of(history, now);
             if offered && me.steward && facts.sessions.is_empty() {
                 let filter = Filter {
                     project: Some(project),
@@ -281,10 +287,15 @@ pub(super) fn decide_route(
             // "The session on the branch": a working one before an idle one, the latest signal first.
             there.truncate(1);
             let address = format!("branch:{project}/{branch}");
+            let claim = facts.dormant.iter().find(|s| s.handle != me.handle);
             Ok(match there.first() {
                 Some(_) => Route {
                     branch_route: Some(BranchRoute::Session),
                     ..to_sessions(address, there)
+                },
+                None if claim.is_some() => Route {
+                    branch_route: Some(BranchRoute::Dormant),
+                    ..to_sessions(address, claim.cloned().into_iter().collect())
                 },
                 None => {
                     use super::steward::offer;
@@ -517,5 +528,7 @@ pub(super) fn budget_refusal(
     None
 }
 
+#[cfg(test)]
+mod dormant_tests;
 #[cfg(test)]
 mod tests;
