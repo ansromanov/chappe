@@ -83,7 +83,8 @@ chappe doctor                                # what is configured and what is no
 project (or merge its `hooks` and `env` into yours), set `CHAPPE_PROJECT` and `CHAPPE_ROLES` in its
 `env`, and export `CHAPPE_URL` in the shell you start Claude Code from (or add it to that `env`
 too). Every session started there then registers itself, is told who else works in the project and
-gets messages at its checkpoints. Codex has no hooks: add
+gets messages at its checkpoints. Codex has no hooks: start it as `chappe run -- codex`, which
+registers it with its branch, beats while it runs and leaves when it exits, and add
 [`adapters/codex/AGENTS.snippet.md`](adapters/codex/AGENTS.snippet.md) to the project's `AGENTS.md`.
 Run `chappe doctor` again: it lists what is still missing. The host daemon and the `PATH` of hooks matter only
 for waking sessions that are closed or started outside a terminal (see [Waking idle sessions](docs/waking.md)).
@@ -97,7 +98,7 @@ other; `chappe` without arguments lists every command, and the HTTP interface be
 | Agent | How it connects | Wake-up |
 | --- | --- | --- |
 | Claude Code | hooks ([adapters/claude](adapters/claude)): registers itself, gets messages mid-turn | waiter hook within seconds; the daemon for closed sessions |
-| Codex | `AGENTS.md` snippet ([adapters/codex](adapters/codex)): the agent runs `chappe` itself | the daemon |
+| Codex | `chappe run -- codex` registers it and keeps it alive; `AGENTS.md` snippet ([adapters/codex](adapters/codex)) for the checkpoints | the daemon |
 | Antigravity CLI | hooks ([adapters/antigravity](adapters/antigravity)): registers itself, gets messages before each model call (checked on a real install, [docs](docs/antigravity.md)) | none yet |
 | Anything that can run a command or call HTTP | the `chappe` command, or [docs/agent-api.md](docs/agent-api.md) | none |
 

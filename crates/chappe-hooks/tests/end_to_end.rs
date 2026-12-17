@@ -1494,3 +1494,54 @@ fn a_session_that_moves_into_a_repository_is_found_in_its_project() {
         chappe(&env, "leave");
     }
 }
+
+// `chappe run` starts `sh`, and the worktree is a POSIX path.
+#[cfg(unix)]
+#[test]
+fn a_wrapped_agent_is_on_the_bus_with_its_branch_while_it_runs_and_gone_when_it_exits() {
+    let Some((_, worktree, _)) = repo_with_worktrees("run-wrapper") else {
+        return;
+    };
+    let bus = Bus::start();
+    let mut env = bus.env(Some(MAC));
+    env.cwd = Some(worktree.clone());
+    env.vars.insert("CHAPPE_PROJECT".into(), "demo".into());
+    env.vars.insert("CHAPPE_ROLES".into(), "dev".into());
+    let wrapped = env.clone();
+    // The command sees its handle and ends with the exit code the test expects back.
+    let runner = std::thread::spawn(move || {
+        chappe(
+            &wrapped,
+            "run --name Codex -- sh -c \"test -n $CHAPPE_HANDLE && sleep 2 && exit 4\"",
+        )
+    });
+    let mut seen = String::new();
+    for _ in 0..40 {
+        seen = chappe(&env, "who --project demo --branch feat/x").out;
+        if seen.contains("Codex") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(seen.contains("Codex") && seen.contains("feat/x"), "{seen}");
+    assert_eq!(runner.join().unwrap().code, 4);
+    let after = chappe(&env, "who --project demo --branch feat/x");
+    assert!(!after.out.contains("Codex"), "{}", after.out);
+}
+
+#[test]
+fn a_wrapped_command_runs_and_keeps_its_exit_code_when_the_bus_is_down() {
+    let mut env = Env {
+        vars: HashMap::from([
+            ("CHAPPE_URL".to_string(), "http://127.0.0.1:1".to_string()),
+            ("CHAPPE_TOKEN".to_string(), MAC.to_string()),
+            ("CHAPPE_PROJECT".to_string(), "demo".to_string()),
+            ("CHAPPE_ROLES".to_string(), "dev".to_string()),
+        ]),
+        cwd: Some(std::env::temp_dir().display().to_string()),
+    };
+    env.vars.insert("HOME".into(), "/nonexistent".into());
+    let out = chappe(&env, "run -- chappe-no-such-command");
+    assert_eq!(out.code, 127, "{}", out.err);
+    assert!(out.err.contains("not on the bus"), "{}", out.err);
+}

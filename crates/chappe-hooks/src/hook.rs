@@ -476,7 +476,7 @@ fn followed_project(env: &Env, dir: &str) -> Option<String> {
 }
 
 /// The worktree that holds `dir` and its branch; none outside a repository.
-fn git_place(dir: &str) -> Option<Place> {
+pub(crate) fn git_place(dir: &str) -> Option<Place> {
     Some(Place {
         worktree: git_toplevel(dir)?,
         branch: git_branch(dir),

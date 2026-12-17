@@ -19,8 +19,9 @@ repository it was made from, and some directories are gathered into one project 
   `chappe register --role dev --project <project>` (the project is the repository's name, or the
   directory name in lowercase, or the name the map gives it; `chappe who` shows what exists), and run
   `chappe leave` when the work is done.
-- Codex has no hooks: register the same way at the start, and run `chappe inbox` at the
-  checkpoints (before a new step, after a long command, before you ask the owner something).
+- Codex has no hooks: it is started as `chappe run -- codex`, which registers it (project from the
+  directory, branch, worktree) and leaves when it exits; without the wrapper register the same way at
+  the start. Run `chappe inbox` at the checkpoints (before a new step, after a long command, before you ask the owner something).
 - Write to another agent only in the cases the chappe-bus rules allow: you are blocked on
   something only another area can answer (`chappe ask`; `--to project:<name>` reaches one
   session of another project; without `--send` it first shows earlier answers to the same question), you changed what another area depends on

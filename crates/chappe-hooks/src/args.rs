@@ -1,4 +1,4 @@
-//! Command line of `chappe`: four subcommands and their flags.
+//! Command line of `chappe`: the subcommands and their flags.
 
 pub const USAGE: &str = "\
 usage: chappe <command> [flags]
@@ -6,6 +6,11 @@ usage: chappe <command> [flags]
   register --role ROLE[,ROLE...] --project PROJECT [--issue TEXT] [--branch NAME]
            [--worktree PATH] [--session-id ID] [--transcript PATH] [--name TEXT]
       Start of work. Prints the session handle; pass it to beat and leave.
+  run [--role ROLE[,ROLE...]] [--project PROJECT] [--name TEXT] -- COMMAND [ARGS...]
+      Run an agent that has no hooks (Codex: `chappe run -- codex`) on the bus: registers it
+      (project from the directory like the hooks, branch and worktree from git), sets
+      CHAPPE_HANDLE for it, beats while it runs, leaves when it exits and exits with its
+      status. If the bus cannot be reached it warns and runs the command anyway.
   beat [--handle HANDLE]
       A sign of life. Send one at each checkpoint of your project's AGENTS.md.
   who [--project PROJECT] [--role ROLE] [--branch NAME]
@@ -80,6 +85,15 @@ pub struct Register {
     pub name: Option<String>,
 }
 
+/// `run`: the flags before `--` and the command after it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Run {
+    pub roles: Vec<String>,
+    pub project: Option<String>,
+    pub name: Option<String>,
+    pub command: Vec<String>,
+}
+
 /// A message: the kind and the fields; the service checks which fields the kind uses.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Message {
@@ -124,6 +138,7 @@ pub enum Command {
         reason: Option<String>,
     },
     Register(Register),
+    Run(Run),
     Beat {
         handle: Option<String>,
     },
@@ -170,6 +185,19 @@ fn flags(args: &[String]) -> Result<Vec<(String, String)>, String> {
     Ok(out)
 }
 
+/// The roles of every `--role` flag, comma separated or repeated; the flags are used up.
+fn roles_of(pairs: &mut Vec<(String, String)>) -> Vec<String> {
+    let roles = pairs
+        .iter()
+        .filter(|(n, _)| n == "role")
+        .flat_map(|(_, v)| v.split(','))
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty())
+        .collect();
+    pairs.retain(|(n, _)| n != "role");
+    roles
+}
+
 /// Takes the single value of `name`; a second occurrence is an error.
 fn take(pairs: &mut Vec<(String, String)>, name: &str) -> Result<Option<String>, String> {
     if pairs.iter().filter(|(n, _)| n == name).count() > 1 {
@@ -195,6 +223,9 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     if matches!(command.as_str(), "help" | "--help" | "-h") {
         return Ok(Command::Help);
     }
+    if command == "run" {
+        return parse_run(rest);
+    }
     // `topic create NAME` is the one command with a word and a name before its flags.
     let (rest, name) = if command == "topic" {
         match rest {
@@ -208,26 +239,16 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     };
     let mut pairs = flags(rest)?;
     let parsed = match command.as_str() {
-        "register" => {
-            let roles = pairs
-                .iter()
-                .filter(|(n, _)| n == "role")
-                .flat_map(|(_, v)| v.split(','))
-                .map(|r| r.trim().to_string())
-                .filter(|r| !r.is_empty())
-                .collect();
-            pairs.retain(|(n, _)| n != "role");
-            Command::Register(Register {
-                roles,
-                project: take(&mut pairs, "project")?,
-                issue: take(&mut pairs, "issue")?,
-                branch: take(&mut pairs, "branch")?,
-                worktree: take(&mut pairs, "worktree")?,
-                session_id: take(&mut pairs, "session-id")?,
-                transcript: take(&mut pairs, "transcript")?,
-                name: take(&mut pairs, "name")?,
-            })
-        }
+        "register" => Command::Register(Register {
+            roles: roles_of(&mut pairs),
+            project: take(&mut pairs, "project")?,
+            issue: take(&mut pairs, "issue")?,
+            branch: take(&mut pairs, "branch")?,
+            worktree: take(&mut pairs, "worktree")?,
+            session_id: take(&mut pairs, "session-id")?,
+            transcript: take(&mut pairs, "transcript")?,
+            name: take(&mut pairs, "name")?,
+        }),
         kind if KINDS.contains(&kind) => Command::Message(Message {
             kind: kind.to_string(),
             handle: take(&mut pairs, "handle")?,
@@ -289,6 +310,29 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     Ok(parsed)
 }
 
+/// `run [--role ROLE] [--project P] [--name TEXT] -- COMMAND [ARGS...]`: everything after the
+/// first `--` is the command, flags and all.
+fn parse_run(rest: &[String]) -> Result<Command, String> {
+    const USAGE: &str =
+        "usage: run [--role ROLE] [--project PROJECT] [--name TEXT] -- COMMAND [ARGS...]";
+    let Some(split) = rest.iter().position(|a| a == "--") else {
+        return Err(USAGE.into());
+    };
+    let command = rest[split + 1..].to_vec();
+    if command.is_empty() {
+        return Err(USAGE.into());
+    }
+    let mut pairs = flags(&rest[..split])?;
+    let run = Run {
+        roles: roles_of(&mut pairs),
+        project: take(&mut pairs, "project")?,
+        name: take(&mut pairs, "name")?,
+        command,
+    };
+    no_more(pairs)?;
+    Ok(Command::Run(run))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,6 +364,41 @@ mod tests {
         );
         assert_eq!(r.branch, None);
         assert_eq!(r.name.as_deref(), Some("Audio"));
+    }
+
+    #[test]
+    fn run_splits_its_flags_from_the_command_at_the_double_dash() {
+        let Ok(Command::Run(r)) = parse_str(
+            "run --role dev,audio --project=demo --name Codex -- codex --model x -- --flag",
+        ) else {
+            panic!("not a run")
+        };
+        assert_eq!(r.roles, ["dev", "audio"]);
+        assert_eq!(r.project.as_deref(), Some("demo"));
+        assert_eq!(r.name.as_deref(), Some("Codex"));
+        assert_eq!(r.command, ["codex", "--model", "x", "--", "--flag"]);
+        let Ok(Command::Run(bare)) = parse_str("run -- codex") else {
+            panic!("not a run")
+        };
+        assert_eq!(
+            (bare.roles.is_empty(), bare.project, bare.name, bare.command),
+            (true, None, None, vec!["codex".to_string()])
+        );
+    }
+
+    #[test]
+    fn run_needs_a_command_after_the_double_dash() {
+        for line in ["run", "run --role dev", "run --role dev --", "run codex"] {
+            assert!(
+                parse_str(line).unwrap_err().contains("usage: run"),
+                "{line}"
+            );
+        }
+        assert!(
+            parse_str("run --bogus x -- codex")
+                .unwrap_err()
+                .contains("unknown flag")
+        );
     }
 
     #[test]
