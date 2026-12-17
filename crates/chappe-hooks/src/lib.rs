@@ -22,6 +22,7 @@ mod client;
 mod http;
 mod project;
 mod workdir;
+mod wrap;
 use client::*;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -549,6 +550,9 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
     if command == Command::Doctor {
         return doctor::run(env, out);
     }
+    if let Command::Run(r) = &command {
+        return wrap::run(r, env, err);
+    }
     let token = match env.token() {
         Ok(t) => t,
         Err(e) => {
@@ -641,7 +645,7 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                 client.post_json("/v1/pulls/take", &body)
             }),
         },
-        Command::Help | Command::Doctor => unreachable!("handled above"),
+        Command::Help | Command::Doctor | Command::Run(_) => unreachable!("handled above"),
     };
     let reply = match reply {
         Ok(r) => r,

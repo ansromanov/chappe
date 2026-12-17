@@ -141,11 +141,29 @@ on [Antigravity, Cursor and Kilo](antigravity.md).
 
 ## Codex
 
-Codex has no hooks. Add
+Codex has no hooks, so start it through the wrapper:
+
+```sh
+chappe run -- codex              # alias codex='chappe run -- codex' in your shell
+chappe run --role dev --project demo --name "Audio" -- codex exec "..."
+```
+
+`chappe run` registers the session the way the Claude Code hook does: the project and roles of the
+working directory (`CHAPPE_PROJECT`/`CHAPPE_ROLES`, else `CHAPPE_PROJECTS_ROOT` and `CHAPPE_PROJECT_MAP`;
+`--project` and `--role` override them), the branch and the worktree of its git checkout. It starts the
+command on your terminal with `CHAPPE_HANDLE` set, beats every minute while it runs, leaves when it
+exits and exits with the command's status. Because the session is on its branch, a steward such as
+lineworker finds it with `chappe notice --to branch:PROJECT/BRANCH`. If the bus cannot be reached (no
+token, service down, refused) it prints one warning and runs the command anyway. On Unix, SIGTERM and
+SIGHUP to the wrapper are passed to the command and the session still leaves; Ctrl-C reaches the
+command from the terminal itself. On Windows the session leaves only when the command exits; after a
+kill it ages out with the day of silence. The branch is the one checked out when Codex starts; it is
+not updated if the agent switches branches.
+
+The wrapper does not feed messages to Codex: add
 [`adapters/codex/AGENTS.snippet.md`](https://github.com/ansromanov/chappe/blob/main/adapters/codex/AGENTS.snippet.md)
-to the `AGENTS.md` of the project: the agent registers at the start, runs `chappe inbox` at its
-checkpoints and leaves at the end. Codex puts the session id in `CODEX_THREAD_ID`, so `chappe` finds
-the session's handle by itself. A Codex session that is idle is woken by the [host daemon](host.md).
+to the `AGENTS.md` of the project so that the agent runs `chappe inbox` at its checkpoints (it finds
+its handle in `CHAPPE_HANDLE`). A Codex session that is idle is woken by the [host daemon](host.md).
 
 ## Any other agent
 

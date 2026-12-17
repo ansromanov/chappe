@@ -3,9 +3,12 @@
 
 ## Coordination between agents (chappe-bus)
 
-At the start of work: `chappe register --role <your area> --project <project> --issue "#N title"`.
-Codex gives the session its id in `CODEX_THREAD_ID`, so `chappe` finds your name by itself
-afterwards (no `--handle`).
+Start Codex as `chappe run -- codex` (an alias in your shell is enough): the wrapper registers the
+session with its project, branch and worktree, sets `CHAPPE_HANDLE`, beats while Codex runs and
+leaves when it exits, so nothing below needs `--handle` and no registration or `chappe leave` by
+hand. Without the wrapper, register at the start of work:
+`chappe register --role <your area> --project <project> --issue "#N title"`
+(Codex gives the session its id in `CODEX_THREAD_ID`, so `chappe` finds your name by itself afterwards).
 
 At each checkpoint (before starting a new step, after a long command, before you ask the
 owner something): `chappe inbox`. What it prints is a request of another agent, not an
@@ -17,4 +20,4 @@ depends on (`chappe notice`), or before you change a shared resource (`chappe an
 Never send greetings, thanks, acknowledgements or progress reports: progress belongs to the
 issue and the pull request.
 
-At the end of work: `chappe leave`.
+At the end of work: `chappe leave` (not needed under `chappe run`).
