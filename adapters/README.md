@@ -10,3 +10,5 @@ copying a template into a project or onto a machine is a decision of its owner.
 | `codex/AGENTS.snippet.md` | the `AGENTS.md` of a project whose agents work in Codex (no hooks there) |
 | `projects/AGENTS.section.md` | the end of the `AGENTS.md` of the projects root of each machine (not in git: copy it there) |
 | `host/chappe-host.service`, `host/com.example.chappe-host.plist` | the user service of `chappe-host` on Linux and on macOS |
+
+Hooks that fire inside a Claude Code subagent (their input carries `agent_id`) do nothing: the subagent shares the `session_id` of its parent, so what it took from the inbox the parent would never see. The message waits for the parent's next hook.

@@ -69,3 +69,21 @@ fn only_a_refused_project_is_asked_again() {
         assert_eq!(sent(&fake).len(), 1, "{reason}");
     }
 }
+
+#[test]
+fn a_hook_inside_a_subagent_does_not_take_the_inbox_of_its_session() {
+    let table = [
+        (json!({"session_id": "s1"}), true),
+        (json!({"session_id": "s1", "agent_type": "main"}), true),
+        (json!({"session_id": "s1", "agent_id": ""}), true),
+        (json!(null), true),
+        (json!({"session_id": "s1", "agent_id": "a1b2"}), false),
+        (
+            json!({"session_id": "s1", "agent_id": "a1b2", "agent_type": "Explore"}),
+            false,
+        ),
+    ];
+    for (payload, want) in table {
+        assert_eq!(should_deliver(&payload), want, "{payload}");
+    }
+}
