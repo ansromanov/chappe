@@ -1,7 +1,7 @@
 # crates/chappe-bus
 
-Подробные общие правила находятся в [руководстве](../../AGENT-GUIDE.md).
+See the [project guide](../../AGENT-GUIDE.md).
 
 - `crates/chappe-bus` — the server: message log, registry, owner's page (plain HTML, no front-end build), webhook receiver. One static binary.
 
-Проверяй изменения командой из раздела Gate в руководстве. Для изменения поведения соблюдай правила тестирования проекта.
+Use the verification commands in the linked guide. Follow the project testing rules for behavior changes.
