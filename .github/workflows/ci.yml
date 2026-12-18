@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # `labeled`: adding the `ci:full` label starts the full run.
+    types: [opened, synchronize, reopened, labeled]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -23,7 +25,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # A pull request runs on Linux only; main runs every OS (a push to main is where macOS
+        # and Windows regressions are caught). The label `ci:full` asks for all three on a PR.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full') && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     # Service containers run on Linux runners only: the macOS and Windows jobs test SQLite
     # only (an empty image skips the service there, and the tests see no URL).
     services:
@@ -204,8 +208,36 @@ jobs:
           has 'name: CHAPPE_EXPECTED_MACHINES' "$listed"
           has 'value: "host-a,host-b"' "$listed"
 
+  # Whether a pull request touches anything the image is built from; main always builds it.
+  changes:
+    name: image inputs changed
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.diff.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT_NAME" != pull_request ]; then
+            echo "image=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # What the Dockerfile copies (Cargo.*, crates, adapters), its inputs and the checks.
+          if git diff --name-only "origin/$BASE_REF...HEAD" | grep -Eq \
+              '^(Dockerfile|\.dockerignore|Cargo\.toml|Cargo\.lock|crates/|adapters/|deploy/docker/|scripts/smoke-image\.sh$|\.github/workflows/ci\.yml$)'; then
+            echo "image=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "image=false" >> "$GITHUB_OUTPUT"
+          fi
+
   docker:
     name: image builds and runs
+    needs: changes
+    if: needs.changes.outputs.image == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -273,7 +305,7 @@ jobs:
   ok:
     name: CI passed
     if: always()
-    needs: [rust, msrv, helm, docker, secrets, tests-changed, issue-linked, deny]
+    needs: [rust, msrv, helm, changes, docker, secrets, tests-changed, issue-linked, deny]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -284,3 +316,5 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           # These run only for pull requests, so they are skipped on a push.
           ALLOW_SKIPPED: tests-changed,issue-linked
+          # Skipped on a pull request that changes nothing the image is built from.
+          PR_ALLOW_SKIPPED: docker
