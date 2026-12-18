@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.11.0 (2026-12-18)
+
+### Bug fixes
+- **hooks:** Do not take the session's inbox inside a subagent (#210)
+
+### Documentation
+- Распределить инструкции по подсистемам (#214)
+- Write agent instructions in English (#216)
+
+### Features
+- **cli:** Add `chappe run -- <command>` for agents without hooks (#209)
+
 ## v0.10.1 (2026-12-13)
 
 ### Bug fixes

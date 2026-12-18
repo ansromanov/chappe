@@ -55,7 +55,12 @@ pub fn run_hook(
     let _ = input.take(1 << 20).read_to_string(&mut text);
     let mut payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     let event = match tool {
-        Tool::Claude => event.as_str(),
+        Tool::Claude => {
+            if !should_deliver(&payload) {
+                return 0;
+            }
+            event.as_str()
+        }
         Tool::Antigravity => {
             if antigravity::is_subagent(&payload) {
                 return 0;
@@ -106,6 +111,14 @@ pub fn run_hook(
         let _ = writeln!(out, "{reply}");
     }
     0
+}
+
+/// Whether the hook of Claude Code may take the inbox of its session. A hook that fires inside a
+/// subagent carries `agent_id` (Claude Code hooks reference, "Common input fields"); the subagent
+/// shares the `session_id` of its parent, so what it took the parent would never see. The message
+/// stays in the inbox and the parent's next hook delivers it.
+fn should_deliver(payload: &Value) -> bool {
+    payload["agent_id"].as_str().is_none_or(str::is_empty)
 }
 
 /// The tool whose hook runs.
