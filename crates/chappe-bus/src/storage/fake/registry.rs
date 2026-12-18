@@ -48,6 +48,27 @@ macro_rules! registry_over_state {
                 }))
             }
 
+            fn branch_sessions(
+                &self,
+                project: &str,
+                branch: &str,
+                seen_after: i64,
+            ) -> Result<Vec<Session>> {
+                Ok(self.with(|st| {
+                    st.sessions
+                        .values()
+                        .map(|f| &f.session)
+                        .filter(|s| {
+                            s.project == project
+                                && s.branch.as_deref() == Some(branch)
+                                && !s.steward
+                                && s.last_seen > seen_after
+                        })
+                        .cloned()
+                        .collect()
+                }))
+            }
+
             fn purge_sessions(&self, seen_before: i64, silent_before: i64) -> Result<()> {
                 self.with(|st| {
                     st.sessions.retain(|_, f| {

@@ -16,6 +16,7 @@ use std::collections::HashSet;
 use rusqlite::params;
 use serde::Deserialize;
 
+use crate::dormant::{claim_waits, ended_at_of};
 use crate::messaging::InboxItem;
 use crate::registry::{GONE_AFTER_SECS, Session, SessionError, State, owned_in};
 use crate::storage::{Tx, WakeState, WakeUpdate};
@@ -87,6 +88,8 @@ pub(crate) fn decide_wake_in(
         host_last_poll: tx.host_last_poll(&receiver.machine)?,
         open_wake: tx.open_wake(handle)?.is_some(),
         wakes_lately: tx.wakes_since(handle, now - WAKES_WINDOW)?,
+        // A session that ended is woken only as a dormant claim, once since it ended.
+        claim_woken: receiver.ended(now) && tx.wakes_since(handle, ended_at_of(receiver))? > 0,
     };
     let outcome = wake_decision(&facts, now);
     if outcome == WakeOutcome::Requested && !dry_run {
@@ -233,7 +236,14 @@ impl Store {
             let mut jobs = Vec::new();
             for wake in tx.due_wakes(&host.machine, now, CLAIM_AT_ONCE)? {
                 let (id, handle) = (wake.id, wake.handle.as_str());
-                let Some(session) = tx.session(handle)?.filter(|s| !s.ended(now)) else {
+                tx.expire_queue(handle, now)?;
+                let queue = tx.queued(handle)?;
+                // A session that ended is resumed only for a message that came to its dormant
+                // claim, not for one that was waiting when it left.
+                let session = tx.session(handle)?.filter(|s| {
+                    !s.ended(now) || claim_waits(s, queue.iter().map(|m| m.created_at), now)
+                });
+                let Some(session) = session else {
                     tell_senders(
                         tx,
                         handle,
@@ -243,8 +253,7 @@ impl Store {
                     tx.update_wake(id, to_state(WakeState::Expired, "the session ended"))?;
                     continue;
                 };
-                tx.expire_queue(handle, now)?;
-                let waiting = rendered(&tx.queued(handle)?);
+                let waiting = rendered(&queue);
                 if waiting.is_empty() {
                     tx.update_wake(id, to_state(WakeState::Done, "nothing left to deliver"))?;
                     continue;

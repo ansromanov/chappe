@@ -230,6 +230,16 @@ every other form of `to` at most 40. A project that does not exist is `409` (`th
 - If there is none, or the session has ended or its process is gone, the notice goes to the
   owner instead (target `owner`, shown on the owner's page), with no receivers, and the service
   adds the line `Meant for: branch:<project>/<branch>, where nobody works now` to the text.
+- A session that registered on the branch and then left (or went silent for a day) keeps a
+  dormant claim on it for 24 hours after it ended, until a session registers on the branch
+  again. A notice to a branch with no live session goes to that claim: it is queued for the
+  session's handle (`"route": "dormant"`, the session in `receivers`) and the host daemon of its
+  machine is asked to resume it (`claude -p --resume <session id>` in its recorded worktree, see
+  [the host daemon](host.md)) with the notice as the message, by the usual wake rules: a host
+  must be polling, and a claim is resumed once. When it cannot be (no host on its machine, resumed
+  already, no session id or worktree on record), the notice goes to the owner as above. A
+  session that is resumed registers again under a new handle. A steward's notice with `checks-red`,
+  `not-merging` or `review-threads` goes to the claim before it is offered to the developers.
 - A steward's hand-over (`"reason": "handed-over"`) goes to the owner either way (see
   [Stewards](#notices-post-v1messages)).
 - A steward's notice with `checks-red`, `not-merging` or `review-threads` to a branch nobody
@@ -246,7 +256,7 @@ The reply says which happened, in a field present only for branch addresses and 
 ```
 
 `"route": "owner"` comes with `"receivers": []`; `"route": "developers"` lists the developers it
-was offered to. A dry run gives the same answer without sending.
+was offered to; `"route": "dormant"` names the session whose host is asked to resume it. A dry run gives the same answer without sending.
 The usual budgets apply (a steward's budget for a steward: one notice per pull request, head and
 reason, whichever way it was routed). A notice does not wake an idle session; it reads it at its
 next checkpoint. The one exception is an offer to the developers (above). Errors: `422` for a malformed address (`--to branch:<project>/<branch>: ...`) or

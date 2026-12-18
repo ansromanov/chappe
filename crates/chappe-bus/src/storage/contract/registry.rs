@@ -157,6 +157,30 @@ contract_tests! {
         });
     }
 
+    branch_sessions_are_those_of_the_branch_of_any_state => |s| {
+        s.each_way(|r| {
+            let a = agent("claude");
+            let on = |branch: &str, project: &str| NewSession {
+                branch: Some(branch.into()),
+                ..new("dev", project)
+            };
+            r.insert_session("live-1", &a, &on("b", "p"), false, T0).unwrap();
+            r.insert_session("left-1", &a, &on("b", "p"), false, T0).unwrap();
+            r.end_session("left-1", T0).unwrap();
+            r.insert_session("old-1", &a, &on("b", "p"), false, T0 - 3 * DAY).unwrap();
+            r.insert_session("other-branch", &a, &on("c", "p"), false, T0).unwrap();
+            r.insert_session("other-project", &a, &on("b", "q"), false, T0).unwrap();
+            r.insert_session("no-branch", &a, &new("dev", "p"), false, T0).unwrap();
+            r.insert_session("steward-1", &agent("bot"), &on("b", "p"), true, T0).unwrap();
+
+            let found = r.branch_sessions("p", "b", T0 - 2 * DAY).unwrap();
+            assert_eq!(handles(found), ["left-1", "live-1"]);
+            let all = r.branch_sessions("p", "b", T0 - 4 * DAY).unwrap();
+            assert_eq!(handles(all), ["left-1", "live-1", "old-1"]);
+            assert!(r.branch_sessions("p", "nope", T0 - 4 * DAY).unwrap().is_empty());
+        });
+    }
+
     purge_sessions_deletes_old_records => |s| {
         s.each_way(|r| {
             let a = agent("claude");

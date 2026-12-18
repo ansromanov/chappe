@@ -26,6 +26,7 @@ fn facts() -> WakeFacts {
         host_last_poll: Some(T0),
         open_wake: false,
         wakes_lately: 0,
+        claim_woken: false,
     }
 }
 
@@ -331,4 +332,30 @@ fn handed_messages_are_rendered_and_their_topics_listed_once() {
     }
     assert_eq!(items[0].from, "a");
     assert_eq!(topics_of(&items), ["msg:p/general", "msg:p/sound"]);
+}
+
+#[test]
+fn a_dormant_claim_is_woken_once() {
+    // The same rules as for an idle session, and no second wake for the same claim: it is
+    // resumed once, then a message to the branch goes to the owner.
+    assert_eq!(wake_decision(&facts(), T0 + 1), WakeOutcome::Requested);
+    let woken = WakeFacts {
+        claim_woken: true,
+        ..facts()
+    };
+    assert_eq!(wake_decision(&woken, T0 + 1), WakeOutcome::Limit);
+    let waiting = WakeFacts {
+        open_wake: true,
+        ..woken
+    };
+    assert_eq!(
+        wake_decision(&waiting, T0 + 1),
+        WakeOutcome::Pending,
+        "the open wake carries the new message too"
+    );
+    let no_host = WakeFacts {
+        host_last_poll: None,
+        ..woken
+    };
+    assert_eq!(wake_decision(&no_host, T0), WakeOutcome::NoHost);
 }

@@ -56,6 +56,8 @@ pub(crate) struct WakeFacts {
     pub open_wake: bool,
     /// Its wakes in the last hour, done or on their way.
     pub wakes_lately: i64,
+    /// The receiver ended and its dormant claim was woken already: a claim is resumed once.
+    pub claim_woken: bool,
 }
 
 /// What becomes of the wish to wake a receiver. `Requested` means a pending wake is to be
@@ -71,7 +73,7 @@ pub(crate) fn wake_decision(f: &WakeFacts, now: i64) -> WakeOutcome {
         _ if f.active => WakeOutcome::NotNeeded,
         _ if !f.host_last_poll.is_some_and(|t| now - t < HOST_ALIVE) => WakeOutcome::NoHost,
         _ if f.open_wake => WakeOutcome::Pending,
-        _ if limit => WakeOutcome::Limit,
+        _ if limit || f.claim_woken => WakeOutcome::Limit,
         _ => WakeOutcome::Requested,
     }
 }

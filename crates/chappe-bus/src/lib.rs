@@ -8,6 +8,7 @@ pub mod auth;
 pub mod chat;
 pub mod collision;
 pub mod config;
+pub mod dormant;
 pub mod forge;
 pub mod hooks;
 pub mod hosts;
