@@ -1,7 +1,7 @@
 # crates/chappe-hooks
 
-Подробные общие правила находятся в [руководстве](../../AGENT-GUIDE.md).
+See the [project guide](../../AGENT-GUIDE.md).
 
 - `crates/chappe-hooks` — the `chappe` client command and the Claude Code hooks.
 
-Проверяй изменения командой из раздела Gate в руководстве. Для изменения поведения соблюдай правила тестирования проекта.
+Use the verification commands in the linked guide. Follow the project testing rules for behavior changes.

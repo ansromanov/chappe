@@ -1,7 +1,7 @@
 # crates/chappe-host
 
-Подробные общие правила находятся в [руководстве](../../AGENT-GUIDE.md).
+See the [project guide](../../AGENT-GUIDE.md).
 
 - `crates/chappe-host` — the daemon on each machine that wakes idle sessions.
 
-Проверяй изменения командой из раздела Gate в руководстве. Для изменения поведения соблюдай правила тестирования проекта.
+Use the verification commands in the linked guide. Follow the project testing rules for behavior changes.
