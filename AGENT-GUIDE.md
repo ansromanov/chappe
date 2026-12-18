@@ -34,7 +34,7 @@ cargo test --workspace --locked
 python3 scripts/check-file-size.py
 ```
 
-The whole workspace builds and tests on Windows too (CI has a `windows-latest` job). Tests that need a
+The whole workspace builds and tests on Windows too (CI has a `windows-latest` job; a pull request runs Linux only, main runs all three OSes, and the label `ci:full` runs all three on a pull request - use it for a change that touches platform code). Tests that need a
 shell script or a POSIX path are `#[cfg(unix)]` and say why.
 
 ## Testing
@@ -58,8 +58,8 @@ something cannot be tested.
   Run `/code-review` on it and fix the confirmed findings and push. Then mark the review done with a
   comment that names the current head:
   `gh pr comment <url> --body "<!-- code-review: done --> head $(git rev-parse HEAD): findings fixed"` (run from the branch's checkout, after the push).
-  Only then turn auto-merge on: `gh pr merge --auto --squash`. If a session ends before that, the scheduled
-  `rearm` job (`dependabot-automerge.yml`, `scripts/arm-reviewed.py`) arms a pull request whose owner's marker
+  Only then turn auto-merge on: `gh pr merge --auto --squash`. If a session ends before that, the
+  `rearm` job (it runs on a push to main, on the marker comment and hourly) (`dependabot-automerge.yml`, `scripts/arm-reviewed.py`) arms a pull request whose owner's marker
   names its current head, or merges it at once when it is already mergeable; a new commit voids the marker.
   To hold a marked pull request, convert it to a draft (turning auto-merge off is not enough). Then handle the review-bot threads (`gh-pr-threads wait|list|resolve`) and follow
   `gh pr checks --watch`. Never merge by hand or with `--admin`. Small tasks of one subsystem go into one pull

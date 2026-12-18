@@ -44,6 +44,14 @@ class CheckNeedsTests(unittest.TestCase):
         )
         self.assertEqual(bad(needs(**{"tests-changed": "skipped"}), SKIPPABLE, "push"), [])
 
+    def test_path_gated_job_may_skip_on_pull_request_only(self):
+        n = needs(docker="skipped")
+        self.assertEqual(bad(n, SKIPPABLE, "pull_request", {"docker"}), [])
+        self.assertEqual(bad(n, SKIPPABLE, "push", {"docker"}), ["docker"])
+        self.assertEqual(bad(n, SKIPPABLE, "pull_request"), ["docker"])
+        self.assertEqual(
+            bad(needs(docker="failure"), SKIPPABLE, "pull_request", {"docker"}), ["docker"])
+
     def test_no_needs_fails(self):
         self.assertEqual(bad({}, SKIPPABLE), ["(no needed jobs)"])
 
@@ -51,9 +59,14 @@ class CheckNeedsTests(unittest.TestCase):
         ci = (Path(__file__).parent.parent / ".github/workflows/ci.yml").read_text()
         pr_only = set(re.findall(
             r"^  ([\w-]+):\n(?:    name:.*\n)?    if: github\.event_name == 'pull_request'", ci, re.M))
-        allow = re.search(r"ALLOW_SKIPPED: (\S+)", ci).group(1).split(",")
+        allow = re.search(r"(?<!_)ALLOW_SKIPPED: (\S+)", ci).group(1).split(",")
         self.assertTrue(pr_only)
         self.assertEqual(set(allow), pr_only)
+
+    def test_workflow_gated_job_is_declared(self):
+        ci = (Path(__file__).parent.parent / ".github/workflows/ci.yml").read_text()
+        self.assertIn("PR_ALLOW_SKIPPED: docker", ci)
+        self.assertRegex(ci, r"needs: \[[^\]]*\bchanges\b[^\]]*\]\n    runs-on")
 
 
 if __name__ == "__main__":
