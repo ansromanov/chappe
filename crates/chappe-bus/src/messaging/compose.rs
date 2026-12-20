@@ -214,7 +214,11 @@ pub(super) fn compose(kind: Kind, f: &Fields, now: i64) -> (String, Option<i64>)
         Kind::Notice => {
             put("Changed", &f.what);
             put("Who needs to know", &f.why);
-            if let Some(key) = &f.pull {
+            if let Some(key) = f
+                .pull
+                .as_ref()
+                .filter(|k| k.reason != steward::digest::DIGEST)
+            {
                 lines.push(("Pull request", key.line()));
             }
         }

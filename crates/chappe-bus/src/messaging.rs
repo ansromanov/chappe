@@ -362,7 +362,10 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
     if me.ended(now) {
         return Err(SessionError::Gone.into());
     }
-    let fields = Fields::clean(kind, o)?;
+    let mut fields = Fields::clean(kind, o)?;
+    if let Some(key) = fields.pull.as_mut() {
+        steward::digest::stamp(key, now);
+    }
     steward::check_sender(kind, &me, fields.pull.as_ref(), fields.to.as_deref())?;
     let (text, reply_by) = compose(kind, &fields, now);
     let length = text.chars().count();
@@ -430,6 +433,9 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
     }
     let bot = me.agent();
     let verdict = match &fields.pull {
+        Some(key) if key.reason == steward::digest::DIGEST => {
+            steward::digest::budget_refusal(tx, key, &bot, now)?
+        }
         Some(key) => steward::budget_refusal(key, tx.steward_facts(&key.notice(&bot), now - HOUR)?),
         None => {
             let q = budget_query(kind, &me.handle, &route, &text, now);

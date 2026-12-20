@@ -435,3 +435,69 @@ mod budget {
         );
     }
 }
+
+fn digest(from: &str, to: &str) -> Outgoing {
+    Outgoing {
+        handle: from.into(),
+        kind: "notice".into(),
+        to: some(to),
+        what: some("3 pull requests stuck: acme/app#7, acme/app#9, acme/lib#2"),
+        why: some("the owner reads one summary a day"),
+        link: some("https://forge.example/acme/app/pulls"),
+        reason: some("digest"),
+        ..Outgoing::default()
+    }
+}
+
+#[test]
+fn a_digest_goes_to_the_owner_without_a_pull_request() {
+    let (s, steward, _, _) = world();
+    let sent = s.send(&bot(), digest(&steward, "owner"), T0).unwrap();
+    assert!(sent.receivers.is_empty());
+    assert!(
+        sent.text.starts_with("Changed: 3 pull requests stuck"),
+        "{}",
+        sent.text
+    );
+    assert!(!sent.text.contains("Pull request:"), "{}", sent.text);
+    let target: String = s
+        .conn()
+        .query_row(
+            "SELECT target FROM messages WHERE id = ?1",
+            [sent.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(target, "owner");
+}
+
+#[test]
+fn a_digest_is_one_per_bot_in_twenty_hours_across_the_window_edge() {
+    let (s, steward, _, _) = world();
+    // T0 starts a 20-hour window; the first digest is at its last second.
+    let first = T0 + 71_999;
+    s.send(&bot(), digest(&steward, "owner"), first).unwrap();
+    for at in [first + 1, first + 2, first + 20 * 3600 - 1] {
+        let text = err_text(s.send(&bot(), digest(&steward, "owner"), at));
+        assert!(text.contains("one digest"), "at {at}: {text}");
+    }
+    s.send(&bot(), digest(&steward, "owner"), first + 20 * 3600)
+        .unwrap();
+}
+
+#[test]
+fn a_digest_takes_no_pull_request_and_goes_only_to_the_owner() {
+    let (s, steward, author, _) = world();
+    let mut with_pull = digest(&steward, "owner");
+    with_pull.pull = some("acme/app#7");
+    assert!(err_text(s.send(&bot(), with_pull, T0)).contains("--pull"));
+    let mut with_head = digest(&steward, "owner");
+    with_head.head = some(HEAD);
+    assert!(err_text(s.send(&bot(), with_head, T0)).contains("--head"));
+    let to_dev = err_text(s.send(&bot(), digest(&steward, &author), T0));
+    assert!(to_dev.contains("owner"), "{to_dev}");
+    // Not a steward: the reason is not for it.
+    let dev_session = session(&s, &agent("host-b", "claude"), "dev", T0);
+    s.send(&dev(), digest(&dev_session, "owner"), T0)
+        .unwrap_err();
+}
