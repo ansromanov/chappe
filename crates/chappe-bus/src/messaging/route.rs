@@ -354,6 +354,10 @@ pub(super) fn decide_route(
                     branch_route: Some(BranchRoute::Session),
                     ..to_sessions(address, there)
                 },
+                None if claim.is_some() => Route {
+                    branch_route: Some(BranchRoute::Dormant),
+                    ..to_sessions(address, claim.cloned().into_iter().collect())
+                },
                 None if !same_issue.is_empty() => Route {
                     branch_route: Some(BranchRoute::Issue),
                     note: Some(same_issue_note(
@@ -361,10 +365,6 @@ pub(super) fn decide_route(
                         issue.as_deref().unwrap_or_default(),
                     )),
                     ..to_sessions(address, same_issue)
-                },
-                None if claim.is_some() => Route {
-                    branch_route: Some(BranchRoute::Dormant),
-                    ..to_sessions(address, claim.cloned().into_iter().collect())
                 },
                 None => {
                     use super::steward::offer;
