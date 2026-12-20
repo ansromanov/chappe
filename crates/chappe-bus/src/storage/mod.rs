@@ -25,6 +25,7 @@ pub mod notification;
 mod postgres;
 pub mod pull;
 pub mod registry;
+pub mod retention;
 mod schema;
 #[allow(
     clippy::disallowed_types,
@@ -65,6 +66,7 @@ pub(crate) use postgres::tests::server::TestDb as PostgresTestDb;
 pub use postgres::{Postgres, PostgresTx};
 pub use pull::{NewOffer, Offer, PullStore, PullTake};
 pub use registry::{RegistryStore, StoredToken};
+pub use retention::RetentionStore;
 #[cfg(test)]
 pub(crate) use schema::MIGRATIONS;
 /// One session read on a raw connection, for the existing tests that read one so.
@@ -93,5 +95,6 @@ pub trait Tx:
     + HostStore
     + TaskStore
     + PullStore
+    + RetentionStore
 {
 }

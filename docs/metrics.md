@@ -31,8 +31,11 @@ Two sources feed the series:
 
 - Read from the database at scrape time (at most once in ten seconds), so a restart does not reset
   them: messages, refusals, closed asks, deliveries, sessions, wakes, approvals, the two latency
-  histograms and the size and schema version of the database. The counters among them stay counters
-  only while nobody deletes the rows they count; today nothing deletes messages, refusals or approvals.
+  histograms and the size and schema version of the database. Messages are deleted after their
+  [retention](deployment.md#message-retention), but what these series count of them is kept in
+  rollup tables, so `chappe_messages_total`, `chappe_asks_closed_total` and the two histograms never
+  go down (nothing deletes refusals). `chappe_deliveries` and
+  `chappe_approvals` are gauges of the rows that exist now.
 - Counted in the process, so they start from zero at a restart (Prometheus handles that): webhooks,
   wake outcomes, collision notes and the HTTP series.
 

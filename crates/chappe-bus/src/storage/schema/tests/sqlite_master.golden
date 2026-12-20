@@ -67,10 +67,16 @@ index sqlite_autoindex_hosts_1 hosts
 index sqlite_autoindex_introductions_1 introductions
 
 
+index sqlite_autoindex_latency_rollup_1 latency_rollup
+
+
 index sqlite_autoindex_leases_1 leases
 
 
 index sqlite_autoindex_main_state_1 main_state
+
+
+index sqlite_autoindex_message_rollup_1 message_rollup
 
 
 index sqlite_autoindex_owner_reads_1 owner_reads
@@ -211,6 +217,16 @@ CREATE TABLE introductions (
         PRIMARY KEY (a, b, head)
     ) STRICT
 
+table latency_rollup latency_rollup
+CREATE TABLE latency_rollup (
+        day INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('delivery', 'answer')),
+        project TEXT NOT NULL,
+        secs INTEGER NOT NULL,
+        n INTEGER NOT NULL,
+        PRIMARY KEY (day, kind, project, secs)
+    ) STRICT
+
 table leases leases
 CREATE TABLE leases (
         repo TEXT NOT NULL,
@@ -234,6 +250,22 @@ CREATE TABLE main_state (
         red INTEGER NOT NULL,
         since INTEGER NOT NULL,
         PRIMARY KEY (repo, workflow)
+    ) STRICT
+
+table message_rollup message_rollup
+CREATE TABLE message_rollup (
+        day INTEGER NOT NULL,
+        project TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        source TEXT NOT NULL,
+        from_tool TEXT NOT NULL,
+        to_tool TEXT NOT NULL,
+        n INTEGER NOT NULL,
+        answered INTEGER NOT NULL,
+        expired INTEGER NOT NULL,
+        closed INTEGER NOT NULL,
+        PRIMARY KEY (day, project, topic, kind, source, from_tool, to_tool)
     ) STRICT
 
 table messages messages

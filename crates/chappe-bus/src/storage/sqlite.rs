@@ -19,6 +19,7 @@ mod message;
 mod notification;
 mod pull;
 pub(crate) mod registry;
+mod retention;
 mod stats;
 mod task;
 mod wake;

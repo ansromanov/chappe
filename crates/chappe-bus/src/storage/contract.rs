@@ -98,6 +98,7 @@ mod message_threads;
 mod notification;
 mod pull;
 mod registry;
+mod retention;
 mod stats;
 mod task;
 mod wake;
