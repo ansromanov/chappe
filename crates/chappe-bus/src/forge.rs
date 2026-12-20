@@ -20,7 +20,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::message::{FORGE, Kind, day_of, format_date};
-use crate::messaging::{PullEvent, pull_follow_up_in, pushed_by};
+use crate::messaging::{PullEvent, introduce_in, pull_follow_up_in, pushed_by};
 use crate::storage::{DueDigest, ForgeActivity, ForgeHorizon, NewLease, NewRecord, Tx};
 use crate::store::{Result, Store};
 use crate::tasks::facts::TaskChange;
@@ -110,6 +110,8 @@ pub struct Merged {
     pub number: Option<i64>,
     /// The branch the pull request came from.
     pub branch: Option<String>,
+    /// The head commit of that branch when it was merged.
+    pub head: Option<String>,
 }
 
 /// A new head commit pushed to the branch of a pull request.
@@ -531,6 +533,10 @@ fn pull_request(
         )?;
     }
     pull_follow_up(tx, repo, merged.number, &PullEvent::Merged, now, out)?;
+    let (number, branch) = (merged.number, merged.branch.as_deref());
+    let head = merged.head.as_deref();
+    out.pages
+        .extend(introduce_in(tx, repo, number, branch, head, project, now)?);
     // The work of the branch is done: the board says so next to its issue.
     if let Some(branch) = merged.branch.as_deref() {
         out.board |= tx.mark_branch_merged(repo, branch)? > 0;
