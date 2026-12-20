@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.14.0 (2026-12-20)
+
+### Features
+- Delete old messages and keep their statistics in a rollup (#240)
+
 ## v0.13.0 (2026-12-20)
 
 ### Bug fixes
