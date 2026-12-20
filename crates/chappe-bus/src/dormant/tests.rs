@@ -141,3 +141,16 @@ fn only_a_message_that_came_after_it_ended_resumes_the_session() {
     assert!(!claim_waits(&s, [], T0 + 100));
     assert!(!claim_waits(&s, [T0 + 90], T0 + 60 + DAY), "claim expired");
 }
+
+#[test]
+fn only_an_open_pull_request_that_is_not_green_keeps_the_claim() {
+    let pull = |open, green| Some(BranchPull { open, green });
+    assert!(keeps_claim(pull(true, false)), "open and not green");
+    assert!(!keeps_claim(pull(true, true)), "green: nothing to fix");
+    assert!(!keeps_claim(pull(false, false)), "merged or closed");
+    assert!(!keeps_claim(pull(false, true)));
+    assert!(
+        keeps_claim(None),
+        "no pull request is known: the claim stays as it was"
+    );
+}

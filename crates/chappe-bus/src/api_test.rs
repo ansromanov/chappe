@@ -1699,3 +1699,45 @@ async fn a_session_replies_in_a_thread_over_http() {
     let (status, _) = post(&app, "bad", "/v1/threads/reply", &reply(&b, "hi")).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn who_lists_the_dormant_claim_of_a_branch_with_its_state() {
+    let (app, shared) = app();
+    let h = register(
+        &app,
+        TOKEN,
+        r#"{"roles":["dev"],"project":"demo","branch":"feat/a","worktree":"/w/a","session_id":"sid-a"}"#,
+    )
+    .await;
+    let get = || {
+        api(
+            "GET",
+            "/v1/sessions?project=demo&branch=feat%2Fa",
+            Some(TOKEN),
+            None,
+        )
+    };
+    let (status, _, _) = call(
+        &app,
+        api("DELETE", &format!("/v1/sessions/{h}"), Some(TOKEN), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, _, out) = call(&app, get()).await;
+    assert!(
+        out.contains(&format!(r#""handle":"{h}""#)) && out.contains(r#""state":"dormant""#),
+        "{out}"
+    );
+    // Its pull request is merged: nobody holds the branch.
+    let merged = crate::forge::ForgeEvent::Merged(crate::forge::Merged {
+        repo: "acme/demo".into(),
+        number: Some(1),
+        branch: Some("feat/a".into()),
+    });
+    shared
+        .store
+        .forge_event("d1", Some(&merged), crate::store::now())
+        .unwrap();
+    let (_, _, out) = call(&app, get()).await;
+    assert_eq!(out, "[]");
+}

@@ -336,13 +336,23 @@ async fn list_sessions(
         branch,
         include_stewards: true,
     };
-    let sessions = state.store.sessions(filter, now)?;
+    let mut sessions = state.store.sessions(filter, now)?;
+    let live = sessions.len();
+    // With a project and a branch the dormant claim on it is listed after the live sessions.
+    if let (Some(project), Some(branch)) = (q.project.as_deref(), branch) {
+        let claim = state.store.dormant_claim(project, branch, now)?;
+        sessions.extend(claim.filter(|c| q.role.as_ref().is_none_or(|r| c.roles.contains(r))));
+    }
     let claims = state.store.claims().map_err(SessionError::Store)?;
     Ok(Json(
         sessions
             .iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(i, s)| {
                 let mut v = view(s, now);
+                if i >= live {
+                    v.state = "dormant";
+                }
                 // What the session did not say itself, its claim in the forge says.
                 if v.issue.is_none() {
                     v.issue =

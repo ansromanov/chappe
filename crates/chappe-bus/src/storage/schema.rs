@@ -513,6 +513,30 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     CREATE INDEX pull_offers_by_pull ON pull_offers (pull);
 ",
     },
+    Migration {
+        sqlite: "
+    -- What the forge's webhooks say about the pull request of a branch, for the dormant claim
+    -- (`dormant.rs`): whether it is open and whether the last run of its branch passed.
+    CREATE TABLE branch_pulls (
+        project TEXT NOT NULL,
+        branch TEXT NOT NULL,
+        open INTEGER NOT NULL,
+        green INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (project, branch)
+    ) STRICT;
+",
+        postgres: "
+    CREATE TABLE branch_pulls (
+        project TEXT NOT NULL,
+        branch TEXT NOT NULL,
+        open BIGINT NOT NULL,
+        green BIGINT NOT NULL,
+        at BIGINT NOT NULL,
+        PRIMARY KEY (project, branch)
+    );
+",
+    },
 ];
 
 /// The index of the first step whose PostgreSQL side is not [`BEFORE_POSTGRES`].

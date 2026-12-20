@@ -124,6 +124,15 @@ pub struct Pushed {
     pub author: String,
 }
 
+/// A pull request (merge request) that is open, or was closed without a merge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullState {
+    pub repo: String,
+    /// The branch the pull request came from.
+    pub branch: String,
+    pub open: bool,
+}
+
 /// A published release.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
@@ -153,6 +162,7 @@ pub enum ForgeEvent {
     /// A pull request closed without a merge.
     Closed(Merged),
     Pushed(Pushed),
+    Pull(PullState),
     Release(Release),
     Run(Run),
 }
@@ -165,6 +175,7 @@ impl ForgeEvent {
             ForgeEvent::Merged(_) => "merged",
             ForgeEvent::Closed(_) => "closed",
             ForgeEvent::Pushed(_) => "pushed",
+            ForgeEvent::Pull(_) => "pull",
             ForgeEvent::Release(_) => "release",
             ForgeEvent::Run(_) => "run",
         }
@@ -175,6 +186,7 @@ impl ForgeEvent {
             ForgeEvent::Comment(e) => &e.repo,
             ForgeEvent::Merged(e) | ForgeEvent::Closed(e) => &e.repo,
             ForgeEvent::Pushed(e) => &e.repo,
+            ForgeEvent::Pull(e) => &e.repo,
             ForgeEvent::Release(e) => &e.repo,
             ForgeEvent::Run(e) => &e.repo,
         }
@@ -346,9 +358,20 @@ impl Store {
                 ForgeEvent::Merged(e) => pull_request(tx, e, &project, now, &mut out)?,
                 ForgeEvent::Closed(e) => {
                     let event = PullEvent::Closed;
+                    if let Some(branch) = e.branch.as_deref() {
+                        tx.note_branch_pull(&project, branch, false, now)?;
+                    }
                     pull_follow_up(tx, &e.repo, e.number, &event, now, &mut out)?;
                 }
-                ForgeEvent::Pushed(e) => pushed(tx, e, &project, now, &mut out)?,
+                ForgeEvent::Pushed(e) => {
+                    if let Some(branch) = e.branch.as_deref() {
+                        tx.note_branch_pull(&project, branch, true, now)?;
+                    }
+                    pushed(tx, e, &project, now, &mut out)?
+                }
+                ForgeEvent::Pull(e) => {
+                    tx.note_branch_pull(&project, &e.branch, e.open, now)?;
+                }
                 ForgeEvent::Release(e) => release(tx, e, &project, now, &mut out)?,
                 ForgeEvent::Run(e) => workflow_run(tx, e, &project, now, &mut out)?,
             }
@@ -534,6 +557,8 @@ fn pull_request(
     // The work of the branch is done: the board says so next to its issue.
     if let Some(branch) = merged.branch.as_deref() {
         out.board |= tx.mark_branch_merged(repo, branch)? > 0;
+        // And so is the dormant claim of its session.
+        tx.note_branch_pull(project, branch, false, now)?;
     }
     Ok(())
 }
@@ -617,6 +642,14 @@ fn main_notice(red_before: &[String], run: &Run, red: bool) -> Option<String> {
 }
 
 fn workflow_run(tx: &dyn Tx, run: &Run, project: &str, now: i64, out: &mut Posted) -> Result<()> {
+    // A run of another branch says whether its pull request is green (the last run wins).
+    if run.branch != run.default_branch {
+        match run.outcome {
+            RunOutcome::Passed => tx.note_branch_checks(project, &run.branch, true)?,
+            RunOutcome::Failed => tx.note_branch_checks(project, &run.branch, false)?,
+            RunOutcome::Other => {}
+        }
+    }
     let Some(red) = run_red(run) else {
         return Ok(());
     };

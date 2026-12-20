@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use crate::dormant::BranchPull;
 use crate::forge::{Claim, Lease, LeaseKind};
 use crate::store::Result;
 
@@ -119,6 +120,14 @@ pub trait ForgeStore {
     fn record_lease(&self, lease: &NewLease<'_>) -> Result<()>;
     /// The held claims of `branch` in `repo` are merged; says how many there were.
     fn mark_branch_merged(&self, repo: &str, branch: &str) -> Result<usize>;
+    /// Notes that the pull request of `branch` in `project` is open or closed (merged
+    /// included); what the checks said stays.
+    fn note_branch_pull(&self, project: &str, branch: &str, open: bool, at: i64) -> Result<()>;
+    /// Notes that the last run of `branch` passed or failed; nothing for a branch without a
+    /// noted pull request.
+    fn note_branch_checks(&self, project: &str, branch: &str, green: bool) -> Result<()>;
+    /// The pull request of `branch` in `project`, if a webhook noted one.
+    fn branch_pull(&self, project: &str, branch: &str) -> Result<Option<BranchPull>>;
     /// The workflows of `repo` whose last run on the default branch failed, by name.
     fn red_workflows(&self, repo: &str) -> Result<Vec<String>>;
     /// The last run of `workflow` on the default branch of `repo` failed (`red`) or passed.
@@ -159,6 +168,9 @@ pub(crate) const METHODS: &[&str] = &[
     "lease_facts",
     "record_lease",
     "mark_branch_merged",
+    "note_branch_pull",
+    "note_branch_checks",
+    "branch_pull",
     "red_workflows",
     "set_main_state",
     "leases_in_force",

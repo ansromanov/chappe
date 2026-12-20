@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::OnConn;
+use crate::dormant::BranchPull;
 use crate::forge::{Claim, Lease, LeaseKind};
 use crate::storage::{
     DueDigest, ForgeActivity, ForgeHorizon, ForgeStore, LeaseFacts, NewClaim, NewLease,
@@ -17,6 +18,7 @@ fn forget_forge_before(conn: &Connection, h: &ForgeHorizon) -> rusqlite::Result<
     conn.execute("DELETE FROM leases WHERE until < ?1", [h.leases])?;
     conn.execute("DELETE FROM claims WHERE at < ?1", [h.leases])?;
     conn.execute("DELETE FROM activity WHERE at < ?1", [h.activity])?;
+    conn.execute("DELETE FROM branch_pulls WHERE at < ?1", [h.activity])?;
     Ok(())
 }
 
@@ -154,6 +156,52 @@ fn mark_branch_merged(conn: &Connection, repo: &str, branch: &str) -> rusqlite::
         "UPDATE claims SET state = 'merged' WHERE repo = ?1 AND branch = ?2 AND state = 'claimed'",
         params![repo, branch],
     )
+}
+
+fn note_branch_pull(
+    conn: &Connection,
+    project: &str,
+    branch: &str,
+    open: bool,
+    at: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO branch_pulls (project, branch, open, green, at) VALUES (?1, ?2, ?3, 0, ?4)
+         ON CONFLICT (project, branch) DO UPDATE SET open = ?3, at = ?4",
+        params![project, branch, open, at],
+    )?;
+    Ok(())
+}
+
+fn note_branch_checks(
+    conn: &Connection,
+    project: &str,
+    branch: &str,
+    green: bool,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE branch_pulls SET green = ?3 WHERE project = ?1 AND branch = ?2",
+        params![project, branch, green],
+    )?;
+    Ok(())
+}
+
+fn branch_pull(
+    conn: &Connection,
+    project: &str,
+    branch: &str,
+) -> rusqlite::Result<Option<BranchPull>> {
+    conn.query_row(
+        "SELECT open, green FROM branch_pulls WHERE project = ?1 AND branch = ?2",
+        params![project, branch],
+        |r| {
+            Ok(BranchPull {
+                open: r.get(0)?,
+                green: r.get(1)?,
+            })
+        },
+    )
+    .optional()
 }
 
 fn red_workflows(conn: &Connection, repo: &str) -> rusqlite::Result<Vec<String>> {
@@ -330,6 +378,15 @@ impl<T: OnConn> ForgeStore for T {
     }
     fn mark_branch_merged(&self, repo: &str, branch: &str) -> Result<usize> {
         self.on(|c| mark_branch_merged(c, repo, branch))
+    }
+    fn note_branch_pull(&self, project: &str, branch: &str, open: bool, at: i64) -> Result<()> {
+        self.on(|c| note_branch_pull(c, project, branch, open, at))
+    }
+    fn note_branch_checks(&self, project: &str, branch: &str, green: bool) -> Result<()> {
+        self.on(|c| note_branch_checks(c, project, branch, green))
+    }
+    fn branch_pull(&self, project: &str, branch: &str) -> Result<Option<BranchPull>> {
+        self.on(|c| branch_pull(c, project, branch))
     }
     fn red_workflows(&self, repo: &str) -> Result<Vec<String>> {
         self.on(|c| red_workflows(c, repo))

@@ -260,3 +260,74 @@ fn a_session_that_left_with_a_message_waiting_is_not_resumed_for_it() {
     s.leave(&dev(), &author, T0 + 800).unwrap();
     assert!(s.claim_wakes(&host(), T0 + 810).unwrap().is_empty());
 }
+
+fn pull_event(open: bool) -> crate::forge::ForgeEvent {
+    crate::forge::ForgeEvent::Pull(crate::forge::PullState {
+        repo: "acme/demo".into(),
+        branch: BRANCH.into(),
+        open,
+    })
+}
+
+fn run_event(passed: bool) -> crate::forge::ForgeEvent {
+    crate::forge::ForgeEvent::Run(crate::forge::Run {
+        repo: "acme/demo".into(),
+        branch: BRANCH.into(),
+        default_branch: "main".into(),
+        outcome: if passed {
+            crate::forge::RunOutcome::Passed
+        } else {
+            crate::forge::RunOutcome::Failed
+        },
+        workflow: "ci".into(),
+        title: None,
+        url: "https://forge.example/run/1".into(),
+    })
+}
+
+/// A branch whose session left, with the host of its machine up; the route of a notice.
+fn route_after(events: &[crate::forge::ForgeEvent]) -> Option<BranchRoute> {
+    let s = store();
+    let steward = register(&s, &bot(), "steward", None, None);
+    let author = register(&s, &dev(), "dev", Some(BRANCH), Some("sid-login"));
+    let left = T0 + 60;
+    s.leave(&dev(), &author, left).unwrap();
+    s.host_is_up("host-a", left + 100);
+    for (i, e) in events.iter().enumerate() {
+        s.forge_event(&format!("d{i}"), Some(e), left + 10).unwrap();
+    }
+    s.send(
+        &bot(),
+        steward_notice(&steward, "checks-red", HEAD),
+        left + 100,
+    )
+    .unwrap()
+    .route
+}
+
+#[test]
+fn the_claim_ends_when_its_pull_request_is_merged_or_closed() {
+    use crate::forge::{ForgeEvent, Merged};
+    let merged = ForgeEvent::Merged(Merged {
+        repo: "acme/demo".into(),
+        number: Some(7),
+        branch: Some(BRANCH.into()),
+    });
+    assert_eq!(route_after(&[pull_event(true)]), Some(BranchRoute::Dormant));
+    assert_eq!(
+        route_after(&[pull_event(true), merged]),
+        Some(BranchRoute::Owner)
+    );
+    assert_eq!(
+        route_after(&[pull_event(true), pull_event(false)]),
+        Some(BranchRoute::Owner)
+    );
+}
+
+#[test]
+fn a_green_pull_request_has_no_claim_and_a_red_one_keeps_it() {
+    let red = [pull_event(true), run_event(false)];
+    assert_eq!(route_after(&red), Some(BranchRoute::Dormant));
+    let green = [pull_event(true), run_event(false), run_event(true)];
+    assert_eq!(route_after(&green), Some(BranchRoute::Owner));
+}

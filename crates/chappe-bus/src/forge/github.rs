@@ -105,4 +105,31 @@ mod tests {
         );
         assert_eq!(GitHub.parse("star", &payload), None);
     }
+
+    #[test]
+    fn a_pull_request_that_is_open_or_closed_without_a_merge_says_so() {
+        let payload = |action: &str, state: &str| {
+            json!({
+                "action": action,
+                "pull_request": {"number": 3, "state": state, "merged": false,
+                                 "head": {"ref": "feat/login"}},
+                "repository": {"full_name": "acme/demo"},
+            })
+        };
+        let pull = |open| {
+            Some(ForgeEvent::Pull(crate::forge::PullState {
+                repo: "acme/demo".into(),
+                branch: "feat/login".into(),
+                open,
+            }))
+        };
+        assert_eq!(
+            GitHub.parse("pull_request", &payload("reopened", "open")),
+            pull(true)
+        );
+        assert_eq!(
+            GitHub.parse("pull_request", &payload("edited", "closed")),
+            pull(false)
+        );
+    }
 }

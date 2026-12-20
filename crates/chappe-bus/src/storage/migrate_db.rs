@@ -98,6 +98,7 @@ pub(crate) const TABLES: &[Table] = &[
         "message_id", "agent", "pull", "head", "reason", "project", "topic", "sender", "text",
         "at", "taken_by", "taken_at", "fell_back_at",
     ]),
+    table("branch_pulls", &["project", "branch", "open", "green", "at"]),
 ];
 
 /// What was found before (and, for the rows, after) the target's migrations ran.
