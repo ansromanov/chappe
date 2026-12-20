@@ -605,6 +605,17 @@ macro_rules! message_over_state {
                 Ok(self.with(|st| send::session_messages(st, handle, limit)))
             }
 
+            fn sent_ask(&self, handle: &str, id: i64) -> Result<Option<Message>> {
+                Ok(self.with(|st| {
+                    st.messages
+                        .get(&id)
+                        .filter(|message| {
+                            message.sender == handle && message.kind == crate::message::Kind::Ask
+                        })
+                        .map(|message| page_message(st, message))
+                }))
+            }
+
             fn thread_root(&self, id: i64) -> Result<Option<i64>> {
                 Ok(self.with(|st| send::thread_root(st, id)))
             }

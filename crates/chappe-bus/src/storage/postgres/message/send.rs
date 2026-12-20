@@ -275,6 +275,17 @@ pub(super) fn session_messages(c: &mut Client, handle: &str, limit: usize) -> Re
     )
 }
 
+pub(super) fn sent_ask(c: &mut Client, handle: &str, id: i64) -> Result<Option<Message>> {
+    Ok(messages_where(
+        c,
+        "sender = $1 AND id = $2 AND kind = 'ask'",
+        &[&handle, &id],
+        1,
+    )?
+    .into_iter()
+    .next())
+}
+
 pub(super) fn thread_root(c: &mut Client, id: i64) -> Result<Option<i64>> {
     c.query_opt(
         "SELECT COALESCE(reply_to, id) FROM messages WHERE id = $1",

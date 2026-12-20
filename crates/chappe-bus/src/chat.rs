@@ -300,6 +300,11 @@ impl Store {
         self.messages().recent_messages(project, topic, limit)
     }
 
+    /// Ask `id` sent by `handle`, if it is still stored.
+    pub fn sent_ask(&self, handle: &str, id: i64) -> Result<Option<Message>> {
+        self.messages().sent_ask(handle, id)
+    }
+
     /// An owner's announcement in the general topic, for tests of other modules.
     #[cfg(test)]
     pub(crate) fn post_for_test(&self, project: &str, text: &str) {

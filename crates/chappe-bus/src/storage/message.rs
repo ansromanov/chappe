@@ -286,6 +286,8 @@ pub trait MessageStore {
     /// The last `limit` messages the session wrote, anywhere, and the owner's to it, oldest
     /// first.
     fn session_messages(&self, handle: &str, limit: usize) -> Result<Vec<Message>>;
+    /// Ask `id` sent by `handle`, if it is still stored.
+    fn sent_ask(&self, handle: &str, id: i64) -> Result<Option<Message>>;
     /// The first message of the thread that holds message `id`.
     fn thread_root(&self, id: i64) -> Result<Option<i64>>;
     /// The state of the thread that starts with `root`.
@@ -336,6 +338,7 @@ pub(crate) const METHODS: &[&str] = &[
     "rejection_counts",
     "dm_messages",
     "session_messages",
+    "sent_ask",
     "thread_root",
     "thread_state",
     "thread_messages",
