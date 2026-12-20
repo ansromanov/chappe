@@ -33,7 +33,7 @@ fn prune_rows(
                 EXISTS (SELECT 1 FROM messages x
                         WHERE (x.answers = m.id OR x.reply_to = m.id)
                           AND x.id NOT IN (SELECT id FROM b)),
-                m.answers, m.reply_to
+                m.answers, m.reply_to, m.id NOT IN (SELECT id FROM top)
          FROM messages m WHERE m.id IN (SELECT id FROM b) ORDER BY m.id",
     )?;
     stmt.query_map(params![before, now, below, limit as i64], |r| {
@@ -44,6 +44,7 @@ fn prune_rows(
             pinned: r.get(3)?,
             answers: r.get(4)?,
             reply_to: r.get(5)?,
+            pulled: r.get(6)?,
         })
     })?
     .collect()

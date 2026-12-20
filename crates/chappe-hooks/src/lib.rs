@@ -623,6 +623,10 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                 Some("topic") => match serde_json::from_str::<TopicRow>(&body) {
                     Ok(t) => {
                         let _ = writeln!(out, "created #{} in {}", t.name, t.project);
+                        let _ = writeln!(
+                            out,
+                            "It is listed by `chappe topics` after its first message; `chappe topics --all` lists it now."
+                        );
                     }
                     Err(_) => return unexpected(err),
                 },

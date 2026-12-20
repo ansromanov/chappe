@@ -29,6 +29,9 @@ pub struct PruneRow {
     pub answers: Option<i64>,
     /// The first message of the thread this message replies to.
     pub reply_to: Option<i64>,
+    /// Not one of the batch's own messages: the ask of an answer in it, pulled along so the pair
+    /// stays together. The next batch starts below the batch's own messages, not below this one.
+    pub pulled: bool,
 }
 
 /// The ids of the rows to delete, highest first (an answer or a reply goes before the message
@@ -107,12 +110,16 @@ impl Store {
         loop {
             let step = self.atomic_write(|tx| {
                 let rows = tx.prune_rows(cutoff, now, below, batch)?;
-                let Some(lowest) = rows.iter().map(|r| r.id).min() else {
+                let Some(lowest) = rows.iter().filter(|r| !r.pulled).map(|r| r.id).min() else {
                     return Ok(None);
                 };
                 let ids = expired(&rows, cutoff);
                 let deleted = tx.prune_messages(&ids, now)?;
-                Ok(Some((lowest, deleted, rows.len() - ids.len())))
+                let kept = rows
+                    .iter()
+                    .filter(|r| !r.pulled && !ids.contains(&r.id))
+                    .count();
+                Ok(Some((lowest, deleted, kept)))
             })?;
             let Some((lowest, deleted, kept)) = step else {
                 return Ok(total);

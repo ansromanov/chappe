@@ -19,6 +19,7 @@ fn prune_rows(st: &State, before: i64, now: i64, below: i64, limit: usize) -> Ve
         .collect();
     ids.sort_unstable_by(|a, b| b.cmp(a));
     ids.truncate(limit);
+    let top = ids.clone();
     // The asks that the answers in the batch answer come along, so a pair stays together.
     let asks: Vec<i64> = ids
         .iter()
@@ -52,6 +53,7 @@ fn prune_rows(st: &State, before: i64, now: i64, below: i64, limit: usize) -> Ve
                 }),
                 answers: m.answers,
                 reply_to: m.reply_to,
+                pulled: !top.contains(&m.id),
             }
         })
         .collect()

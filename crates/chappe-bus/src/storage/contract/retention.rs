@@ -205,7 +205,7 @@ contract_tests! {
         post(m, Kind::Notice, T0 + 100, |r| r.reply_to = Some(open));
         let mut rows = s.retention().prune_rows(T0 + 50, T0 + 60, i64::MAX, 10_000).unwrap();
         rows.sort_by_key(|r| r.id);
-        let row = |id, created_at, open, pinned, answers| PruneRow { id, created_at, open, pinned, answers, reply_to: None };
+        let row = |id, created_at, open, pinned, answers| PruneRow { id, created_at, open, pinned, answers, reply_to: None, pulled: false };
         assert_eq!(
             rows,
             [
@@ -217,6 +217,10 @@ contract_tests! {
         );
         let rows = s.retention().prune_rows(T0 + 50, T0 + 20_000, i64::MAX, 10_000).unwrap();
         assert!(rows.iter().all(|r| !r.open), "its time ran out");
+        // A batch of one: the newest message, and the ask its answer answers, marked as pulled in.
+        let one = s.retention().prune_rows(T0 + 50, T0 + 60, i64::MAX, 1).unwrap();
+        let flags: Vec<(i64, bool)> = one.iter().map(|r| (r.id, r.pulled)).collect();
+        assert_eq!(flags, [(answered, true), (answer, false)]);
     }
 }
 

@@ -302,7 +302,10 @@ fn agents_make_topics_for_parts_of_the_system_and_the_owner_sees_them() {
         &format!("topic create audio-driver --about driver --handle {handle}"),
     );
     assert_eq!(made.code, 0, "{}", made.err);
-    assert_eq!(made.out, "created #audio-driver in demo\n");
+    assert_eq!(
+        made.out,
+        "created #audio-driver in demo\nIt is listed by `chappe topics` after its first message; `chappe topics --all` lists it now.\n"
+    );
 
     // Visible to another machine, in the sidebar and as a page of its own.
     assert!(

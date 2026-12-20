@@ -10,6 +10,7 @@ fn row(id: i64, created_at: i64) -> PruneRow {
         pinned: false,
         answers: None,
         reply_to: None,
+        pulled: false,
     }
 }
 
@@ -270,6 +271,38 @@ mod batches {
             ),
             m,
         )
+    }
+
+    #[test]
+    fn a_pulled_in_ask_does_not_move_the_cursor_past_older_messages() {
+        let s = Store::open_in_memory().unwrap();
+        s.ensure_projects(&["all".into(), "demo".into()]).unwrap();
+        s.atomic(|tx| {
+            let mut ask = NewRecord::plain("demo", GENERAL, "a-1", Kind::Ask, "x", T0);
+            ask.reply_by = Some(T0 + 1);
+            let ask = tx.add_message(&ask)?;
+            for i in 1..8 {
+                tx.add_message(&NewRecord::plain(
+                    "demo",
+                    GENERAL,
+                    "forge",
+                    Kind::Notice,
+                    "x",
+                    T0 + i,
+                ))?;
+            }
+            let mut answer = NewRecord::plain("demo", GENERAL, "b-1", Kind::Answer, "x", T0 + 9);
+            answer.answers = Some(ask);
+            tx.add_message(&answer)?;
+            Ok(())
+        })
+        .unwrap();
+        let done = s.prune_before(T0 + 1_000, T0 + 500, 3).unwrap();
+        assert_eq!(done.deleted, 9, "{done:?}");
+        let left = s
+            .atomic(|tx| tx.prune_rows(i64::MAX, T0 + 1_000, i64::MAX, 100))
+            .unwrap();
+        assert!(left.is_empty(), "{left:?}");
     }
 
     #[test]

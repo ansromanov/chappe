@@ -34,7 +34,7 @@ fn prune_rows(
                 EXISTS (SELECT 1 FROM messages x
                         WHERE (x.answers = m.id OR x.reply_to = m.id)
                           AND x.id NOT IN (SELECT id FROM b)),
-                m.answers, m.reply_to
+                m.answers, m.reply_to, m.id NOT IN (SELECT id FROM top)
          FROM messages m WHERE m.id IN (SELECT id FROM b) ORDER BY m.id",
         &[&before, &now, &below, &limit],
     )?
@@ -47,6 +47,7 @@ fn prune_rows(
             pinned: r.try_get(3)?,
             answers: r.try_get(4)?,
             reply_to: r.try_get(5)?,
+            pulled: r.try_get(6)?,
         })
     })
     .collect()
