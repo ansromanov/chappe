@@ -79,9 +79,21 @@ fn without_a_project_the_placement_error_says_why() {
 struct FakeChild {
     polls: usize,
     code: i32,
+    /// Where the command is at each beat, in order; the last one repeats.
+    places: Vec<Option<Place>>,
+    asked: std::cell::Cell<usize>,
 }
 
 impl Child for FakeChild {
+    fn place(&self) -> Option<Place> {
+        let i = self.asked.get();
+        self.asked.set(i + 1);
+        self.places
+            .get(i.min(self.places.len().saturating_sub(1)))
+            .cloned()
+            .flatten()
+    }
+
     fn poll(&mut self, _wait: Duration) -> Result<Option<i32>, String> {
         if self.polls == 0 {
             return Ok(Some(self.code));
@@ -97,6 +109,8 @@ struct FakeLauncher {
     polls: usize,
     code: i32,
     fail: bool,
+    /// Where the command is at each beat, see [`FakeChild::place`].
+    places: Vec<Option<Place>>,
 }
 
 impl Launcher for FakeLauncher {
@@ -110,6 +124,8 @@ impl Launcher for FakeLauncher {
         Ok(Box::new(FakeChild {
             polls: self.polls,
             code: self.code,
+            places: self.places.clone(),
+            asked: Default::default(),
         }))
     }
 }
@@ -311,4 +327,72 @@ fn the_real_launcher_passes_the_exit_code_and_the_handle_through() {
     assert_eq!(code, Some(5));
     let missing = launcher.spawn(&["chappe-no-such-command".to_string()], None);
     assert!(missing.is_err());
+}
+
+#[test]
+fn a_branch_the_command_switched_to_goes_with_the_next_beat_once() {
+    let fake = Arc::new(
+        FakeHttp::default()
+            .answer(200, r#"{"handle":"dev-1a2b"}"#)
+            .answer(200, "")
+            .answer(200, "")
+            .answer(200, "")
+            .answer(204, ""),
+    );
+    // Three beats: still on feat/x (unknown place), then on fix/y twice.
+    let launcher = FakeLauncher {
+        polls: 3,
+        places: vec![
+            None,
+            place("/work/demo", Some("fix/y")),
+            place("/work/demo", Some("fix/y")),
+        ],
+        ..FakeLauncher::default()
+    };
+    let mut err = Vec::new();
+    supervise(
+        Ok(&client(&fake)),
+        &the_plan(),
+        &run_args(&["codex"]),
+        &env(),
+        &launcher,
+        &mut err,
+    );
+    let sent = fake.sent();
+    let bodies: Vec<Option<serde_json::Value>> = sent[1..4]
+        .iter()
+        .map(|r| r.body.as_deref().map(|b| serde_json::from_str(b).unwrap()))
+        .collect();
+    // Unknown: an empty beat; switched: the place; the same again: an empty beat.
+    assert_eq!(
+        bodies,
+        vec![
+            None,
+            Some(serde_json::json!({"worktree": "/work/demo", "branch": "fix/y"})),
+            None
+        ]
+    );
+}
+
+#[test]
+fn a_command_whose_place_is_unknown_only_beats() {
+    let fake = Arc::new(
+        FakeHttp::default()
+            .answer(200, r#"{"handle":"dev-1a2b"}"#)
+            .answer(200, "")
+            .answer(204, ""),
+    );
+    let launcher = FakeLauncher {
+        polls: 1,
+        ..FakeLauncher::default()
+    };
+    supervise(
+        Ok(&client(&fake)),
+        &the_plan(),
+        &run_args(&["codex"]),
+        &env(),
+        &launcher,
+        &mut Vec::new(),
+    );
+    assert_eq!(fake.sent()[1].body, None);
 }

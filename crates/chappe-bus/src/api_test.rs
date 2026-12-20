@@ -112,6 +112,41 @@ async fn beat_and_leave_belong_to_the_registering_machine() {
 }
 
 #[tokio::test]
+async fn a_beat_may_carry_the_place_the_session_moved_to() {
+    let (app, _) = app();
+    let h = register(
+        &app,
+        TOKEN,
+        r#"{"roles":["dev"],"project":"demo","branch":"feat/old"}"#,
+    )
+    .await;
+    let beat = format!("/v1/sessions/{h}/beat");
+    let body = r#"{"worktree":"/work/demo","branch":"fix/new-229"}"#;
+    assert_eq!(
+        call(&app, api("POST", &beat, Some(TOKEN), Some(body)))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let who = call(
+        &app,
+        api("GET", "/v1/sessions?branch=fix/new-229", Some(TOKEN), None),
+    )
+    .await
+    .2;
+    assert!(who.contains(&h), "{who}");
+    // An empty beat leaves the place as it is.
+    call(&app, api("POST", &beat, Some(TOKEN), None)).await;
+    let who = call(
+        &app,
+        api("GET", "/v1/sessions?branch=fix/new-229", Some(TOKEN), None),
+    )
+    .await
+    .2;
+    assert!(who.contains(&h), "{who}");
+}
+
+#[tokio::test]
 async fn bad_registrations_are_refused_with_a_json_reason() {
     let (app, state) = app();
     for (body, reason) in [

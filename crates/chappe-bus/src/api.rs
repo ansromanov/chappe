@@ -284,14 +284,36 @@ struct StateView {
     state: &'static str,
 }
 
+/// Where a wrapped session (`chappe run`) is now; a beat may carry it, as an inbox call does.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BeatPlace {
+    worktree: Option<String>,
+    branch: Option<String>,
+}
+
 async fn beat_session(
     State(state): State<Shared>,
     Authenticated(agent): Authenticated,
     Path(handle): Path<String>,
+    place: Option<Json<BeatPlace>>,
 ) -> Result<Json<StateView>, ApiError> {
     let before = state.store.beat(&agent, &handle, now())?;
     if before != SessionState::Active {
         state.notify("board".into());
+    }
+    if let Some(Json(place)) = place {
+        // A place the service cannot take must not cost the session its beat.
+        match state.store.set_place(
+            &agent,
+            &handle,
+            place.worktree.as_deref(),
+            place.branch.as_deref(),
+        ) {
+            Ok(true) => state.notify("board".into()),
+            Ok(false) | Err(SessionError::Invalid(_)) => {}
+            Err(e) => return Err(e.into()),
+        }
     }
     Ok(Json(StateView {
         state: SessionState::Active.as_str(),

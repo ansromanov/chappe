@@ -146,10 +146,35 @@ pub(super) struct RouteFacts {
     /// For a steward's notice to a branch nobody works on that may be offered to developers
     /// ([`super::steward::offer::offered_to_developers`]): the live developers of its project.
     pub(super) developers: Vec<Session>,
+    /// For a notice to a branch nobody works on: the live sessions of its project that work on
+    /// the issue the branch names ([`branch_issue`]).
+    pub(super) issue_sessions: Vec<Session>,
+    /// For a notice to a branch nobody works on: the live coordinators of its project.
+    pub(super) coordinators: Vec<Session>,
     /// The session of a handle address, or the asker of the ask an answer is for.
     pub(super) session: Option<Session>,
     /// The ask an answer is for.
     pub(super) ask: Option<AskRecord>,
+}
+
+/// The role a notice falls back to when nobody on the branch, its issue or among the developers
+/// can take it.
+const COORDINATOR: &str = "coordinator";
+
+/// The issue a branch names: its last number of up to nine digits, set off by `/`, `-`, `_` or `.`
+/// (`fix/handover-live-gate-229` and `feat/229-handover` are both issue 229).
+pub(super) fn branch_issue(branch: &str) -> Option<String> {
+    branch
+        .rsplit(['/', '-', '_', '.'])
+        .find(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+        .filter(|n| n.len() <= 9)
+        .map(|n| n.trim_start_matches('0').to_string())
+        .filter(|n| !n.is_empty())
+}
+
+/// An issue as a session registered it (`229`, `#229`), without the mark.
+fn issue_number(issue: &str) -> &str {
+    issue.trim().trim_start_matches('#').trim_start_matches('0')
 }
 
 /// Live sessions matching `filter`, active first, then by latest signal.
@@ -199,13 +224,29 @@ pub(super) fn route_facts(
                 .as_ref()
                 .is_some_and(|k| super::steward::offer::offered_to_developers(k.reason));
             facts.dormant = crate::dormant::claim_on(tx, project, branch, now)?;
-            if offered && me.steward && facts.sessions.is_empty() {
-                let filter = Filter {
+            if facts.sessions.is_empty() {
+                let project_filter = Filter {
                     project: Some(project),
-                    role: Some("dev"),
                     ..Filter::default()
                 };
-                facts.developers = live(tx, filter, now)?;
+                if let Some(issue) = branch_issue(branch) {
+                    facts.issue_sessions = live(tx, project_filter, now)?
+                        .into_iter()
+                        .filter(|s| s.issue.as_deref().map(issue_number) == Some(issue.as_str()))
+                        .collect();
+                }
+                if offered && me.steward {
+                    let filter = Filter {
+                        role: Some("dev"),
+                        ..project_filter
+                    };
+                    facts.developers = live(tx, filter, now)?;
+                }
+                let filter = Filter {
+                    role: Some(COORDINATOR),
+                    ..project_filter
+                };
+                facts.coordinators = live(tx, filter, now)?;
             }
         }
         Address::Role(role) => {
@@ -292,10 +333,34 @@ pub(super) fn decide_route(
             there.truncate(1);
             let address = format!("branch:{project}/{branch}");
             let claim = facts.dormant.iter().find(|s| s.handle != me.handle);
+            let issue = branch_issue(branch);
+            let mut same_issue: Vec<Session> = facts
+                .issue_sessions
+                .iter()
+                .filter(|s| s.handle != me.handle)
+                .cloned()
+                .collect();
+            same_issue.truncate(1);
+            let mut coordinator: Vec<Session> = facts
+                .coordinators
+                .iter()
+                .filter(|s| s.handle != me.handle)
+                .cloned()
+                .collect();
+            coordinator.sort_by_key(|s| (Reverse(s.last_seen), s.handle.clone()));
+            coordinator.truncate(1);
             Ok(match there.first() {
                 Some(_) => Route {
                     branch_route: Some(BranchRoute::Session),
                     ..to_sessions(address, there)
+                },
+                None if !same_issue.is_empty() => Route {
+                    branch_route: Some(BranchRoute::Issue),
+                    note: Some(same_issue_note(
+                        &address,
+                        issue.as_deref().unwrap_or_default(),
+                    )),
+                    ..to_sessions(address, same_issue)
                 },
                 None if claim.is_some() => Route {
                     branch_route: Some(BranchRoute::Dormant),
@@ -314,6 +379,14 @@ pub(super) fn decide_route(
                             branch_route: Some(BranchRoute::Developers),
                             note: Some(offer::developers_note(key, project, &address)),
                             ..to_sessions(address, developers)
+                        },
+                        _ if !coordinator.is_empty() => Route {
+                            branch_route: Some(BranchRoute::Coordinator),
+                            note: Some(format!(
+                                "{}; sent to the coordinator",
+                                nobody_works_on(&address)
+                            )),
+                            ..to_sessions(address, coordinator)
                         },
                         _ => Route {
                             branch_route: Some(BranchRoute::Owner),
@@ -382,6 +455,11 @@ pub(super) fn to_owner_instead(r: Route) -> Route {
 /// The line the owner gets with a notice meant for `address` (`branch:<project>/<branch>`).
 pub(super) fn nobody_works_on(address: &str) -> String {
     format!("Meant for: {address}, where nobody works now")
+}
+
+/// The line a session of the same issue gets with a notice meant for `address`.
+fn same_issue_note(address: &str, issue: &str) -> String {
+    format!("Meant for: {address}, where nobody works now; you work on the same issue {issue}")
 }
 
 /// A project of a branch address that does not exist is refused, so that a typo does not

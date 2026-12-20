@@ -59,6 +59,17 @@ pub(crate) fn plan(
 pub(crate) trait Child {
     /// Waits up to `wait` for the command to end: its exit code, or `None` if it still runs.
     fn poll(&mut self, wait: Duration) -> Result<Option<i32>, String>;
+    /// The worktree and branch the command works in now, when that can be told.
+    fn place(&self) -> Option<Place>;
+}
+
+/// The body of a beat that tells the service where the command works now, so that a branch
+/// the command switched to is found by a notice addressed to it.
+#[derive(Serialize)]
+struct BeatPlace<'a> {
+    worktree: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    branch: Option<&'a str>,
 }
 
 /// Starts the command with the handle in its environment, on this terminal.
@@ -87,7 +98,11 @@ pub(crate) fn supervise(
         }
     };
     let client = client.ok().filter(|_| handle.is_some());
-    finish(launcher, run, client, handle.as_deref(), err)
+    let sent = Place {
+        worktree: plan.worktree.clone().unwrap_or_default(),
+        branch: plan.branch.clone(),
+    };
+    finish(launcher, run, client, handle.as_deref(), sent, err)
 }
 
 fn finish(
@@ -95,6 +110,7 @@ fn finish(
     run: &Run,
     client: Option<&Client>,
     handle: Option<&str>,
+    mut sent: Place,
     err: &mut dyn Write,
 ) -> i32 {
     let code = match launcher.spawn(&run.command, handle) {
@@ -104,7 +120,22 @@ fn finish(
                 Ok(None) => {
                     if let (Some(c), Some(h)) = (client, handle) {
                         // A missed beat is nothing: the next one comes in a minute.
-                        let _ = c.post_empty(&format!("/v1/sessions/{h}/beat"));
+                        let path = format!("/v1/sessions/{h}/beat");
+                        match child.place().filter(|now| *now != sent) {
+                            Some(now) => {
+                                let body = BeatPlace {
+                                    worktree: &now.worktree,
+                                    branch: now.branch.as_deref(),
+                                };
+                                // Sent again at the next beat if this one is lost.
+                                if matches!(c.post_json(&path, &body), Reply::Ok(_)) {
+                                    sent = now;
+                                }
+                            }
+                            None => {
+                                let _ = c.post_empty(&path);
+                            }
+                        }
                     }
                 }
                 Err(why) => {
@@ -173,7 +204,7 @@ pub(crate) fn run(run: &Run, env: &Env, err: &mut dyn Write) -> i32 {
                 err,
                 "chappe: not on the bus ({why}); running the command anyway"
             );
-            finish(&launcher, run, None, None, err)
+            finish(&launcher, run, None, None, Place::default(), err)
         }
     }
 }
@@ -230,6 +261,16 @@ struct RealChild {
 }
 
 impl Child for RealChild {
+    fn place(&self) -> Option<Place> {
+        // The command's own directory where the system tells it, else the one it started in.
+        #[cfg(target_os = "linux")]
+        let own = std::fs::read_link(format!("/proc/{}/cwd", self.child.id())).ok();
+        #[cfg(not(target_os = "linux"))]
+        let own = None;
+        let dir = own.or_else(|| std::env::current_dir().ok())?;
+        git_place(dir.to_str()?)
+    }
+
     fn poll(&mut self, wait: Duration) -> Result<Option<i32>, String> {
         let deadline = std::time::Instant::now() + wait;
         loop {

@@ -39,7 +39,8 @@ pub(super) struct SentView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     similar: Vec<SimilarView>,
     /// For a message to `branch:<project>/<branch>`: `session` (it reached the
-    /// sessions on the branch), `owner` (nobody works there now) or, for a steward's notice,
+    /// sessions on the branch), `issue` (a session of the project on the issue the branch
+    /// names), `coordinator`, `owner` (nobody could take it) or, for a steward's notice,
     /// `developers` (offered to the project's developers).
     #[serde(skip_serializing_if = "Option::is_none")]
     route: Option<&'static str>,
