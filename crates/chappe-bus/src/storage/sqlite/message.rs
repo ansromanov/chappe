@@ -267,15 +267,17 @@ fn queue_message(conn: &Connection, id: i64, handles: &[String]) -> rusqlite::Re
 fn queue_role_messages(
     conn: &Connection,
     handle: &str,
+    project: Option<&str>,
     role: &str,
     now: i64,
 ) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR IGNORE INTO deliveries (message_id, handle, state)
          SELECT m.id, ?1, 'queued' FROM messages m
-         WHERE m.target = ?2 AND m.created_at >= ?3
+         WHERE m.target = ?2 AND m.created_at >= ?3 AND m.sender <> ?1
+           AND (?4 IS NULL OR m.project = ?4)
            AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id)",
-        params![handle, format!("@{role}"), now - QUEUE_TTL],
+        params![handle, format!("@{role}"), now - QUEUE_TTL, project],
     )?;
     Ok(())
 }
@@ -531,8 +533,14 @@ impl<T: OnConn> MessageStore for T {
     fn queue_message(&self, id: i64, handles: &[String]) -> Result<()> {
         self.in_tx(|c| queue_message(c, id, handles))
     }
-    fn queue_role_messages(&self, handle: &str, role: &str, now: i64) -> Result<()> {
-        self.in_tx(|c| queue_role_messages(c, handle, role, now))
+    fn queue_role_messages(
+        &self,
+        handle: &str,
+        project: Option<&str>,
+        role: &str,
+        now: i64,
+    ) -> Result<()> {
+        self.in_tx(|c| queue_role_messages(c, handle, project, role, now))
     }
     fn delivery_handles(&self, id: i64) -> Result<Vec<String>> {
         self.on(|c| delivery_handles(c, id))

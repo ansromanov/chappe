@@ -62,6 +62,9 @@ pub(super) fn sent_report(row: &SentRow, kind: &str) -> String {
             Some("developers") => {
                 "Nobody works on that branch now: offered to the project's developers; the first to run `chappe take` owns it.\n"
             }
+            Some("queued") => {
+                "Nobody holds that role now (or the session ended): queued for the next session that registers with it, up to a day.\n"
+            }
             _ => "",
         };
         return format!(

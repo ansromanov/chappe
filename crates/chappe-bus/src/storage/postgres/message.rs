@@ -321,14 +321,21 @@ fn queue_message(c: &mut Client, id: i64, handles: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn queue_role_messages(c: &mut Client, handle: &str, role: &str, now: i64) -> Result<()> {
+fn queue_role_messages(
+    c: &mut Client,
+    handle: &str,
+    project: Option<&str>,
+    role: &str,
+    now: i64,
+) -> Result<()> {
     c.execute(
         "INSERT INTO deliveries (message_id, handle, state)
          SELECT m.id, $1, 'queued' FROM messages m
-         WHERE m.target = $2 AND m.created_at >= $3
+         WHERE m.target = $2 AND m.created_at >= $3 AND m.sender <> $1
+           AND ($4::text IS NULL OR m.project = $4)
            AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id)
          ON CONFLICT DO NOTHING",
-        &[&handle, &format!("@{role}"), &(now - QUEUE_TTL)],
+        &[&handle, &format!("@{role}"), &(now - QUEUE_TTL), &project],
     )?;
     Ok(())
 }
@@ -602,9 +609,18 @@ on_both! {
             let handles = handles.to_vec();
             self.in_tx(move |c| queue_message(c, id, &handles))
         }
-        fn queue_role_messages(&self, handle: &str, role: &str, now: i64) -> Result<()> {
+        fn queue_role_messages(
+            &self,
+            handle: &str,
+            project: Option<&str>,
+            role: &str,
+            now: i64,
+        ) -> Result<()> {
             let (handle, role) = (handle.to_owned(), role.to_owned());
-            self.in_tx(move |c| queue_role_messages(c, &handle, &role, now))
+            let project = project.map(str::to_owned);
+            self.in_tx(move |c| {
+                queue_role_messages(c, &handle, project.as_deref(), &role, now)
+            })
         }
         fn delivery_handles(&self, id: i64) -> Result<Vec<String>> {
             self.on(move |c| delivery_handles(c, id))

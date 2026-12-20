@@ -443,7 +443,13 @@ macro_rules! message_over_state {
                 Ok(())
             }
 
-            fn queue_role_messages(&self, handle: &str, role: &str, now: i64) -> Result<()> {
+            fn queue_role_messages(
+                &self,
+                handle: &str,
+                project: Option<&str>,
+                role: &str,
+                now: i64,
+            ) -> Result<()> {
                 self.with(|st| {
                     let target = format!("@{role}");
                     let ids: Vec<i64> = st
@@ -452,6 +458,8 @@ macro_rules! message_over_state {
                         .filter(|m| {
                             m.target.as_deref() == Some(target.as_str())
                                 && m.created_at >= now - QUEUE_TTL
+                                && m.sender != handle
+                                && project.is_none_or(|p| m.project == p)
                                 && !st.deliveries.iter().any(|d| d.message_id == m.id)
                         })
                         .map(|m| m.id)

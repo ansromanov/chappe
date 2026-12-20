@@ -175,6 +175,8 @@ pub enum BranchRoute {
     Coordinator,
     /// No coordinator is live either: queued for the role `coordinator`, delivered to the next
     /// one that registers within [`QUEUE_TTL`]. Never the owner.
+    /// Also a message to a `@role` nobody holds, or to an ended session: queued for the next
+    /// session that registers with that role in the sender's project.
     Queued,
     /// The branch's session ended less than a day ago (a dormant claim, see `dormant.rs`): the
     /// message waits in its queue and the host of its machine is asked to resume it.

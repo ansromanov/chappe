@@ -133,7 +133,7 @@ through_atomic! {
     message_place(id: i64) -> Option<(String, String)>;
     recent_messages(project: &str, topic: &str, limit: usize) -> Vec<crate::chat::Message>;
     queue_message(id: i64, handles: &[String]) -> ();
-    queue_role_messages(handle: &str, role: &str, now: i64) -> ();
+    queue_role_messages(handle: &str, project: Option<&str>, role: &str, now: i64) -> ();
     delivery_handles(id: i64) -> Vec<String>;
     queued(handle: &str) -> Vec<QueuedMessage>;
     queued_on(machine: &str) -> Vec<(String, QueuedMessage)>;
@@ -364,14 +364,35 @@ contract_tests! {
             let other = to("@dev", now - 5);
             let given = to("@coordinator", now - 5);
             m.queue_message(given, &["video-1".to_string()]).unwrap();
-            m.queue_role_messages("audio-1", "coordinator", now).unwrap();
+            m.queue_role_messages("audio-1", None, "coordinator", now).unwrap();
             assert_eq!(m.delivery_handles(fresh).unwrap(), ["audio-1"]);
             assert_eq!(b.state_of(fresh, "audio-1"), "queued");
             assert!(m.delivery_handles(old).unwrap().is_empty(), "past the TTL");
             assert!(m.delivery_handles(other).unwrap().is_empty(), "another role");
             assert_eq!(m.delivery_handles(given).unwrap(), ["video-1"], "already given");
-            m.queue_role_messages("kernel-1", "coordinator", now).unwrap();
+            m.queue_role_messages("kernel-1", None, "coordinator", now).unwrap();
             assert_eq!(m.delivery_handles(fresh).unwrap(), ["audio-1"], "only the first holder");
+        });
+    }
+
+    queue_role_messages_keeps_to_the_project_and_to_other_senders => |s| {
+        s.queue_ways(queue, |_, m| {
+            let to = |project: &str, sender: &str, at: i64| {
+                m.add_message(&crate::storage::NewRecord {
+                    target: Some("@kernel"),
+                    ..crate::storage::NewRecord::plain(project, "general", sender, Kind::Notice, "n", at)
+                })
+                .unwrap()
+            };
+            m.ensure_project("q").unwrap();
+            let now = T0 + 5;
+            let here = to("p", "audio-1", now - 5);
+            let there = to("q", "audio-1", now - 5);
+            let own = to("p", "kernel-1", now - 5);
+            m.queue_role_messages("kernel-1", Some("p"), "kernel", now).unwrap();
+            assert_eq!(m.delivery_handles(here).unwrap(), ["kernel-1"]);
+            assert!(m.delivery_handles(there).unwrap().is_empty(), "another project");
+            assert!(m.delivery_handles(own).unwrap().is_empty(), "its own message");
         });
     }
 

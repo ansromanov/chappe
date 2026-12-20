@@ -394,8 +394,10 @@ impl Store {
             }
             // What waited for a role this session holds (a steward's notice nobody was live
             // to take) is queued for it now.
+            // A coordinator serves every project; any other role holds in its own.
             for role in &new.roles {
-                tx.queue_role_messages(&handle, role, now)?;
+                let project = (role != "coordinator").then_some(new.project.as_str());
+                tx.queue_role_messages(&handle, project, role, now)?;
             }
             tx.session(&handle)
         })?;

@@ -563,33 +563,134 @@ fn an_ask_can_name_a_session_instead_of_a_role() {
     );
 }
 
+/// The ask `id`, as the page reads it.
+fn ask_state(s: &Store, id: i64, now: i64) -> crate::chat::AskState {
+    s.recent_messages("demo", "general", 10)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.id == id)
+        .unwrap()
+        .ask
+        .unwrap()
+        .state(now)
+}
+
+fn texts(inbox: &Inbox) -> Vec<&str> {
+    inbox.messages.iter().map(|m| m.text.as_str()).collect()
+}
+
 #[test]
-fn nobody_holding_the_role_is_told_at_once_and_nothing_is_posted() {
+fn a_role_nobody_holds_queues_the_message_for_the_next_holder_not_the_owner() {
     let w = world();
-    let why = unavailable_text(w.s.send(&gm(), ask(&w.browser, "@kernel", "x"), T0 + 1));
-    assert!(why.contains("nobody is working on @kernel") && why.contains("nothing was posted"));
-    // A role is looked up in the sender's project.
+    let sent =
+        w.s.send(&gm(), notice(&w.browser, "@kernel", "one"), T0 + 1)
+            .unwrap();
+    assert_eq!(sent.route, Some(BranchRoute::Queued));
+    assert!(sent.receivers.is_empty());
+    w.s.send(&gm(), notice(&w.browser, "@kernel", "two"), T0 + 2)
+        .unwrap();
+    let rows = w.s.recent_messages("demo", "general", 10).unwrap();
+    assert!(rows.iter().all(|m| m.target.as_deref() == Some("@kernel")));
+    assert_eq!(queued(&w.s), 0, "nobody to queue it for yet");
+
+    // Not the owner's, not the other project's, not the sender's.
+    let other = session(&w.s, &mac(), &["kernel"], "core", T0 + 3);
     assert!(
-        unavailable_text(w.s.send(&gm(), ask(&w.browser, "@ci", "x"), T0 + 1)).contains("nobody")
+        w.s.inbox(&mac(), &other, T0 + 4)
+            .unwrap()
+            .messages
+            .is_empty()
     );
-    // Not the sender itself either.
+    let next = session(&w.s, &gm(), &["kernel"], "demo", T0 + 5);
+    let inbox = w.s.inbox(&gm(), &next, T0 + 6).unwrap();
+    assert_eq!(inbox.messages.len(), 2, "{inbox:?}");
+    assert!(inbox.messages[0].text.contains("one") && inbox.messages[1].text.contains("two"));
+    // Once: a later holder does not get it again.
+    let later = session(&w.s, &mac(), &["kernel"], "demo", T0 + 7);
     assert!(
-        unavailable_text(w.s.send(&gm(), ask(&w.browser, "@browser", "x"), T0 + 1))
-            .contains("nobody")
+        w.s.inbox(&mac(), &later, T0 + 8)
+            .unwrap()
+            .messages
+            .is_empty()
     );
+    assert_eq!(w.s.inbox(&gm(), &next, T0 + 400).unwrap().messages.len(), 0);
+}
+
+#[test]
+fn an_ask_to_an_empty_role_is_queued_and_not_delivered_when_its_time_runs_out() {
+    let w = world();
+    let sent =
+        w.s.send(&gm(), ask(&w.browser, "@kernel", "x"), T0 + 1)
+            .unwrap();
+    assert_eq!(sent.route, Some(BranchRoute::Queued));
+    let id = sent.id.unwrap();
+    assert_eq!(ask_state(&w.s, id, T0 + 5), crate::chat::AskState::Queued);
+    let late = T0 + 1 + 30 * 60 + 1;
     assert_eq!(
-        (stored(&w.s), queued(&w.s), rejections(&w.s)),
-        (0, 0, 0),
-        "not a rule violation, not counted"
+        ask_state(&w.s, id, late),
+        crate::chat::AskState::NotDelivered
+    );
+    let next = session(&w.s, &gm(), &["kernel"], "demo", late);
+    assert!(
+        w.s.inbox(&gm(), &next, late + 1)
+            .unwrap()
+            .messages
+            .is_empty()
     );
 }
 
 #[test]
-fn an_ended_or_unknown_session_and_yourself_are_not_addressable() {
+fn a_queued_message_older_than_the_ttl_is_not_given_to_a_new_holder() {
+    let w = world();
+    w.s.send(&gm(), notice(&w.browser, "@kernel", "old"), T0 + 1)
+        .unwrap();
+    let at = T0 + 1 + QUEUE_TTL + 1;
+    let next = session(&w.s, &gm(), &["kernel"], "demo", at);
+    assert!(w.s.inbox(&gm(), &next, at + 1).unwrap().messages.is_empty());
+}
+
+#[test]
+fn a_message_to_an_ended_session_waits_for_the_next_of_its_role() {
     let w = world();
     w.s.leave(&mac(), &w.audio, T0 + 1).unwrap();
+    let sent =
+        w.s.send(&gm(), notice(&w.browser, &w.audio, "for audio"), T0 + 2)
+            .unwrap();
+    assert_eq!(sent.route, Some(BranchRoute::Queued));
+    assert!(sent.receivers.is_empty());
+    let next = session(&w.s, &mac(), &["audio"], "demo", T0 + 3);
+    let inbox = w.s.inbox(&mac(), &next, T0 + 4).unwrap();
+    assert_eq!(texts(&inbox).len(), 1, "{inbox:?}");
+    assert!(inbox.messages[0].text.contains("for audio"));
+}
+
+#[test]
+fn a_session_that_comes_back_under_its_handle_gets_what_was_queued_while_it_was_gone() {
+    let s = store();
+    let named = |name: &str| NewSession {
+        roles: vec!["audio".into()],
+        project: "demo".into(),
+        name: Some(name.into()),
+        ..NewSession::default()
+    };
+    let sender = session(&s, &gm(), &["browser"], "demo", T0);
+    let audio = s.register(&mac(), named("music"), T0).unwrap().handle;
+    s.leave(&mac(), &audio, T0 + 1).unwrap();
+    let sent = s
+        .send(&gm(), notice(&sender, &audio, "hi"), T0 + 2)
+        .unwrap();
+    assert_eq!(sent.route, Some(BranchRoute::Queued));
+    let again = s.register(&mac(), named("music"), T0 + 3).unwrap();
+    assert_eq!(again.handle, audio, "same name, same identity");
+    assert_eq!(s.inbox(&mac(), &audio, T0 + 4).unwrap().messages.len(), 1);
+}
+
+#[test]
+fn an_ended_session_of_another_project_and_an_unknown_one_are_still_refused() {
+    let w = world();
+    w.s.leave(&mac(), &w.ci, T0 + 1).unwrap();
     assert!(
-        unavailable_text(w.s.send(&gm(), ask(&w.browser, &w.audio, "x"), T0 + 2))
+        unavailable_text(w.s.send(&gm(), ask(&w.browser, &w.ci, "x"), T0 + 2))
             .contains("has ended")
     );
     assert!(
