@@ -57,6 +57,8 @@ struct State {
     owner_seen: BTreeMap<String, i64>,
     /// When a pair was told about a path: by repository, path and the pair in order.
     collisions: BTreeMap<(String, String, String, String), i64>,
+    /// When a pair was introduced for a merged head: by the pair in order and the head.
+    introductions: BTreeMap<(String, String, String), i64>,
     forge: forge::ForgeState,
     /// The task cache, by forge, repository, number and kind.
     tasks: BTreeMap<(String, String, i64, crate::tasks::facts::TaskKind), super::StoredTask>,

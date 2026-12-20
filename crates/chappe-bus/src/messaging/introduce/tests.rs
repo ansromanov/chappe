@@ -2,6 +2,7 @@ use super::*;
 use crate::forge::GiteaFeed;
 use crate::message::OWNER;
 use crate::registry::NewSession;
+use crate::storage::CollisionKey;
 use serde_json::json;
 
 const T0: i64 = 1_800_000_000;
@@ -51,7 +52,7 @@ fn merge<'a>(by: &'a Session) -> Merge<'a> {
 }
 
 fn run(by: &Session, sessions: &[Session], collisions: &[ToldCollision]) -> Vec<Introduction> {
-    introductions(&merge(by), sessions, collisions, T0 + 100)
+    introductions(&merge(by), sessions, collisions, &[], T0 + 100)
 }
 
 fn recipients(i: &[Introduction]) -> Vec<(&str, Vec<&str>)> {
@@ -110,22 +111,12 @@ fn who_is_never_introduced() {
         steward: true,
         ..sess("s-1", Some("feat/s"))
     };
-    let left = Session {
-        left_at: Some(T0 + 50),
-        ..sess("l-1", Some("feat/l"))
-    };
-    let silent = Session {
-        last_seen: T0 - 100_000,
-        ..sess("q-1", Some("feat/q"))
-    };
     let elsewhere = Session {
         project: "lib".into(),
         ..sess("e-1", Some("feat/e"))
     };
     for other in [
         steward,
-        left,
-        silent,
         elsewhere,
         sess("n-1", None),
         sess("same-1", Some("feat/x")),
@@ -153,18 +144,25 @@ fn who_is_never_introduced() {
 fn a_pair_is_introduced_once_per_merged_head() {
     let by = sess("a-1", Some("feat/x"));
     let other = sess("b-1", Some("feat/y"));
-    let mut c = vec![told("src/a.rs", "a-1", "b-1", T0 + 10)];
+    let c = vec![told("src/a.rs", "a-1", "b-1", T0 + 10)];
     assert_eq!(run(&by, std::slice::from_ref(&other), &c).len(), 1);
-    c.push(told(&format!("{MARK}{HEAD}"), "a-1", "b-1", T0 + 20));
+    let introduced = ["b-1".to_string()];
     assert!(
-        run(&by, std::slice::from_ref(&other), &c).is_empty(),
+        introductions(
+            &merge(&by),
+            std::slice::from_ref(&other),
+            &c,
+            &introduced,
+            T0 + 100
+        )
+        .is_empty(),
         "told for this head"
     );
     let again = Merge {
         key: "fedcba9876543210fedcba9876543210fedcba98",
         ..merge(&by)
     };
-    assert_eq!(introductions(&again, &[other], &c, T0 + 100).len(), 1);
+    assert_eq!(introductions(&again, &[other], &c, &[], T0 + 100).len(), 1);
 }
 
 #[test]
@@ -228,7 +226,18 @@ fn collide(s: &Store, path: &str, one: &str, two: &str, at: i64) {
 }
 
 fn merged(s: &Store, delivery: &str, head: &str, at: i64) -> Vec<String> {
-    let payload = json!({
+    merged_into(s, delivery, head, (Some("main"), Some("main")), at)
+}
+
+/// A merge into `base` (the branch it went into), the default branch being `default`.
+fn merged_into(
+    s: &Store,
+    delivery: &str,
+    head: &str,
+    (base, default): (Option<&str>, Option<&str>),
+    at: i64,
+) -> Vec<String> {
+    let mut payload = json!({
         "action": "closed",
         "repository": {"full_name": "acme/app"},
         "sender": {"login": "ann"},
@@ -237,6 +246,12 @@ fn merged(s: &Store, delivery: &str, head: &str, at: i64) -> Vec<String> {
             "head": {"ref": "feat/x", "sha": head},
         },
     });
+    if let Some(base) = base {
+        payload["pull_request"]["base"] = json!({"ref": base});
+    }
+    if let Some(default) = default {
+        payload["repository"]["default_branch"] = json!(default);
+    }
     s.gitea_event("pull_request", delivery, &payload, at)
         .unwrap()
 }
@@ -349,4 +364,88 @@ fn a_notice_of_the_service_in_an_inbox_says_how_to_reply_in_its_thread() {
         shown.contains(&format!("chappe reply --thread {id} ")),
         "{shown}"
     );
+}
+
+#[test]
+fn only_a_merge_into_the_default_branch_introduces() {
+    let s = store();
+    let ann = on(&s, "host-a", "feat/x", "Ann");
+    let bob = on(&s, "host-b", "feat/y", "Bob");
+    collide(&s, "src/lib.rs", &ann, &bob, T0 + 10);
+    let cases = [
+        (Some("release/1"), Some("main")),
+        (None, Some("main")),
+        (Some("main"), None),
+        (None, None),
+    ];
+    for (i, case) in cases.into_iter().enumerate() {
+        let pages = merged_into(&s, &format!("d{i}"), HEAD, case, T0 + 100);
+        assert!(pages.is_empty(), "{case:?}: {pages:?}");
+        assert!(intros(&s, &bob).is_empty(), "{case:?}");
+    }
+    // Nothing was marked as told, so the merge into the default branch still introduces.
+    merged_into(&s, "ok", HEAD, (Some("trunk"), Some("trunk")), T0 + 101);
+    assert_eq!(intros(&s, &bob).len(), 1);
+}
+
+#[test]
+fn the_introduction_mark_is_not_a_collision() {
+    let s = store();
+    let ann = on(&s, "host-a", "feat/x", "Ann");
+    let bob = on(&s, "host-b", "feat/y", "Bob");
+    collide(&s, "src/lib.rs", &ann, &bob, T0 + 10);
+    merged(&s, "d1", HEAD, T0 + 100);
+    let paths: Vec<String> = s
+        .atomic(|tx| tx.collisions_of(&ann, T0))
+        .unwrap()
+        .into_iter()
+        .map(|c| c.path)
+        .collect();
+    assert_eq!(paths, ["src/lib.rs"]);
+    let (a, b) = crate::collision::pair(&ann, &bob);
+    let told = s.atomic(|tx| tx.introduction_told(a, b, HEAD)).unwrap();
+    assert_eq!(told, Some(T0 + 100));
+}
+
+#[test]
+fn a_session_whose_pull_request_is_closed_is_not_introduced() {
+    let s = store();
+    let ann = on(&s, "host-a", "feat/x", "Ann");
+    let bob = on(&s, "host-b", "feat/y", "Bob");
+    collide(&s, "src/lib.rs", &ann, &bob, T0 + 10);
+    s.atomic(|tx| tx.note_branch_pull("app", "feat/y", false, T0 + 50))
+        .unwrap();
+    merged(&s, "d1", HEAD, T0 + 100);
+    assert!(intros(&s, &bob).is_empty(), "merged or abandoned");
+    // The branch is back with an open pull request.
+    s.atomic(|tx| tx.note_branch_pull("app", "feat/y", true, T0 + 60))
+        .unwrap();
+    merged(&s, "d2", &"e".repeat(40), T0 + 101);
+    assert_eq!(intros(&s, &bob).len(), 1);
+}
+
+#[test]
+fn a_dormant_claim_on_an_open_pull_request_is_introduced() {
+    let s = store();
+    let ann = on(&s, "host-a", "feat/x", "Ann");
+    let new = NewSession {
+        roles: vec!["dev".into()],
+        project: "app".into(),
+        branch: Some("feat/y".into()),
+        session_id: Some("sess-1".into()),
+        worktree: Some("/w/y".into()),
+        ..NewSession::default()
+    };
+    let bob = s.register(&agent("host-b"), new, T0).unwrap().handle;
+    collide(&s, "src/lib.rs", &ann, &bob, T0 + 10);
+    s.atomic(|tx| tx.end_session(&bob, T0 + 50)).unwrap();
+    s.atomic(|tx| tx.note_branch_pull("app", "feat/y", true, T0 + 60))
+        .unwrap();
+    merged(&s, "d1", HEAD, T0 + 100);
+    assert_eq!(intros(&s, &bob).len(), 1, "it holds its branch for a day");
+    // Its pull request is merged meanwhile: nobody holds the branch.
+    s.atomic(|tx| tx.note_branch_pull("app", "feat/y", false, T0 + 110))
+        .unwrap();
+    merged(&s, "d2", &"e".repeat(40), T0 + 120);
+    assert_eq!(intros(&s, &bob).len(), 1);
 }

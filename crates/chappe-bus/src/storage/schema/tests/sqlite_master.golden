@@ -64,6 +64,9 @@ index sqlite_autoindex_host_report_1 host_report
 index sqlite_autoindex_hosts_1 hosts
 
 
+index sqlite_autoindex_introductions_1 introductions
+
+
 index sqlite_autoindex_leases_1 leases
 
 
@@ -198,6 +201,15 @@ CREATE TABLE host_report (
 
 table hosts hosts
 CREATE TABLE hosts (machine TEXT PRIMARY KEY, last_poll INTEGER NOT NULL) STRICT
+
+table introductions introductions
+CREATE TABLE introductions (
+        a TEXT NOT NULL,
+        b TEXT NOT NULL,
+        head TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (a, b, head)
+    ) STRICT
 
 table leases leases
 CREATE TABLE leases (

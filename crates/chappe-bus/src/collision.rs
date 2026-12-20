@@ -112,6 +112,7 @@ pub(crate) fn tell_in(
         now - TELL_AGAIN_SECS,
     )?;
     tx.forget_collisions(now - 24 * 3600)?;
+    tx.forget_introductions(now - 24 * 3600)?;
     let Some(me) = rows.iter().find(|r| r.handle == handle) else {
         return Ok(0);
     };

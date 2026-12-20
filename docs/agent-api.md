@@ -358,13 +358,15 @@ session that did not report its repository (no `origin` remote) and absolute pat
 repository never collide. The hook (`chappe hook claude PostToolBatch`) reports `repo` as
 `host/owner/name` from the `origin` remote, without credentials.
 
-When a pull request is merged (a `pull_request` webhook), the service introduces the session of its
-branch to every live session of the project (not a steward) on another branch that was told a
-collision with it in the last day: one notice from the sender `chappe`, queued to both, in one thread.
+When a pull request is merged into the default branch of its repository (a `pull_request` webhook
+that names both the base and the default branch; otherwise nothing is done), the service introduces
+the session of its branch to every session of the project (not a steward) on another branch that
+was told a collision with it in the last day and holds its branch (it is live, or is the dormant
+claim on it) while the branch's pull request, if a webhook noted one, is not closed: one notice from the sender `chappe`, queued to both, in one thread.
 It names the merging session, the branch, the pull request, the other side and at most five of the
 overlapping paths, and asks them to agree in the thread (`chappe reply --thread N`) who rebases
 first. An idle receiver is asked to be woken under the usual wake limit. If the merging session
-has ended, only the other one is written to. A pair is introduced once per merged head commit.
+has ended, only the other one is written to. A pair is introduced once per merged head commit (kept in its own table for a day).
 
 ## The waiter of an idle session: `POST /v1/wait`
 

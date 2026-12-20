@@ -99,6 +99,40 @@ fn forget_collisions(conn: &Connection, before: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn introduction_told(
+    conn: &Connection,
+    a: &str,
+    b: &str,
+    head: &str,
+) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT at FROM introductions WHERE a = ?1 AND b = ?2 AND head = ?3",
+        params![a, b, head],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+fn record_introduction(
+    conn: &Connection,
+    a: &str,
+    b: &str,
+    head: &str,
+    at: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO introductions (a, b, head, at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (a, b, head) DO UPDATE SET at = ?4",
+        params![a, b, head, at],
+    )?;
+    Ok(())
+}
+
+fn forget_introductions(conn: &Connection, before: i64) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM introductions WHERE at < ?1", [before])?;
+    Ok(())
+}
+
 impl<T: OnConn> ActivityStore for T {
     fn set_activity(&self, handle: &str, record: &Activity) -> Result<()> {
         self.on(|c| set_activity(c, handle, record))
@@ -122,5 +156,14 @@ impl<T: OnConn> ActivityStore for T {
     }
     fn forget_collisions(&self, before: i64) -> Result<()> {
         self.on(|c| forget_collisions(c, before))
+    }
+    fn introduction_told(&self, a: &str, b: &str, head: &str) -> Result<Option<i64>> {
+        self.on(|c| introduction_told(c, a, b, head))
+    }
+    fn record_introduction(&self, a: &str, b: &str, head: &str, at: i64) -> Result<()> {
+        self.on(|c| record_introduction(c, a, b, head, at))
+    }
+    fn forget_introductions(&self, before: i64) -> Result<()> {
+        self.on(|c| forget_introductions(c, before))
     }
 }

@@ -208,6 +208,29 @@ contract_tests! {
         );
     }
 
+    introductions_are_recorded_per_pair_and_head_and_forgotten => |s| {
+        s.activity_ways(
+            |_| {},
+            |_, a| {
+                let head = "0123456789abcdef";
+                assert_eq!(a.introduction_told("audio-1", "kernel-1", head).unwrap(), None);
+                a.record_introduction("audio-1", "kernel-1", head, T0).unwrap();
+                a.record_introduction("audio-1", "kernel-1", "fedcba", T0 + 1).unwrap();
+                assert_eq!(a.introduction_told("audio-1", "kernel-1", head).unwrap(), Some(T0));
+                assert_eq!(a.introduction_told("kernel-1", "audio-1", head).unwrap(), None, "the pair in order");
+                assert_eq!(a.introduction_told("audio-1", "ui-1", head).unwrap(), None, "per pair");
+                a.record_introduction("audio-1", "kernel-1", head, T0 + 10).unwrap();
+                assert_eq!(a.introduction_told("audio-1", "kernel-1", head).unwrap(), Some(T0 + 10), "renewed");
+                assert_eq!(a.collisions_of("audio-1", T0).unwrap(), vec![], "not a collision");
+                a.forget_introductions(T0 + 1).unwrap();
+                assert_eq!(a.introduction_told("audio-1", "kernel-1", "fedcba").unwrap(), Some(T0 + 1), "kept at `before`");
+                a.forget_introductions(T0 + 5).unwrap();
+                assert_eq!(a.introduction_told("audio-1", "kernel-1", "fedcba").unwrap(), None);
+                assert_eq!(a.introduction_told("audio-1", "kernel-1", head).unwrap(), Some(T0 + 10));
+            },
+        );
+    }
+
     a_collision_inside_a_failed_atomic_leaves_nothing => |s| {
         let err = s
             .atomic(|tx| {
