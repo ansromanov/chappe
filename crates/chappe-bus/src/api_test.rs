@@ -392,12 +392,45 @@ async fn a_session_creates_a_topic_in_its_own_project() {
     )
     .await;
     assert!(
+        !list.contains("audio-driver") && !list.contains(r#""name":"general""#),
+        "topics without messages are not listed: {list}"
+    );
+    let (_, _, list) = call(
+        &app,
+        api("GET", "/v1/topics?project=demo&all=1", Some(TOKEN), None),
+    )
+    .await;
+    assert!(
         list.contains("audio-driver")
             && list.contains(r#""name":"general""#)
             && !list.contains(r#""project":"all""#)
     );
-    let (_, _, every) = call(&app, api("GET", "/v1/topics", Some(TOKEN), None)).await;
+    let (_, _, every) = call(&app, api("GET", "/v1/topics?all=1", Some(TOKEN), None)).await;
     assert!(every.contains(r#""project":"all""#));
+    // A message to the topic lists it without `all`.
+    state
+        .store
+        .atomic(|tx| {
+            use crate::storage::NewRecord;
+            tx.add_message(&NewRecord::plain(
+                "demo",
+                "audio-driver",
+                "forge",
+                crate::message::Kind::Notice,
+                "x",
+                1,
+            ))
+        })
+        .unwrap();
+    let (_, _, list) = call(
+        &app,
+        api("GET", "/v1/topics?project=demo", Some(TOKEN), None),
+    )
+    .await;
+    assert!(
+        list.contains("audio-driver") && !list.contains(r#""name":"general""#),
+        "{list}"
+    );
 }
 
 #[tokio::test]

@@ -33,21 +33,33 @@ pub struct PruneRow {
 
 /// The ids of the rows to delete, highest first (an answer or a reply goes before the message
 /// it points at). A row goes when it is older than `cutoff`, nobody waits on it, no message
-/// that stays refers to it, and what it refers to is not deleted before it.
+/// that stays refers to it, and it is not the answer to an ask that stays.
 pub fn expired(rows: &[PruneRow], cutoff: i64) -> Vec<i64> {
     let by_id: HashMap<i64, &PruneRow> = rows.iter().map(|r| (r.id, r)).collect();
+    // The answers of each ask: an ask that stays keeps them, or it would be counted unanswered.
+    let mut answers_of: HashMap<i64, Vec<i64>> = HashMap::new();
+    for row in rows {
+        if let Some(ask) = row.answers {
+            answers_of.entry(ask).or_default().push(row.id);
+        }
+    }
     let mut kept: HashSet<i64> = rows
         .iter()
         .filter(|r| r.created_at >= cutoff || r.open || r.pinned)
         .map(|r| r.id)
         .collect();
-    // What a kept message refers to stays too; follow the references until nothing is added.
+    // What a kept message refers to stays, and what answers a kept ask; follow both ways until
+    // nothing is added.
     let mut pending: Vec<i64> = kept.iter().copied().collect();
     while let Some(id) = pending.pop() {
         let Some(row) = by_id.get(&id) else { continue };
-        for target in [row.answers, row.reply_to].into_iter().flatten() {
-            if by_id.contains_key(&target) && kept.insert(target) {
-                pending.push(target);
+        let linked = [row.answers, row.reply_to]
+            .into_iter()
+            .flatten()
+            .chain(answers_of.get(&id).into_iter().flatten().copied());
+        for other in linked {
+            if by_id.contains_key(&other) && kept.insert(other) {
+                pending.push(other);
             }
         }
     }
@@ -60,26 +72,55 @@ pub fn expired(rows: &[PruneRow], cutoff: i64) -> Vec<i64> {
     ids
 }
 
+/// How many messages one transaction looks at.
+pub(crate) const BATCH_ROWS: usize = 2000;
+
+/// What a prune did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pruned {
+    pub deleted: usize,
+    /// Older than the cutoff, but kept: somebody waits on it (an ask, an approval, a message not
+    /// delivered yet) or a message that stays refers to it.
+    pub kept: usize,
+}
+
 impl Store {
-    /// Deletes the messages older than `keep` seconds, after folding them into the rollup;
-    /// says how many went. `keep` of 0 or less is off. One transaction.
-    pub fn prune_messages(&self, now: i64, keep: i64) -> Result<usize> {
+    /// Deletes the messages older than `keep` seconds, after folding them into the rollup.
+    /// `keep` of 0 or less is off.
+    pub fn prune_messages(&self, now: i64, keep: i64) -> Result<Pruned> {
         if keep <= 0 {
-            return Ok(0);
+            return Ok(Pruned::default());
         }
-        self.prune_before(now, now.saturating_sub(keep))
+        self.prune_before(now, now.saturating_sub(keep), BATCH_ROWS)
     }
 
     /// Deletes every message that nobody waits on, whatever its age, the same way.
-    pub fn prune_all_messages(&self, now: i64) -> Result<usize> {
-        self.prune_before(now, i64::MAX)
+    pub fn prune_all_messages(&self, now: i64) -> Result<Pruned> {
+        self.prune_before(now, i64::MAX, BATCH_ROWS)
     }
 
-    fn prune_before(&self, now: i64, cutoff: i64) -> Result<usize> {
-        self.atomic(|tx| {
-            let ids = expired(&tx.prune_rows(cutoff, now)?, cutoff);
-            tx.prune_messages(&ids, now)
-        })
+    /// Newest first, `batch` messages per transaction, so the lock is released between them
+    /// and a reply is deleted before the message it points at.
+    pub(crate) fn prune_before(&self, now: i64, cutoff: i64, batch: usize) -> Result<Pruned> {
+        let mut total = Pruned::default();
+        let mut below = i64::MAX;
+        loop {
+            let step = self.atomic_write(|tx| {
+                let rows = tx.prune_rows(cutoff, now, below, batch)?;
+                let Some(lowest) = rows.iter().map(|r| r.id).min() else {
+                    return Ok(None);
+                };
+                let ids = expired(&rows, cutoff);
+                let deleted = tx.prune_messages(&ids, now)?;
+                Ok(Some((lowest, deleted, rows.len() - ids.len())))
+            })?;
+            let Some((lowest, deleted, kept)) = step else {
+                return Ok(total);
+            };
+            total.deleted += deleted;
+            total.kept += kept;
+            below = lowest;
+        }
     }
 }
 
@@ -93,7 +134,7 @@ pub fn run(
     keep: i64,
     now: i64,
 ) -> std::result::Result<String, String> {
-    let gone = match args {
+    let done = match args {
         ["--all"] => store.prune_all_messages(now),
         [] if keep <= 0 => {
             return Ok("retention is off (CHAPPE_RETENTION=0): nothing deleted; --all deletes every message\n".into());
@@ -102,7 +143,14 @@ pub fn run(
         _ => return Err(format!("unknown argument\n{USAGE}")),
     }
     .map_err(|e| e.to_string())?;
-    Ok(format!("deleted {gone} message(s)\n"))
+    let mut out = format!("deleted {} message(s)\n", done.deleted);
+    if done.kept > 0 {
+        out += &format!(
+            "kept {} message(s): an ask or an approval still waits, a message is not delivered yet, or a message that stays refers to them\n",
+            done.kept
+        );
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

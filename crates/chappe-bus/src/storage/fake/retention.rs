@@ -10,10 +10,25 @@ use crate::store::Result;
 
 const DAY: i64 = 86_400;
 
-fn prune_rows(st: &State, before: i64, now: i64) -> Vec<PruneRow> {
-    st.messages
+fn prune_rows(st: &State, before: i64, now: i64, below: i64, limit: usize) -> Vec<PruneRow> {
+    let mut ids: Vec<i64> = st
+        .messages
         .values()
-        .filter(|m| m.created_at < before)
+        .filter(|m| m.created_at < before && m.id < below)
+        .map(|m| m.id)
+        .collect();
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    ids.truncate(limit);
+    // The asks that the answers in the batch answer come along, so a pair stays together.
+    let asks: Vec<i64> = ids
+        .iter()
+        .filter_map(|id| st.messages.get(id).and_then(|m| m.answers))
+        .collect();
+    ids.extend(asks);
+    ids.sort_unstable();
+    ids.dedup();
+    ids.iter()
+        .filter_map(|id| st.messages.get(id))
         .map(|m| {
             let answered = st.messages.values().any(|a| a.answers == Some(m.id));
             let waiting_ask = m.kind.stored() == Kind::Ask.stored()
@@ -23,12 +38,17 @@ fn prune_rows(st: &State, before: i64, now: i64) -> Vec<PruneRow> {
                 .approvals
                 .get(&m.id)
                 .is_some_and(|a| a.state == ApprovalState::Pending && a.expires_at >= now);
+            let undelivered = st
+                .deliveries
+                .iter()
+                .any(|d| d.message_id == m.id && matches!(d.state, "queued" | "handed"));
             PruneRow {
                 id: m.id,
                 created_at: m.created_at,
-                open: waiting_ask || pending_card,
+                open: waiting_ask || pending_card || undelivered,
                 pinned: st.messages.values().any(|x| {
-                    x.created_at >= before && (x.answers == Some(m.id) || x.reply_to == Some(m.id))
+                    (x.answers == Some(m.id) || x.reply_to == Some(m.id))
+                        && ids.binary_search(&x.id).is_err()
                 }),
                 answers: m.answers,
                 reply_to: m.reply_to,
@@ -112,8 +132,14 @@ fn prune_messages(st: &mut State, ids: &[i64], now: i64) -> usize {
 macro_rules! retention_over_state {
     ($ty:ty) => {
         impl RetentionStore for $ty {
-            fn prune_rows(&self, before: i64, now: i64) -> Result<Vec<PruneRow>> {
-                Ok(self.with(|st| prune_rows(st, before, now)))
+            fn prune_rows(
+                &self,
+                before: i64,
+                now: i64,
+                below: i64,
+                limit: usize,
+            ) -> Result<Vec<PruneRow>> {
+                Ok(self.with(|st| prune_rows(st, before, now, below, limit)))
             }
             fn prune_messages(&self, ids: &[i64], now: i64) -> Result<usize> {
                 Ok(self.with(|st| prune_messages(st, ids, now)))

@@ -135,13 +135,19 @@ async fn digests(state: chappe_bus::web::Shared, retention_secs: i64) {
             Ok(pages) => pages.into_iter().for_each(|p| state.notify(p)),
             Err(e) => eprintln!("chappe-bus: digest: {e}"),
         }
-        // After the digest, which counts the day just ended.
-        match state
-            .store
-            .prune_messages(chappe_bus::store::now(), retention_secs)
-        {
-            Ok(0) => {}
-            Ok(n) => eprintln!("chappe-bus: retention: deleted {n} messages"),
+        // After the digest, which counts the day just ended. On a thread of its own: the
+        // transactions are short, but they must not hold up this runtime.
+        let pruning = state.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            pruning
+                .store
+                .prune_messages(chappe_bus::store::now(), retention_secs)
+        })
+        .await;
+        match result {
+            Ok(Ok(done)) if done.deleted == 0 => {}
+            Ok(Ok(done)) => eprintln!("chappe-bus: retention: deleted {} messages", done.deleted),
+            Ok(Err(e)) => eprintln!("chappe-bus: retention: {e}"),
             Err(e) => eprintln!("chappe-bus: retention: {e}"),
         }
     }

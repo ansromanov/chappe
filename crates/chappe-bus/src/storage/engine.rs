@@ -27,6 +27,16 @@ impl Engine {
         }
     }
 
+    /// Like [`Engine::atomic`] for a transaction that reads and then writes: SQLite takes the
+    /// write lock when it begins (waiting up to its busy timeout), not at the first write, where
+    /// a writer that came in between would fail it at once.
+    pub fn atomic_write<R>(&self, f: impl FnOnce(&mut dyn Tx) -> Result<R>) -> Result<R> {
+        match self {
+            Engine::Sqlite(db) => db.atomic_write(f),
+            Engine::Postgres(db) => db.atomic(f),
+        }
+    }
+
     pub fn schema_version(&self) -> Result<usize> {
         match self {
             Engine::Sqlite(db) => db.schema_version(),

@@ -289,7 +289,7 @@ fn agents_make_topics_for_parts_of_the_system_and_the_owner_sees_them() {
         .to_string();
 
     // Every project has general; a session makes more for its own project.
-    let before = chappe(&mac, "topics --project demo");
+    let before = chappe(&mac, "topics --project demo --all");
     assert_eq!(before.code, 0, "{}", before.err);
     assert!(
         before.out.contains("general") && !before.out.contains("audio-driver"),
@@ -306,12 +306,12 @@ fn agents_make_topics_for_parts_of_the_system_and_the_owner_sees_them() {
 
     // Visible to another machine, in the sidebar and as a page of its own.
     assert!(
-        chappe(&mac, "topics --project demo")
+        chappe(&mac, "topics --project demo --all")
             .out
             .contains("audio-driver")
     );
     assert!(
-        !chappe(&mac, "topics --project all")
+        !chappe(&mac, "topics --project all --all")
             .out
             .contains("audio-driver")
     );

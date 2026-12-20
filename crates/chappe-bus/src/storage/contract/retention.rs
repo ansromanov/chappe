@@ -29,7 +29,7 @@ impl Backend {
     /// store does, in one transaction; says how many went.
     fn prune(&self, before: i64, now: i64) -> usize {
         self.atomic(|tx| {
-            let ids = expired(&tx.prune_rows(before, now)?, before);
+            let ids = expired(&tx.prune_rows(before, now, i64::MAX, 10_000)?, before);
             tx.prune_messages(&ids, now)
         })
         .unwrap()
@@ -37,7 +37,10 @@ impl Backend {
 
     /// The messages older than `before` that are left, by id.
     fn left(&self, before: i64, now: i64) -> Vec<i64> {
-        let mut rows = self.retention().prune_rows(before, now).unwrap();
+        let mut rows = self
+            .retention()
+            .prune_rows(before, now, i64::MAX, 10_000)
+            .unwrap();
         rows.sort_by_key(|r| r.id);
         rows.iter().map(|r| r.id).collect()
     }
@@ -97,8 +100,8 @@ contract_tests! {
         seed(&s);
         let now = T0 + 100;
         let before = totals(&s, now);
-        assert_eq!(s.prune(i64::MAX, now), 7, "all but the card that waits for a decision");
-        assert_eq!(s.left(i64::MAX, now).len(), 1);
+        assert_eq!(s.prune(i64::MAX, now), 6, "all but the card that waits for a decision and the ask still queued");
+        assert_eq!(s.left(i64::MAX, now).len(), 2);
         assert_eq!(totals(&s, now), before, "the same figures from the rollup and what is left");
         assert_eq!(s.retention().prune_messages(&[], now).unwrap(), 0, "no ids, no change");
         assert_eq!(s.prune(i64::MAX, now), 0, "nothing is counted twice");
@@ -126,6 +129,7 @@ contract_tests! {
         m.set_thread_state(root, ThreadState::Closed, T0 + 5).unwrap();
         let reply = post(m, Kind::Owner, T0 + 1000, |r| r.reply_to = Some(root));
         m.queue_message(ask, &["kernel-1".into()]).unwrap();
+        m.mark_delivered("kernel-1", &[ask], T0 + 3).unwrap();
         m.queue_message(open, &["kernel-1".into()]).unwrap();
         let now = T0 + 100;
         assert_eq!(s.left(i64::MAX, now), [old, ask, answer, open, root, reply]);
@@ -142,8 +146,27 @@ contract_tests! {
         assert_eq!(s.left(i64::MAX, now), [open]);
         assert_eq!(m.thread_state(root).unwrap(), ThreadState::Open, "its thread row went with it");
         // Once its time is up, it goes too.
+        m.mark_delivered("kernel-1", &[open], T0 + 30).unwrap();
         assert_eq!(s.prune(i64::MAX, T0 + 20_000), 1);
         assert!(s.left(i64::MAX, T0 + 20_000).is_empty());
+    }
+
+    a_message_nobody_received_yet_is_never_pruned => |s| {
+        let m = s.messages();
+        m.ensure_project("demo").unwrap();
+        let queued = post(m, Kind::Notice, T0, |_| {});
+        let handed = post(m, Kind::Notice, T0 + 1, |_| {});
+        let delivered = post(m, Kind::Notice, T0 + 2, |_| {});
+        let unsent = post(m, Kind::Notice, T0 + 3, |_| {});
+        for id in [queued, handed, delivered] {
+            m.queue_message(id, &["kernel-1".into()]).unwrap();
+        }
+        m.hand_over("kernel-1", &[handed], T0 + 10).unwrap();
+        m.mark_delivered("kernel-1", &[delivered], T0 + 10).unwrap();
+        let _ = unsent;
+        let now = T0 + 100;
+        assert_eq!(s.prune(i64::MAX, now), 2, "the delivered one, and the one nobody was to get");
+        assert_eq!(s.left(i64::MAX, now), [queued, handed], "queued or handed: somebody has yet to receive it");
     }
 
     a_prune_takes_the_rows_that_point_at_a_message_with_it => |s| {
@@ -180,7 +203,7 @@ contract_tests! {
         let answered = post(m, Kind::Ask, T0 + 1, |r| r.reply_by = Some(T0 + 10_000));
         let answer = post(m, Kind::Answer, T0 + 2, |r| r.answers = Some(answered));
         post(m, Kind::Notice, T0 + 100, |r| r.reply_to = Some(open));
-        let mut rows = s.retention().prune_rows(T0 + 50, T0 + 60).unwrap();
+        let mut rows = s.retention().prune_rows(T0 + 50, T0 + 60, i64::MAX, 10_000).unwrap();
         rows.sort_by_key(|r| r.id);
         let row = |id, created_at, open, pinned, answers| PruneRow { id, created_at, open, pinned, answers, reply_to: None };
         assert_eq!(
@@ -192,7 +215,7 @@ contract_tests! {
             ],
             "an ask waited on, pinned by the later reply; an answered ask is not open"
         );
-        let rows = s.retention().prune_rows(T0 + 50, T0 + 20_000).unwrap();
+        let rows = s.retention().prune_rows(T0 + 50, T0 + 20_000, i64::MAX, 10_000).unwrap();
         assert!(rows.iter().all(|r| !r.open), "its time ran out");
     }
 }

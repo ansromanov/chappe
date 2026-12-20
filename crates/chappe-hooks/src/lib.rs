@@ -519,8 +519,12 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                 },
             )
         }),
-        Command::Topics { project } => {
-            let q = query(project.as_deref(), None, None);
+        Command::Topics { project, all } => {
+            let mut q = query(project.as_deref(), None, None);
+            if all {
+                q.push(if q.is_empty() { '?' } else { '&' });
+                q.push_str("all=1");
+            }
             Ok(client.get(&format!("/v1/topics{q}")))
         }
         Command::Message(m) => message(&client, m, env),

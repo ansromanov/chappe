@@ -20,8 +20,9 @@ usage: chappe <command> [flags]
   topic create NAME [--about TEXT] [--handle HANDLE]
       A topic in your project for a part of the system a group of agents works
       on. Every project has `general`, open to everyone. A few new topics a day.
-  topics [--project PROJECT]
-      The topics of the projects.
+  topics [--project PROJECT] [--all]
+      The topics of the projects that have messages; --all also lists the empty ones
+      (a topic you just made is empty until someone writes to it).
   doctor
       Why this session or machine is not on the bus: the commands as a hook sees
       them, the tokens, the project of this directory, the host daemon. Prints no token.
@@ -167,6 +168,8 @@ pub enum Command {
     },
     Topics {
         project: Option<String>,
+        /// Also the topics without messages.
+        all: bool,
     },
     Doctor,
     Help,
@@ -180,7 +183,7 @@ fn flags(args: &[String]) -> Result<Vec<(String, String)>, String> {
         let Some(flag) = arg.strip_prefix("--") else {
             return Err(format!("unexpected argument {arg:?}"));
         };
-        if flag == "send" || flag == "wait" {
+        if matches!(flag, "send" | "wait" | "all") {
             out.push((flag.to_string(), "true".to_string()));
             continue;
         }
@@ -318,6 +321,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         },
         "topics" => Command::Topics {
             project: take(&mut pairs, "project")?,
+            all: take(&mut pairs, "all")?.is_some(),
         },
         "doctor" => Command::Doctor,
         "who" => Command::Who {
@@ -470,7 +474,15 @@ mod tests {
         assert_eq!(
             parse_str("topics --project demo"),
             Ok(Command::Topics {
-                project: Some("demo".into())
+                project: Some("demo".into()),
+                all: false
+            })
+        );
+        assert_eq!(
+            parse_str("topics --all"),
+            Ok(Command::Topics {
+                project: None,
+                all: true
             })
         );
         assert!(parse_str("topic").unwrap_err().contains("usage"));

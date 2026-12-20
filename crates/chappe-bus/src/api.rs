@@ -419,6 +419,8 @@ async fn create_topic(
 #[derive(Deserialize)]
 struct TopicsQuery {
     project: Option<String>,
+    /// `all=1` lists the topics without messages too.
+    all: Option<String>,
 }
 
 async fn list_topics(
@@ -431,7 +433,12 @@ async fn list_topics(
         if q.project.as_deref().is_some_and(|p| p != project.name) {
             continue;
         }
-        for t in project.topics {
+        // A topic row stays when its messages are gone; the list shows it again with a message.
+        for t in project
+            .topics
+            .into_iter()
+            .filter(|t| q.all.is_some() || t.messages > 0)
+        {
             out.push(TopicView {
                 project: project.name.clone(),
                 name: t.name,

@@ -8,9 +8,11 @@ use crate::store::Result;
 /// Messages and what stats read of them. A method called outside
 /// [`crate::store::Store::atomic`] is its own transaction.
 pub trait RetentionStore {
-    /// The messages created before `before`, each with what decides whether it may go, as of
-    /// `now`.
-    fn prune_rows(&self, before: i64, now: i64) -> Result<Vec<PruneRow>>;
+    /// A batch of the messages created before `before`, each with what decides whether it may
+    /// go, as of `now`: the `limit` newest with an id below `below`, and the asks that the
+    /// answers among them answer (so a pair is never split between two batches). A message
+    /// counts as `pinned` when any message outside the batch refers to it.
+    fn prune_rows(&self, before: i64, now: i64, below: i64, limit: usize) -> Result<Vec<PruneRow>>;
     /// Folds messages `ids` into the rollup (what [`crate::storage::StatsStore`] counts of
     /// them stays counted), then deletes them with their deliveries, thread rows, approvals,
     /// offers, steward notices and closed-ask marks. `ids` go highest first, so a message that

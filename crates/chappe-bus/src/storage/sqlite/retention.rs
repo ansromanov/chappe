@@ -10,19 +10,33 @@ use crate::store::Result;
 
 const DAY: i64 = 86_400;
 
-fn prune_rows(conn: &Connection, before: i64, now: i64) -> rusqlite::Result<Vec<PruneRow>> {
+fn prune_rows(
+    conn: &Connection,
+    before: i64,
+    now: i64,
+    below: i64,
+    limit: usize,
+) -> rusqlite::Result<Vec<PruneRow>> {
     let mut stmt = conn.prepare(
-        "SELECT m.id, m.created_at,
+        "WITH top AS (SELECT id FROM messages WHERE created_at < ?1 AND id < ?3
+                      ORDER BY id DESC LIMIT ?4),
+              b AS (SELECT id FROM top
+                    UNION SELECT a.answers FROM messages a
+                          WHERE a.id IN (SELECT id FROM top) AND a.answers IS NOT NULL)
+         SELECT m.id, m.created_at,
                 (m.kind = 'ask' AND (m.reply_by IS NULL OR m.reply_by >= ?2)
                     AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.answers = m.id))
                 OR EXISTS (SELECT 1 FROM approvals p
-                           WHERE p.id = m.id AND p.state = 'pending' AND p.expires_at >= ?2),
+                           WHERE p.id = m.id AND p.state = 'pending' AND p.expires_at >= ?2)
+                OR EXISTS (SELECT 1 FROM deliveries d
+                           WHERE d.message_id = m.id AND d.state IN ('queued', 'handed')),
                 EXISTS (SELECT 1 FROM messages x
-                        WHERE x.created_at >= ?1 AND (x.answers = m.id OR x.reply_to = m.id)),
+                        WHERE (x.answers = m.id OR x.reply_to = m.id)
+                          AND x.id NOT IN (SELECT id FROM b)),
                 m.answers, m.reply_to
-         FROM messages m WHERE m.created_at < ?1 ORDER BY m.id",
+         FROM messages m WHERE m.id IN (SELECT id FROM b) ORDER BY m.id",
     )?;
-    stmt.query_map(params![before, now], |r| {
+    stmt.query_map(params![before, now, below, limit as i64], |r| {
         Ok(PruneRow {
             id: r.get(0)?,
             created_at: r.get(1)?,
@@ -141,8 +155,8 @@ fn prune_messages(conn: &Connection, ids: &[i64], now: i64) -> rusqlite::Result<
 }
 
 impl<T: OnConn> RetentionStore for T {
-    fn prune_rows(&self, before: i64, now: i64) -> Result<Vec<PruneRow>> {
-        self.on(|c| prune_rows(c, before, now))
+    fn prune_rows(&self, before: i64, now: i64, below: i64, limit: usize) -> Result<Vec<PruneRow>> {
+        self.on(|c| prune_rows(c, before, now, below, limit))
     }
     fn prune_messages(&self, ids: &[i64], now: i64) -> Result<usize> {
         self.in_tx(|c| prune_messages(c, ids, now))

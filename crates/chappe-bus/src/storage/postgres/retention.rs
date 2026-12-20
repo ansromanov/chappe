@@ -11,18 +11,32 @@ use crate::store::Result;
 
 const DAY: i64 = 86_400;
 
-fn prune_rows(c: &mut Client, before: i64, now: i64) -> Result<Vec<PruneRow>> {
+fn prune_rows(
+    c: &mut Client,
+    before: i64,
+    now: i64,
+    below: i64,
+    limit: i64,
+) -> Result<Vec<PruneRow>> {
     c.query(
-        "SELECT m.id, m.created_at,
+        "WITH top AS (SELECT id FROM messages WHERE created_at < $1 AND id < $3
+                      ORDER BY id DESC LIMIT $4),
+              b AS (SELECT id FROM top
+                    UNION SELECT a.answers FROM messages a
+                          WHERE a.id IN (SELECT id FROM top) AND a.answers IS NOT NULL)
+         SELECT m.id, m.created_at,
                 (m.kind = 'ask' AND (m.reply_by IS NULL OR m.reply_by >= $2)
                     AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.answers = m.id))
                 OR EXISTS (SELECT 1 FROM approvals p
-                           WHERE p.id = m.id AND p.state = 'pending' AND p.expires_at >= $2),
+                           WHERE p.id = m.id AND p.state = 'pending' AND p.expires_at >= $2)
+                OR EXISTS (SELECT 1 FROM deliveries d
+                           WHERE d.message_id = m.id AND d.state IN ('queued', 'handed')),
                 EXISTS (SELECT 1 FROM messages x
-                        WHERE x.created_at >= $1 AND (x.answers = m.id OR x.reply_to = m.id)),
+                        WHERE (x.answers = m.id OR x.reply_to = m.id)
+                          AND x.id NOT IN (SELECT id FROM b)),
                 m.answers, m.reply_to
-         FROM messages m WHERE m.created_at < $1 ORDER BY m.id",
-        &[&before, &now],
+         FROM messages m WHERE m.id IN (SELECT id FROM b) ORDER BY m.id",
+        &[&before, &now, &below, &limit],
     )?
     .iter()
     .map(|r| {
@@ -132,8 +146,8 @@ fn prune_messages(c: &mut Client, ids: &[i64], now: i64) -> Result<usize> {
 
 on_both! {
     impl RetentionStore {
-        fn prune_rows(&self, before: i64, now: i64) -> Result<Vec<PruneRow>> {
-            self.on(move |c| prune_rows(c, before, now))
+        fn prune_rows(&self, before: i64, now: i64, below: i64, limit: usize) -> Result<Vec<PruneRow>> {
+            self.on(move |c| prune_rows(c, before, now, below, limit as i64))
         }
         fn prune_messages(&self, ids: &[i64], now: i64) -> Result<usize> {
             let ids = ids.to_vec();

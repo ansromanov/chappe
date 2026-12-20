@@ -108,6 +108,15 @@ impl Sqlite {
         Ok(out)
     }
 
+    /// [`Sqlite::atomic`] with `BEGIN IMMEDIATE`.
+    pub fn atomic_write<R>(&self, f: impl FnOnce(&mut dyn Tx) -> Result<R>) -> Result<R> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let out = f(&mut SqliteTx { conn: &tx })?;
+        tx.commit()?;
+        Ok(out)
+    }
+
     pub fn schema_version(&self) -> Result<usize> {
         Ok(schema_version(&self.conn())?)
     }
