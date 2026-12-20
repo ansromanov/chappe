@@ -203,9 +203,13 @@ pub fn stats_page(nav: &Nav, s: &crate::stats::Stats, now: i64) -> String {
             .iter()
             .map(|w| {
                 vec![
-                    w.repo.clone(),
+                    if w.repo == "?" {
+                        "? (no repository in the payload)".to_string()
+                    } else {
+                        w.repo.clone()
+                    },
                     w.forge.clone(),
-                    format!("{} ago", format_ago(now - w.last_at)),
+                    format_ago(now - w.last_at),
                     w.ok.to_string(),
                     w.failed.to_string(),
                 ]

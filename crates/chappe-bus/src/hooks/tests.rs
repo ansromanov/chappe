@@ -365,6 +365,19 @@ async fn webhooks_are_counted_by_forge_event_and_outcome_and_never_by_what_they_
     assert_eq!(log, 2, "the unsigned request leaves no row");
 }
 
+#[tokio::test]
+async fn an_ignored_delivery_still_names_the_repository_of_its_payload() {
+    let st = state(Some(SECRET));
+    let body = br#"{"ref":"refs/heads/main","repository":{"full_name":"acme/demo"}}"#;
+    send(&st, Some(&sign(SECRET, body)), Some("push"), "d1", body).await;
+    let repo: String = st
+        .store
+        .conn()
+        .query_row("SELECT repo FROM webhook_log", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(repo, "acme/demo");
+}
+
 // ------------------------------------------------------------- the task board (ADR 0002)
 
 const ISSUE_OPENED: &str = include_str!("../../tests/fixtures/webhooks/github-issues-opened.json");

@@ -1311,3 +1311,31 @@ fn the_people_panel_folds_sessions_without_a_signal_for_the_window() {
     let out = people_fragment(&[session("old-2", "demo", 0)], NOW, WEEK);
     assert!(out.contains("Nobody.") && out.contains("Show inactive (1)"));
 }
+
+#[test]
+fn stats_page_names_the_repository_and_writes_the_time_once() {
+    let stats = crate::stats::Stats {
+        webhooks: vec![
+            crate::stats::WebhookHealth {
+                repo: "acme/demo".into(),
+                forge: "gitea".into(),
+                last_at: 940,
+                ok: 52,
+                failed: 0,
+            },
+            crate::stats::WebhookHealth {
+                repo: "?".into(),
+                forge: "gitea".into(),
+                last_at: 940,
+                ok: 1,
+                failed: 0,
+            },
+        ],
+        ..Default::default()
+    };
+    let out = stats_page(&nav(), &stats, 1000);
+    assert!(out.contains("acme/demo"), "{out}");
+    assert!(out.contains("1 min ago"), "{out}");
+    assert!(!out.contains("ago ago"), "{out}");
+    assert!(out.contains("no repository in the payload"), "{out}");
+}
