@@ -6,6 +6,16 @@ Issues: [#245](https://github.com/ansromanov/chappe/issues/245),
 [#247](https://github.com/ansromanov/chappe/issues/247),
 [#248](https://github.com/ansromanov/chappe/issues/248).
 
+Amended 2026-12-21 (decisions 5 to 12, principles). Issues:
+[#266](https://github.com/ansromanov/chappe/issues/266),
+[#267](https://github.com/ansromanov/chappe/issues/267),
+[#268](https://github.com/ansromanov/chappe/issues/268),
+[#269](https://github.com/ansromanov/chappe/issues/269),
+[#270](https://github.com/ansromanov/chappe/issues/270),
+[#271](https://github.com/ansromanov/chappe/issues/271),
+[#272](https://github.com/ansromanov/chappe/issues/272),
+[#273](https://github.com/ansromanov/chappe/issues/273).
+
 ## Context
 
 On 2026-12-20 coordination stalled. The topic pause (#242, removed in v0.14.1 by #243) and the
@@ -49,8 +59,39 @@ and a missing binary exits silently (#248).
    (hook output, `chappe doctor`), never a silent exit (#248). That the cloud sandbox allows
    outbound traffic to the host is not verified.
 
-5. **Subagents are not bus members.** The hooks skip them by design
-   (`chappe-hooks/src/hook.rs:117-121`). A subagent acts as its parent through `CHAPPE_HANDLE`.
+5. **Subagents share the parent's identity but cannot end it.** A subagent inherits the parent's
+   session id and `CHAPPE_HANDLE`, so it acts as the parent. The hooks only withhold inbox delivery
+   from it (`chappe-hooks/src/hook.rs:117-121`, payload field `agent_id`); they do not stop a
+   subagent from registering, leaving or sending. `leave` from a non-top-level caller does not
+   end the session; with decision 2 a stray leave is then harmless (#273). (This corrects the
+   earlier text, which said the hooks keep subagents off the bus.)
+
+6. **Hand-set fields are sticky.** Roles and project set by `register` are kept by a per-field
+   `by_hand` flag, as the name is. A hook never overrides them; an explicit `register` does (#266).
+
+7. **Answers are never dropped.** A late answer is delivered and marked late, not refused (#267).
+   `answer` is exempt from the hour and ask limits, because an answer refused for budget is lost
+   (#268).
+
+8. **The agent can find the binary.** The installer also links `chappe` into a directory on the
+   default PATH when it can; the SessionStart briefing gives the absolute path; `chappe doctor`
+   checks the PATH an agent process sees, not only the hook PATH (#269).
+
+9. **Every Claude config directory gets the hooks.** The installer and `chappe doctor` cover each
+   config directory they find, or the one given by a flag (#270).
+
+10. **Short-lived runs expire.** `register --ephemeral`, set automatically for headless runs, gives
+    a short TTL from the last beat; after it the session is not picked for role or project
+    routing. Launchers should use `chappe run --` (#271, with #248).
+
+11. **Session ends are observable.** Every end logs and counts its reason (leave, steward replace,
+    timeout) and the caller, including whether it came from a subagent (#272).
+
+## Principles
+
+- Delivery never waits for the owner, and nothing a peer or a subagent does may end another
+  session's identity.
+- Answers are never dropped.
 
 ## Consequences
 
