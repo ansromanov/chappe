@@ -453,9 +453,11 @@ pub(super) fn decide_route(
             Some(s) if s.steward => Err(SendError::Unavailable(format!(
                 "{to} is a steward (a bot that follows pull requests) and takes no messages; nothing was posted"
             ))),
-            // Its successor is the next session of its first role in the sender's project.
+            // Its successor is the next session of its first specific role (not the generic
+            // "dev") in the sender's project; with only "dev", any developer of it.
             Some(s) if s.ended(now) && s.project == me.project && !s.roles.is_empty() => {
-                Ok(queued_for_role(me, f, &s.roles[0]))
+                let role = s.roles.iter().find(|r| *r != "dev").unwrap_or(&s.roles[0]);
+                Ok(queued_for_role(me, f, role))
             }
             Some(s) if s.ended(now) => Err(SendError::Unavailable(format!(
                 "{to} has ended; nothing was posted"

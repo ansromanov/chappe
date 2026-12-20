@@ -633,6 +633,27 @@ mod decide {
     }
 
     #[test]
+    fn an_ended_session_is_queued_for_its_specific_role_whatever_the_order() {
+        let target = |roles: &[&str]| {
+            let ended = Session {
+                left_at: Some(T0),
+                roles: roles.iter().map(|r| r.to_string()).collect(),
+                ..session("x-1", "demo", T0)
+            };
+            let with = RouteFacts {
+                session: Some(ended),
+                ..facts(vec![])
+            };
+            let f = fields(Kind::Notice, Some("x-1"));
+            decide_route(Kind::Notice, &me(), &f, &with, T0 + 1)
+                .unwrap()
+                .target
+        };
+        assert_eq!(target(&["dev", "audio"]), "@audio");
+        assert_eq!(target(&["dev"]), "@dev");
+    }
+
+    #[test]
     fn an_ask_to_a_project_goes_to_its_first_session() {
         let there = facts(vec![
             session("core-1", "core", T0),
