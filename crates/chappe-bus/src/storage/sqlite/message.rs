@@ -253,6 +253,12 @@ fn queue_message(conn: &Connection, id: i64, handles: &[String]) -> rusqlite::Re
     Ok(())
 }
 
+fn delivery_handles(conn: &Connection, id: i64) -> rusqlite::Result<Vec<String>> {
+    let mut stmt =
+        conn.prepare("SELECT handle FROM deliveries WHERE message_id = ?1 ORDER BY handle")?;
+    stmt.query_map([id], |r| r.get(0))?.collect()
+}
+
 const QUEUED_COLUMNS: &str =
     "m.id, m.kind, m.sender, m.sender_name, s.tool, s.machine, m.project, m.topic, m.text,
      m.created_at, m.reply_by,
@@ -497,6 +503,9 @@ impl<T: OnConn> MessageStore for T {
     }
     fn queue_message(&self, id: i64, handles: &[String]) -> Result<()> {
         self.in_tx(|c| queue_message(c, id, handles))
+    }
+    fn delivery_handles(&self, id: i64) -> Result<Vec<String>> {
+        self.on(|c| delivery_handles(c, id))
     }
     fn queued(&self, handle: &str) -> Result<Vec<QueuedMessage>> {
         self.on(|c| queued(c, handle))

@@ -1085,6 +1085,7 @@ fn the_page_of_a_thread_shows_its_state_and_a_composer_only_while_it_is_open() {
         root: msg(7, "dev-1", "the driver is ready", 0),
         replies: vec![],
         state,
+        queued: vec![],
     };
     let open = thread_page(
         &nav(),
@@ -1115,6 +1116,7 @@ fn the_card_of_an_approval_has_two_buttons_while_it_waits_and_the_outcome_after(
         root: msg(7, "dev-1", "Approval needed for: merge", 0),
         replies: vec![],
         state: ThreadState::Open,
+        queued: vec![],
     };
     let mut a = Approval {
         id: 7,

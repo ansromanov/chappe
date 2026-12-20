@@ -1665,3 +1665,37 @@ async fn the_daemon_reports_its_setup_with_the_claim_and_the_service_keeps_it_bo
     let (status, _) = post(&app, TOKEN_MAC, "/v1/host/claim", r#"{"host":{}}"#).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn a_session_replies_in_a_thread_over_http() {
+    let (app, state) = app();
+    let a = register(&app, TOKEN, r#"{"roles":["audio"],"project":"demo"}"#).await;
+    let b = register(&app, TOKEN, r#"{"roles":["video"],"project":"demo"}"#).await;
+    let c = register(&app, TOKEN, r#"{"roles":["net"],"project":"demo"}"#).await;
+    let ask = format!(
+        r#"{{"handle":"{a}","kind":"ask","to":"{b}","what":"ready?","why":"w","expect":"e","by":"5m"}}"#
+    );
+    let (status, out) = post(&app, TOKEN, "/v1/messages", &ask).await;
+    assert_eq!(status, StatusCode::CREATED, "{out}");
+    let root = id_of(&out);
+    let mut events = state.events.subscribe();
+    let reply = |handle: &str, text: &str| {
+        format!(r#"{{"handle":"{handle}","thread":{root},"text":"{text}"}}"#)
+    };
+    let (status, out) = post(&app, TOKEN, "/v1/threads/reply", &reply(&b, "yes")).await;
+    assert_eq!(status, StatusCode::CREATED, "{out}");
+    assert!(out.contains(&format!(r#""receivers":["{a}"]"#)), "{out}");
+    assert_eq!(events.try_recv().unwrap(), "msg:demo/general");
+    // A session outside the thread, an unknown thread, a bad text and a foreign handle.
+    let (status, _) = post(&app, TOKEN, "/v1/threads/reply", &reply(&c, "hi")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let missing = format!(r#"{{"handle":"{b}","thread":99999,"text":"hi"}}"#);
+    let (status, _) = post(&app, TOKEN, "/v1/threads/reply", &missing).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = post(&app, TOKEN, "/v1/threads/reply", &reply(&b, "  ")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = post(&app, TOKEN_MAC, "/v1/threads/reply", &reply(&b, "hi")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = post(&app, "bad", "/v1/threads/reply", &reply(&b, "hi")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

@@ -24,7 +24,7 @@ chappe_asks_closed_total{project="demo"} 1
 # TYPE chappe_deliveries gauge
 chappe_deliveries{state="delivered"} 3
 chappe_deliveries{state="expired"} 1
-chappe_deliveries{state="queued"} 9
+chappe_deliveries{state="queued"} 10
 # HELP chappe_wakes Wake requests, by state (pending, claimed, done, expired).
 # TYPE chappe_wakes gauge
 chappe_wakes{state="claimed"} 1

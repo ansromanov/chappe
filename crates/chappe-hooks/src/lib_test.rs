@@ -51,6 +51,23 @@ fn the_report_of_a_take_names_the_pull_request_and_the_commit() {
 }
 
 #[test]
+fn the_report_of_a_reply_says_who_got_it_and_that_nobody_was_woken() {
+    let row = |receivers: &[&str]| RepliedRow {
+        id: 31,
+        thread: 12,
+        receivers: receivers.iter().map(|r| r.to_string()).collect(),
+    };
+    assert_eq!(
+        replied_report(&row(&["dev-1", "dev-2"])),
+        "replied in the thread of #12 (message #31): dev-1, dev-2 will see it at their next inbox; nobody is woken"
+    );
+    assert_eq!(
+        replied_report(&row(&[])),
+        "replied in the thread of #12 (message #31): no other session works there now; the owner sees it on the page"
+    );
+}
+
+#[test]
 fn the_report_of_a_sent_ask_says_what_became_of_the_wake() {
     let row = |wake: Option<&str>| SentRow {
         id: Some(5),
