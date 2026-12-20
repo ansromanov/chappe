@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.13.0 (2026-12-20)
+
+### Bug fixes
+- **stats:** Name the repository of an ignored webhook and show the time once (#226)
+- Introduce colliding sessions only on a merge into the default branch (#236)
+
+### Features
+- **web:** Name sender and receiver in the channel feed (#227)
+- Sessions reply in a thread; the owner's reply reaches all its sessions (#229)
+- Follow-ups under a steward notice (take, expiry, new head, merged, closed) (#230)
+- Introduce sessions that collided when one of them merges (#198) (#232)
+- A dormant branch claim follows its pull request (#231)
+- A digest notice from a steward to the owner (#235)
+
 ## v0.12.0 (2026-12-19)
 
 ### Features
