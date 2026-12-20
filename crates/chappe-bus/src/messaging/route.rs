@@ -56,6 +56,12 @@ pub(super) fn address<'a>(kind: Kind, me: &Session, f: &'a Fields) -> Result<Add
         Kind::Answer => Ok(Address::Answer(f.ask.unwrap_or_default())),
         Kind::Ask | Kind::Notice => {
             let to = f.to.as_deref().unwrap_or_default();
+            if f.pull
+                .as_ref()
+                .is_some_and(|k| k.reason == super::steward::digest::DIGEST)
+            {
+                return super::steward::digest::address(to);
+            }
             if let Some(key) = &f.pull
                 && let Some(address) = super::steward::handover::address(key.reason, to)?
             {

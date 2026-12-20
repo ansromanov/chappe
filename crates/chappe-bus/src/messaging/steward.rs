@@ -8,7 +8,7 @@ use super::*;
 pub const MAX_STEWARD_PER_HOUR: i64 = 60;
 
 /// Why a steward writes: a closed list, like the kinds.
-pub const REASONS: [(&str, &str); 5] = [
+pub const REASONS: [(&str, &str); 6] = [
     ("checks-red", "a check is red"),
     ("main-red", "the default branch went red after the merge"),
     ("review-threads", "review threads are unresolved"),
@@ -18,6 +18,8 @@ pub const REASONS: [(&str, &str); 5] = [
         handover::HANDED_OVER,
         "the steward gives up on the pull request",
     ),
+    // Goes to the owner and names no pull request, see [`digest`].
+    (digest::DIGEST, "a summary of the pull requests it follows"),
 ];
 
 /// What a steward's notice is about.
@@ -73,6 +75,18 @@ pub(super) fn clean_pull(o: &Outgoing) -> Result<Option<PullKey>> {
     let pull = field("pull", &o.pull, 200)?;
     let head = field("head", &o.head, 64)?;
     let reason = field("reason", &o.reason, 32)?;
+    if reason.as_deref() == Some(digest::DIGEST) {
+        if pull.is_some() || head.is_some() {
+            return invalid(
+                "a digest (--reason digest) is about no pull request: no --pull, no --head",
+            );
+        }
+        return Ok(Some(PullKey {
+            pull: digest::DIGEST.into(),
+            head: String::new(),
+            reason: digest::DIGEST,
+        }));
+    }
     let (pull, head, reason) = match (pull, head, reason) {
         (None, None, None) => return Ok(None),
         (Some(p), Some(h), Some(r)) => (p, h, r),
@@ -188,6 +202,7 @@ pub(super) fn budget_refusal(key: &PullKey, facts: StewardFacts) -> Option<(&'st
     None
 }
 
+pub(super) mod digest;
 pub(super) mod handover;
 pub(super) mod offer;
 

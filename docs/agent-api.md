@@ -108,10 +108,10 @@ A steward sends only `notice`, always about a pull request:
 
 | Field | Rule |
 | --- | --- |
-| `to` | the author's handle, or `branch:<project>/<branch>` (not `@role` or `project:`); except `main-red`, which may also go to `@dev` or `project:<name>`; for `handed-over` only `owner` or `branch:<project>/<branch>`, and `owner` only for `handed-over` |
-| `pull` | `owner/repo#number`; owner and repo of letters, digits, `-`, `_`, `.`; kept as lowercase `owner/repo#N` without leading zeros |
-| `head` | the full head commit id, 40 (SHA-1) or 64 (SHA-256) hex digits, compared lowercase |
-| `reason` | one of `checks-red`, `main-red`, `review-threads`, `not-merging`, `handed-over` (the steward gives up on the pull request) |
+| `to` | the author's handle, or `branch:<project>/<branch>` (not `@role` or `project:`); except `main-red`, which may also go to `@dev` or `project:<name>`; for `handed-over` only `owner` or `branch:<project>/<branch>`, and `owner` only for `handed-over` and `digest` (which goes to `owner` alone) |
+| `pull` | not given for `digest`; else `owner/repo#number`; owner and repo of letters, digits, `-`, `_`, `.`; kept as lowercase `owner/repo#N` without leading zeros |
+| `head` | not given for `digest`; else the full head commit id, 40 (SHA-1) or 64 (SHA-256) hex digits, compared lowercase |
+| `reason` | one of `checks-red`, `main-red`, `review-threads`, `not-merging`, `handed-over` (the steward gives up on the pull request), `digest` (a summary for the owner) |
 
 `main-red` (the default branch went red after the merge) is for the project's developers, not only the
 author of the pull request: it may go to `@dev` or `project:<name>`, and to nothing else among the
@@ -130,6 +130,26 @@ the branch. `to` is `owner`, or `branch:<project>/<branch>` to say which branch 
 the service then adds the line `Meant for: branch:<project>/<branch>; a steward's hand-over goes to
 the owner`. Any other `to` is `422`, and so is `"to": "owner"` with another reason. The other
 reasons are routed as below.
+
+A digest (`"reason": "digest"`) is a steward's one summary of the pull requests it follows, for the
+owner: the periodic one, not about a single pull request. `to` is `owner` (anything else is `422`),
+and `pull` and `head` are not given (`422` if they are); the text is built from `what`, `why` and
+`link` and has no `Pull request:` line. It is delivered like an owner message (target `owner`,
+`"receivers": []`). Budget: one digest per bot in 20 hours, counted from the last one (`429`
+`budget: one digest per 20 hours per steward; the last was at HH:MM UTC`), and it counts in the
+hourly ceiling. For example:
+
+```json
+{
+  "handle": "steward-1a2b",
+  "kind": "notice",
+  "to": "owner",
+  "what": "3 pull requests stuck: acme/app#7, acme/app#9, acme/lib#2",
+  "why": "the daily summary of pull requests that are not merging",
+  "link": "https://forge.example/acme/app/pulls",
+  "reason": "digest"
+}
+```
 
 Budget: one notice per (bot, `pull`, `head`, `reason`), for good; a new head commit or another
 reason is a new key, so a hand-over after a `not-merging` notice to the author about the same head
