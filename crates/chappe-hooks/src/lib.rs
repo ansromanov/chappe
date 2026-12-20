@@ -541,6 +541,10 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                 },
             )
         }),
+        Command::Sent { handle, id } => handle_of(handle, env).map(|h| {
+            let query = id.map_or(String::new(), |id| format!("?id={id}"));
+            client.get(&format!("/v1/sessions/{h}/sent{query}"))
+        }),
         Command::Take {
             handle,
             pull,
@@ -649,6 +653,12 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                         } else if a.notes.is_empty() {
                             let _ = writeln!(out, "no new messages");
                         }
+                    }
+                    Err(_) => return unexpected(err),
+                },
+                Some("sent") => match serde_json::from_str::<Vec<SentAskRow>>(&body) {
+                    Ok(rows) => {
+                        let _ = write!(out, "{}", sent_asks_report(&rows));
                     }
                     Err(_) => return unexpected(err),
                 },

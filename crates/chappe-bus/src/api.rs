@@ -11,15 +11,17 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
 mod pulls;
+mod sent;
 mod threads;
 mod waiter;
 
 use crate::auth;
-use crate::messaging::{InboxItem, Outgoing, Receiver, SendError, Sent};
+use crate::messaging::{InboxItem, Outgoing, SendError};
 use crate::registry::{Filter, NewSession, Session, SessionError, State as SessionState};
 use crate::store::{Agent, StoreError, now};
 use crate::wakes::{Finish, WakeJob};
 use crate::web::{Shared, server_error};
+use sent::{SentView, sent_view};
 
 pub fn routes() -> Router<Shared> {
     Router::new()
@@ -29,6 +31,7 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/sessions/{handle}/beat", post(beat_session))
         .route("/v1/topics", post(create_topic).get(list_topics))
         .route("/v1/messages", post(send_message))
+        .route("/v1/sessions/{handle}/sent", get(sent::sent_asks))
         .route("/v1/inbox", post(read_inbox))
         .route("/v1/wait", post(waiter::wait_for_wake))
         .route("/v1/wait/ack", post(waiter::ack_wake))
@@ -445,78 +448,6 @@ async fn list_topics(
         }
     }
     Ok(Json(out))
-}
-
-#[derive(Serialize)]
-struct ReceiverView {
-    handle: String,
-    agent: String,
-    roles: Vec<String>,
-    issue: Option<String>,
-    active: bool,
-    /// For a steward's offer to the developers: as `wake` below, for this developer.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    wake: Option<&'static str>,
-}
-
-#[derive(Serialize)]
-struct SentView {
-    /// Absent for a dry run.
-    id: Option<i64>,
-    project: String,
-    topic: String,
-    kind: &'static str,
-    text: String,
-    receivers: Vec<ReceiverView>,
-    /// For an ask: `requested`, `waiter`, `pending`, `limit`, `no_host` or `not_needed`.
-    wake: Option<&'static str>,
-    dry_run: bool,
-    /// For an ask that only looks: earlier asks about the same and their answers.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    similar: Vec<SimilarView>,
-    /// For a message to `branch:<project>/<branch>`: `session` (it reached the
-    /// sessions on the branch), `owner` (nobody works there now) or, for a steward's notice,
-    /// `developers` (offered to the project's developers).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    route: Option<&'static str>,
-}
-
-#[derive(Serialize)]
-struct SimilarView {
-    id: i64,
-    question: String,
-    answer: String,
-}
-
-fn sent_view(s: Sent) -> SentView {
-    let receiver = |r: Receiver| ReceiverView {
-        handle: r.handle,
-        agent: r.agent,
-        roles: r.roles,
-        issue: r.issue,
-        active: r.active,
-        wake: r.wake.map(|w| w.as_str()),
-    };
-    SentView {
-        id: s.id,
-        project: s.project,
-        topic: s.topic,
-        kind: s.kind.as_str(),
-        text: s.text,
-        receivers: s.receivers.into_iter().map(receiver).collect(),
-        wake: s.wake.map(|w| w.as_str()),
-        dry_run: s.dry_run,
-        route: s.route.map(|r| r.as_str()),
-        similar: s
-            .similar
-            .into_iter()
-            .map(|x| SimilarView {
-                id: x.id,
-                question: x.question,
-                answer: x.answer,
-            })
-            .collect(),
-    }
 }
 
 /// A message of an agent: the closed list of kinds, built from fields, under

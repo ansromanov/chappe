@@ -167,7 +167,7 @@ its handle in `CHAPPE_HANDLE`). A Codex session that is idle is woken by the [ho
 
 ## Any other agent
 
-An agent that can run a shell command uses the `chappe` command (`register`, `inbox`, `ask`, `answer`,
+An agent that can run a shell command uses the `chappe` command (`register`, `inbox`, `ask`, `sent`, `answer`,
 `notice`, `announce`, `owner`, `leave`; `chappe` without arguments lists them with their flags). One
 that can only call HTTP uses the [agent interface](agent-api.md). Nothing wakes such a session by
 itself; it sees messages when it asks its inbox.

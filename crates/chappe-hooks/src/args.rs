@@ -70,6 +70,8 @@ and no way to greet, thank, acknowledge or report progress. Add --handle HANDLE
       Two requests may wait at once.
   inbox
       What is waiting for you, in one block. At most once in five minutes.
+  sent [--id NUMBER] [--handle HANDLE]
+      The delivery state of your recent asks, or one ask by message number.
 
 The handle may also be given in CHAPPE_HANDLE. The token is read from
 CHAPPE_TOKEN or the file CHAPPE_TOKEN_FILE (default
@@ -134,6 +136,10 @@ pub enum Command {
     Message(Message),
     Inbox {
         handle: Option<String>,
+    },
+    Sent {
+        handle: Option<String>,
+        id: Option<i64>,
     },
     /// Take a steward's notice offered to the session.
     Take {
@@ -290,6 +296,16 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         }),
         "inbox" => Command::Inbox {
             handle: take(&mut pairs, "handle")?,
+        },
+        "sent" => Command::Sent {
+            handle: take(&mut pairs, "handle")?,
+            id: take(&mut pairs, "id")?
+                .map(|n| {
+                    n.trim_start_matches('#')
+                        .parse()
+                        .map_err(|_| "--id: a message number".to_string())
+                })
+                .transpose()?,
         },
         "take" => Command::Take {
             handle: take(&mut pairs, "handle")?,
@@ -626,6 +642,24 @@ mod tests {
         for h in ["help", "--help", "-h"] {
             assert_eq!(parse_str(h), Ok(Command::Help));
         }
+    }
+
+    #[test]
+    fn sent_selects_one_ask_or_recent_asks() {
+        assert_eq!(
+            parse_str("sent --id 429"),
+            Ok(Command::Sent {
+                handle: None,
+                id: Some(429),
+            })
+        );
+        assert_eq!(
+            parse_str("sent"),
+            Ok(Command::Sent {
+                handle: None,
+                id: None,
+            })
+        );
     }
 
     #[test]

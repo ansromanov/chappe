@@ -280,6 +280,41 @@ async fn reading_the_inbox_tells_the_page_that_the_ask_was_delivered() {
 }
 
 #[tokio::test]
+async fn the_sender_can_check_an_ask_from_queued_through_answered() {
+    let (app, _) = app();
+    let browser = register(&app, TOKEN, r#"{"roles":["browser"],"project":"demo"}"#).await;
+    let audio = register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo"}"#).await;
+    let ask = format!(
+        r#"{{"handle":"{browser}","kind":"ask","to":"{audio}","what":"check the sound","why":"updated the driver","expect":"works or not","by":"30m"}}"#
+    );
+    let (status, sent) = post(&app, TOKEN, "/v1/messages", &ask).await;
+    assert_eq!(status, StatusCode::CREATED, "{sent}");
+    let id = id_of(&sent);
+    let path = format!("/v1/sessions/{browser}/sent?id={id}");
+    let check = || api("GET", &path, Some(TOKEN), None);
+    let (_, _, queued) = call(&app, check()).await;
+    assert!(queued.contains(r#""state":"queued""#), "{queued}");
+
+    let (status, inbox) = post(
+        &app,
+        TOKEN_MAC,
+        "/v1/inbox",
+        &format!(r#"{{"handle":"{audio}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{inbox}");
+    let (_, _, delivered) = call(&app, check()).await;
+    assert!(delivered.contains(r#""state":"delivered""#), "{delivered}");
+
+    let answer =
+        format!(r#"{{"handle":"{audio}","kind":"answer","ask":{id},"result":"sound works"}}"#);
+    let (status, out) = post(&app, TOKEN_MAC, "/v1/messages", &answer).await;
+    assert_eq!(status, StatusCode::CREATED, "{out}");
+    let (_, _, answered) = call(&app, check()).await;
+    assert!(answered.contains(r#""state":"answered""#), "{answered}");
+}
+
+#[tokio::test]
 async fn the_inbox_call_tells_where_the_session_is_and_who_shows_its_claimed_issue() {
     let (app, state) = app();
     let h = register(&app, TOKEN, r#"{"roles":["dev"],"project":"core"}"#).await;
