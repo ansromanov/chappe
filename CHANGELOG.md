@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.14.2 (2026-12-20)
+
+### Bug fixes
+- **bus:** Drop the per-pair loop guard (#251)
+
+### Documentation
+- **adr:** Session identity and delivery guarantees (#249)
+
 ## v0.14.1 (2026-12-20)
 
 ### Bug fixes
