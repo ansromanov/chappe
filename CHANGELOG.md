@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.14.1 (2026-12-20)
+
+### Bug fixes
+- **bus:** Drop the topic pause loop guard (#243)
+
 ## v0.14.0 (2026-12-20)
 
 ### Features
