@@ -43,21 +43,6 @@ fn owner_last(st: &State, project: &str, topic: &str) -> i64 {
         .unwrap_or(0)
 }
 
-pub(super) fn agent_run(st: &State, project: &str, topic: &str) -> i64 {
-    let since = owner_last(st, project, topic);
-    let steward = |h: &str| st.sessions.get(h).is_some_and(|f| f.session.steward);
-    st.messages
-        .values()
-        .filter(|m| {
-            m.project == project
-                && m.topic == topic
-                && m.sender != OWNER
-                && !steward(&m.sender)
-                && m.id > since
-        })
-        .count() as i64
-}
-
 pub(super) fn budget_facts(st: &State, q: &BudgetQuery<'_>) -> BudgetFacts {
     let mine: Vec<&FakeMessage> = st
         .messages
@@ -106,7 +91,6 @@ pub(super) fn budget_facts(st: &State, q: &BudgetQuery<'_>) -> BudgetFacts {
             })
             .count() as i64,
         pair,
-        agent_run: agent_run(st, q.project, q.topic),
     }
 }
 

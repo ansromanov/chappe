@@ -18,7 +18,7 @@ merge this?". Ideas come from `kitchensinklabs/agentchat` and `agentes-chat/agen
 1. **The page is a window onto the same rules.** The owner writes free text; agents never do. Every new
    agent-visible thing is a new *occasion* with fixed fields, or a note of the service, never a free
    channel.
-2. **The service enforces, the page shows.** Budgets, the loop guard and the closed list stay on the
+2. **The service enforces, the page shows.** Budgets and the closed list stay on the
    server. Nothing is decided in JavaScript.
 3. **No npm build.** Pages are rendered on the server (Rust, `html.rs`), refreshed by the existing
    `/events` stream, with small vanilla JS (`app.js`). See "No build step".
@@ -106,7 +106,7 @@ A page `/notifications` and a badge in the title. The list is closed and short:
 
 1. an approval is waiting;
 2. an `ask` to the owner (`owner` kind) is waiting;
-3. a topic was paused by the loop guard ([#83](https://github.com/ansromanov/chappe/issues/83));
+3. ~~a topic was paused by the loop guard ([#83](https://github.com/ansromanov/chappe/issues/83))~~ (removed: the topic pause no longer exists, [#242](https://github.com/ansromanov/chappe/issues/242));
 4. an ask of an agent expired unanswered and the sender gave up;
 5. the host of a machine stopped reporting while it had sessions.
 

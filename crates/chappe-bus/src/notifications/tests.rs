@@ -81,19 +81,6 @@ fn a_question_to_the_owner_is_listed_until_the_owner_writes_in_its_topic() {
 }
 
 #[test]
-fn a_paused_topic_is_listed_and_a_message_of_the_owner_ends_it() {
-    let s = store();
-    let h = session(&s);
-    for i in 0..MAX_AGENT_RUN {
-        say(&s, &h, Kind::Announce, &format!("round {i}"));
-    }
-    let k = keys(&s, T0 + 5);
-    assert_eq!(k, ["paused:demo/general:0"]);
-    say(&s, OWNER, Kind::Announce, "stop");
-    assert!(keys(&s, T0 + 6).is_empty());
-}
-
-#[test]
 fn an_ask_closed_without_an_answer_is_listed_for_a_day() {
     let s = store();
     let h = session(&s);
@@ -253,16 +240,7 @@ mod approvals {
 mod decide {
     use super::*;
     use crate::messaging::{Approval, ApprovalState};
-    use crate::storage::{ClosedAsk, OwnerQuestion, SilentHost, TopicMark};
-
-    fn mark(topic: &str, owner_last: i64, last_at: Option<i64>) -> TopicMark {
-        TopicMark {
-            project: "demo".into(),
-            topic: topic.into(),
-            owner_last,
-            last_at,
-        }
-    }
+    use crate::storage::{ClosedAsk, OwnerQuestion, SilentHost};
 
     fn approval(id: i64, expires_at: i64) -> Approval {
         Approval {
@@ -288,11 +266,6 @@ mod decide {
                 text: format!("{}\nsecond line", "q".repeat(130)),
                 at: T0 + 1,
             }],
-            topics: vec![
-                (mark("general", 2, Some(T0 + 2)), MAX_AGENT_RUN),
-                (mark("quiet", 0, None), MAX_AGENT_RUN - 1),
-                (mark("empty", 0, None), MAX_AGENT_RUN),
-            ],
             closed: vec![ClosedAsk {
                 id: 5,
                 from: "audio-1".into(),
@@ -313,16 +286,8 @@ mod decide {
         let keys: Vec<&str> = n.iter().map(|n| n.key.as_str()).collect();
         assert_eq!(
             keys,
-            [
-                "paused:demo/empty:0",
-                "approve:7",
-                "closed:5",
-                "paused:demo/general:2",
-                "owner:3",
-                "host:host-a:1800000000",
-            ],
-            "newest first; a paused topic without messages dated now; not a topic under the \
-             guard's limit nor a request whose time is up"
+            ["approve:7", "closed:5", "owner:3", "host:host-a:1800000000",],
+            "newest first; not a request whose time is up"
         );
         let owner = n.iter().find(|n| n.key == "owner:3").unwrap();
         assert_eq!(
@@ -340,8 +305,6 @@ mod decide {
             (approve.text.as_str(), approve.link.as_str()),
             ("audio-1 asks you to approve: merge o/r#7", "/t/7")
         );
-        let paused = n.iter().find(|n| n.key == "paused:demo/general:2").unwrap();
-        assert_eq!(paused.link, "/p/demo/general");
         assert!(n.iter().all(|n| !n.seen));
     }
 

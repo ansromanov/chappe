@@ -190,13 +190,8 @@ async fn topic_page(
         Err(e) => return server_error(e),
     };
     // One read of the registry labels the senders of the feed and lists the people.
-    let paused = state
-        .store
-        .agent_run(&project, &topic)
-        .ok()
-        .filter(|n| *n >= crate::messaging::MAX_AGENT_RUN);
     Html(html::topic_page(
-        &nav, &project, &info, &messages, &sessions, paused, now,
+        &nav, &project, &info, &messages, &sessions, now,
     ))
     .into_response()
 }

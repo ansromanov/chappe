@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use rusqlite::{Connection, params};
 
 use super::OnConn;
-use crate::storage::{ClosedAsk, NotificationStore, OwnerQuestion, SilentHost, TopicMark};
+use crate::storage::{ClosedAsk, NotificationStore, OwnerQuestion, SilentHost};
 use crate::store::Result;
 
 fn open_owner_questions(conn: &Connection, since: i64) -> rusqlite::Result<Vec<OwnerQuestion>> {
@@ -28,24 +28,6 @@ fn open_owner_questions(conn: &Connection, since: i64) -> rusqlite::Result<Vec<O
             who: r.get(3)?,
             text: r.get(4)?,
             at: r.get(5)?,
-        })
-    })?
-    .collect()
-}
-
-fn topic_marks(conn: &Connection) -> rusqlite::Result<Vec<TopicMark>> {
-    let mut stmt = conn.prepare(
-        "SELECT t.project, t.name, COALESCE((SELECT MAX(id) FROM messages o
-                    WHERE o.project = t.project AND o.topic = t.name AND o.sender = 'owner'), 0),
-                (SELECT MAX(created_at) FROM messages x WHERE x.project = t.project AND x.topic = t.name)
-         FROM topics t ORDER BY t.project, t.name",
-    )?;
-    stmt.query_map([], |r| {
-        Ok(TopicMark {
-            project: r.get(0)?,
-            topic: r.get(1)?,
-            owner_last: r.get(2)?,
-            last_at: r.get(3)?,
         })
     })?
     .collect()
@@ -113,9 +95,6 @@ fn forget_seen(conn: &Connection, before: i64) -> rusqlite::Result<()> {
 impl<T: OnConn> NotificationStore for T {
     fn open_owner_questions(&self, since: i64) -> Result<Vec<OwnerQuestion>> {
         self.on(|c| open_owner_questions(c, since))
-    }
-    fn topic_marks(&self) -> Result<Vec<TopicMark>> {
-        self.on(topic_marks)
     }
     fn closed_asks(&self, since: i64) -> Result<Vec<ClosedAsk>> {
         self.on(|c| closed_asks(c, since))

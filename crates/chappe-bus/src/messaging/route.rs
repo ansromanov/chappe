@@ -517,18 +517,6 @@ pub(super) fn budget_refusal(
             ),
         ));
     }
-    let run = facts.agent_run;
-    // A message to the owner is how a stuck topic asks for the pause to be lifted, and an answer
-    // is bounded by its ask.
-    if run >= MAX_AGENT_RUN && !matches!(kind, Kind::Owner | Kind::Approve | Kind::Answer) {
-        return Some((
-            "paused",
-            format!(
-                "this topic is paused: {run} messages of agents in a row without the owner; \
-                 `chappe owner` asks for a decision, and the owner's next message lifts the pause"
-            ),
-        ));
-    }
     None
 }
 

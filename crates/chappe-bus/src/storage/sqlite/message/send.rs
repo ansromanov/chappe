@@ -105,20 +105,7 @@ pub(super) fn budget_facts(
         asks_in_hour,
         announced_in_day,
         pair,
-        agent_run: agent_run(conn, q.project, q.topic)?,
     })
-}
-
-/// Messages of agents (not stewards) in a topic since the last message of the owner.
-pub(crate) fn agent_run(conn: &Connection, project: &str, topic: &str) -> rusqlite::Result<i64> {
-    count(
-        conn,
-        "SELECT COUNT(*) FROM messages
-         WHERE project = ?1 AND topic = ?2 AND sender != 'owner'
-           AND sender NOT IN (SELECT handle FROM sessions WHERE steward = 1)
-           AND id > COALESCE((SELECT MAX(id) FROM messages WHERE project = ?1 AND topic = ?2 AND sender = 'owner'), 0)",
-        params![project, topic],
-    )
 }
 
 pub(super) fn add_rejection(conn: &Connection, r: &Rejection<'_>) -> rusqlite::Result<()> {

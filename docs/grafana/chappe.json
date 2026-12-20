@@ -113,7 +113,7 @@
       "id": 4,
       "type": "timeseries",
       "title": "Refusals per hour by reason",
-      "description": "Budgets, formats and the loop guard (paused).",
+      "description": "Budgets and formats.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"

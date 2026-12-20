@@ -43,7 +43,7 @@ pub struct Period {
     pub answered: i64,
     /// Asks whose time passed without an answer.
     pub expired: i64,
-    /// Refusals by reason: the budgets and the loop guard.
+    /// Refusals by reason: the budgets.
     pub rejections: Vec<(String, i64)>,
     pub topics: Vec<TopicCount>,
 }

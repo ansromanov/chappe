@@ -8,7 +8,6 @@ use crate::registry::NewSession;
 use crate::storage::notification::METHODS;
 use crate::storage::{
     ApprovalStore, ClosedAsk, NewApproval, NewRecord, NotificationStore, OwnerQuestion, SilentHost,
-    TopicMark,
 };
 use crate::store::Agent;
 
@@ -170,37 +169,6 @@ contract_tests! {
                 "written after `since`"
             );
         });
-    }
-
-    topic_marks_date_each_topic_and_name_the_owners_last_message => |s| {
-        s.notification_ways(
-            |s| {
-                s.messages().ensure_project("demo").unwrap();
-                post(s, GENERAL, "audio-1", Kind::Announce, T0);
-                let owner = post(s, GENERAL, OWNER, Kind::Announce, T0 + 1);
-                post(s, GENERAL, "audio-1", Kind::Announce, T0 + 2);
-                vec![owner]
-            },
-            |n, ids| {
-                assert_eq!(
-                    n.topic_marks().unwrap(),
-                    [
-                        TopicMark {
-                            project: "demo".into(),
-                            topic: "events".into(),
-                            owner_last: 0,
-                            last_at: None,
-                        },
-                        TopicMark {
-                            project: "demo".into(),
-                            topic: GENERAL.into(),
-                            owner_last: ids[0],
-                            last_at: Some(T0 + 2),
-                        },
-                    ]
-                );
-            },
-        );
     }
 
     closed_asks_name_the_sender_and_the_receiver => |s| {

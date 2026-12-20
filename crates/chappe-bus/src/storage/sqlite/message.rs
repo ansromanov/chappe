@@ -552,9 +552,6 @@ impl<T: OnConn> MessageStore for T {
     fn budget_facts(&self, q: &BudgetQuery<'_>) -> Result<BudgetFacts> {
         self.in_tx(|c| send::budget_facts(c, q))
     }
-    fn agent_run(&self, project: &str, topic: &str) -> Result<i64> {
-        self.on(|c| send::agent_run(c, project, topic))
-    }
     fn add_rejection(&self, r: &Rejection<'_>) -> Result<()> {
         self.on(|c| send::add_rejection(c, r))
     }

@@ -58,7 +58,7 @@ pub use message::{
     AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord, QueuedMessage,
     Rejection, SentCounts, StewardFacts, StewardNotice, TopicFacts,
 };
-pub use notification::{ClosedAsk, NotificationStore, OwnerQuestion, SilentHost, TopicMark};
+pub use notification::{ClosedAsk, NotificationStore, OwnerQuestion, SilentHost};
 pub(crate) use postgres::describe as describe_postgres;
 /// A database of its own on the test server, for PostgreSQL tests outside this module.
 #[cfg(test)]

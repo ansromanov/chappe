@@ -153,32 +153,16 @@ contract_tests! {
                     asks_in_hour: 1,
                     announced_in_day: 1,
                     pair: 2,
-                    agent_run: 3,
                 },
-                "the pair and the run count from the owner's last message; a steward is not in the run"
+                "the pair counts from the owner's last message"
             );
             let other = BudgetQuery { text: "q2", peer: None, topic: "events", hour_since: T0 + 21, ..q };
             assert_eq!(
                 m.budget_facts(&other).unwrap(),
-                BudgetFacts { sent_in_hour: 1, oldest_in_hour: Some(T0 + 22), announced_in_day: 1, agent_run: 1, ..BudgetFacts::default() }
+                BudgetFacts { sent_in_hour: 1, oldest_in_hour: Some(T0 + 22), announced_in_day: 1, ..BudgetFacts::default() }
             );
             let quiet = BudgetQuery { sender: "nobody", ..other };
-            assert_eq!(m.budget_facts(&quiet).unwrap(), BudgetFacts { agent_run: 1, ..BudgetFacts::default() });
-        });
-    }
-
-    agent_run_counts_agents_since_the_owner_wrote => |s| {
-        s.queue_ways(with_steward, |_, m| {
-            assert_eq!(m.agent_run("demo", GENERAL).unwrap(), 0);
-            add(m, rec("audio-1", Kind::Announce, "one", T0));
-            add(m, rec("bot-1", Kind::Notice, "bot", T0 + 1));
-            add(m, rec("kernel-1", Kind::Announce, "two", T0 + 2));
-            assert_eq!(m.agent_run("demo", GENERAL).unwrap(), 2, "not the steward");
-            assert_eq!(m.agent_run("demo", "events").unwrap(), 0);
-            add(m, rec(OWNER, Kind::Announce, "lifted", T0 + 3));
-            assert_eq!(m.agent_run("demo", GENERAL).unwrap(), 0);
-            add(m, rec("audio-1", Kind::Announce, "three", T0 + 4));
-            assert_eq!(m.agent_run("demo", GENERAL).unwrap(), 1);
+            assert_eq!(m.budget_facts(&quiet).unwrap(), BudgetFacts::default());
         });
     }
 

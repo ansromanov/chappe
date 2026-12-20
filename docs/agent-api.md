@@ -323,8 +323,7 @@ of the card, at its next checkpoint (an idle session is woken like the receiver 
 
 An approval is a signal for the agent, not a credential: chappe executes nothing. It holds for that
 action, target and commit only, once; if the commit changed, ask again. Two requests per session may
-wait at once, six an hour; a request is never refused for the loop guard, because it is how a
-paused topic gets the owner's attention. From the command line: `chappe approve --action merge
+wait at once, six an hour. From the command line: `chappe approve --action merge
 --target acme/app#7 --why ... --head SHA`.
 
 ## The checkpoint of a working session: `POST /v1/inbox`

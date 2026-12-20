@@ -138,8 +138,6 @@ pub struct BudgetFacts {
     /// Asks, answers and notices between the sender and the peer in the topic since the
     /// owner last wrote there; 0 without a peer.
     pub pair: i64,
-    /// Messages of agents in the topic since the owner last wrote there.
-    pub agent_run: i64,
 }
 
 /// A refused message, for the noise numbers.
@@ -265,8 +263,6 @@ pub trait MessageStore {
     fn ask_record(&self, id: i64) -> Result<Option<AskRecord>>;
     /// What the budgets of a new message count.
     fn budget_facts(&self, q: &BudgetQuery<'_>) -> Result<BudgetFacts>;
-    /// Messages of agents (not stewards) in the topic since the owner last wrote there.
-    fn agent_run(&self, project: &str, topic: &str) -> Result<i64>;
     /// Notes a refused message.
     fn add_rejection(&self, r: &Rejection<'_>) -> Result<()>;
     /// What the budget of a steward needs to know about `notice`; `in_hour` counts the
@@ -335,7 +331,6 @@ pub(crate) const METHODS: &[&str] = &[
     "project_exists",
     "ask_record",
     "budget_facts",
-    "agent_run",
     "add_rejection",
     "steward_facts",
     "steward_notices_of",
