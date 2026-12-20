@@ -443,6 +443,19 @@ macro_rules! message_over_state {
                 Ok(())
             }
 
+            fn delivery_handles(&self, id: i64) -> Result<Vec<String>> {
+                Ok(self.with(|st| {
+                    let mut out: Vec<String> = st
+                        .deliveries
+                        .iter()
+                        .filter(|d| d.message_id == id)
+                        .map(|d| d.handle.clone())
+                        .collect();
+                    out.sort();
+                    out
+                }))
+            }
+
             fn queued(&self, handle: &str) -> Result<Vec<QueuedMessage>> {
                 Ok(self.with(|st| {
                     let mut out: Vec<QueuedMessage> = queued_where(st, |h| h == handle)

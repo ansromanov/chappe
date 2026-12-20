@@ -21,9 +21,11 @@ mod activity;
 mod client;
 mod http;
 mod project;
+mod report;
 mod workdir;
 mod wrap;
 use client::*;
+use report::*;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -440,99 +442,6 @@ fn message(client: &Client, m: Message, env: &Env) -> Result<Reply, String> {
     Ok(client.post_json("/v1/messages", &body))
 }
 
-fn who(receivers: &[ReceiverRow]) -> String {
-    match receivers {
-        [] => "the owner".to_string(),
-        [one] => one.handle.clone(),
-        many => format!("{} sessions", many.len()),
-    }
-}
-
-/// What to print for a message that was sent, or only looked at.
-fn sent_report(row: &SentRow, kind: &str) -> String {
-    if !row.dry_run {
-        let to = if matches!(kind, "owner" | "approve") || row.route.as_deref() == Some("owner") {
-            "the owner".to_string()
-        } else {
-            who(&row.receivers)
-        };
-        let wake = match row.wake.as_deref() {
-            Some("requested") => {
-                "The session is idle: the host of its machine was asked to wake it.\n"
-            }
-            Some("waiter") => {
-                "The session is idle and waits for messages: it gets this within seconds.\n"
-            }
-            Some("pending") => {
-                "The session is idle: a wake is already on its way and will carry this too.\n"
-            }
-            Some("limit") => {
-                "The session was woken twice in the last hour: this waits for its next checkpoint.\n"
-            }
-            Some("no_host") => {
-                "No host daemon is running on its machine: the session sees this at its next checkpoint.\n"
-            }
-            _ => "",
-        };
-        let fallback = match row.route.as_deref() {
-            Some("owner") => {
-                "Nobody works on that branch now (no session, or it has ended): the owner gets it.\n"
-            }
-            Some("developers") => {
-                "Nobody works on that branch now: offered to the project's developers; the first to run `chappe take` owns it.\n"
-            }
-            _ => "",
-        };
-        return format!(
-            "sent #{} to {} in {}/{}\n{fallback}{wake}",
-            row.id.unwrap_or(0),
-            to,
-            row.project,
-            row.topic
-        );
-    }
-    let mut out = String::from("Not sent yet. Who would get it (the board):\n");
-    for r in &row.receivers {
-        let issue = r.issue.as_deref().unwrap_or("-");
-        let state = if r.active { "active" } else { "idle" };
-        out.push_str(&format!(
-            "  {}  {}  roles {}  issue {}  {}\n",
-            r.handle,
-            r.agent,
-            r.roles.join(","),
-            issue,
-            state
-        ));
-    }
-    out.push_str(&format!(
-        "\nThe message, in {}/{}:\n{}\n\n",
-        row.project, row.topic, row.text
-    ));
-    if !row.similar.is_empty() {
-        out.push_str("This was asked before, and answered:\n");
-        for s in &row.similar {
-            out.push_str(&format!(
-                "  #{} {}\n     -> {}\n",
-                s.id, s.question, s.answer
-            ));
-        }
-        out.push_str("If that answers it, do not ask again.\n\n");
-    }
-    out.push_str(
-        "Look at the board and at the issue of that area first. If the answer is there, do not ask.\nIf it is not, send the same command again with --send.\n",
-    );
-    out
-}
-
-/// What to print for a notice the session took.
-fn taken_report(t: &TakenRow) -> String {
-    let short: String = t.head.chars().take(12).collect();
-    format!(
-        "took {} at {short} ({}, message #{}): it is yours now; the others no longer get it",
-        t.pull, t.reason, t.id
-    )
-}
-
 /// Runs one command; returns the exit status.
 pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let command = match args::parse(args) {
@@ -645,6 +554,21 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                 client.post_json("/v1/pulls/take", &body)
             }),
         },
+        Command::Reply {
+            handle,
+            thread,
+            text,
+        } => match (thread, text) {
+            (Some(thread), Some(text)) => handle_of(handle, env).map(|h| {
+                let body = ReplyBody {
+                    handle: &h,
+                    thread,
+                    text: &text,
+                };
+                client.post_json("/v1/threads/reply", &body)
+            }),
+            _ => Err("reply needs --thread NUMBER and --text TEXT".to_string()),
+        },
         Command::Help | Command::Doctor | Command::Run(_) => unreachable!("handled above"),
     };
     let reply = match reply {
@@ -717,6 +641,12 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                         } else if a.notes.is_empty() {
                             let _ = writeln!(out, "no new messages");
                         }
+                    }
+                    Err(_) => return unexpected(err),
+                },
+                Some("reply") => match serde_json::from_str::<RepliedRow>(&body) {
+                    Ok(r) => {
+                        let _ = writeln!(out, "{}", replied_report(&r));
                     }
                     Err(_) => return unexpected(err),
                 },

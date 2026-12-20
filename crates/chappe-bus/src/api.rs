@@ -11,6 +11,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
 mod pulls;
+mod threads;
 mod waiter;
 
 use crate::auth;
@@ -32,6 +33,7 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/wait", post(waiter::wait_for_wake))
         .route("/v1/wait/ack", post(waiter::ack_wake))
         .route("/v1/pulls/take", post(pulls::take_pull))
+        .route("/v1/threads/reply", post(threads::reply))
         .route("/v1/host/status", get(host_status))
         .route("/v1/host/claim", post(host_claim))
         .route("/v1/host/wakes/{id}", post(host_report))

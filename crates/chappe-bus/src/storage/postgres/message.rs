@@ -321,6 +321,16 @@ fn queue_message(c: &mut Client, id: i64, handles: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn delivery_handles(c: &mut Client, id: i64) -> Result<Vec<String>> {
+    c.query(
+        "SELECT handle FROM deliveries WHERE message_id = $1 ORDER BY handle",
+        &[&id],
+    )?
+    .iter()
+    .map(|r| r.try_get(0).map_err(Into::into))
+    .collect()
+}
+
 const QUEUED_COLUMNS: &str =
     "m.id, m.kind, m.sender, m.sender_name, s.tool, s.machine, m.project, m.topic, m.text,
      m.created_at, m.reply_by,
@@ -579,6 +589,9 @@ on_both! {
         fn queue_message(&self, id: i64, handles: &[String]) -> Result<()> {
             let handles = handles.to_vec();
             self.in_tx(move |c| queue_message(c, id, &handles))
+        }
+        fn delivery_handles(&self, id: i64) -> Result<Vec<String>> {
+            self.on(move |c| delivery_handles(c, id))
         }
         fn queued(&self, handle: &str) -> Result<Vec<QueuedMessage>> {
             let handle = handle.to_owned();

@@ -215,6 +215,25 @@ unclaimed offer, exactly one succeeds, on SQLite and on PostgreSQL alike.
 From the command line: `chappe take --pull acme/app#7 [--head SHA --reason checks-red]`. A lost race
 prints one line, `chappe: taken by dev-xxxx`, and exits 1.
 
+## Replying in a thread: `POST /v1/threads/reply`
+
+A thread is a message and the replies to it. Its sessions are the sender of the first message,
+the sessions it was queued for and every session that replied; the owner is not one of them
+(it sees every thread on its page and writes to all of its sessions). Body:
+`{"handle": "dev-xxxx", "thread": 41, "text": "yes, tagged"}`; `thread` is any message of the
+thread, `text` is one line (white space is collapsed). The reply is stored and queued for the
+other sessions that work; nobody is woken, they read it at their next inbox.
+
+| Status | Meaning |
+|---|---|
+| `201` | `{"id": 44, "thread": 41, "project": "demo", "topic": "general", "receivers": ["dev-yyyy"]}` |
+| `409` | no such message, the thread is closed or archived, or the session is not in it |
+| `422` | the text is empty, too long or has control characters |
+| `429` | the text looks like a token or a private key |
+| `403`, `410` | the token does not own the session, or the session has ended |
+
+From the command line: `chappe reply --thread 41 --text "yes, tagged"`.
+
 ## Addressing a branch: `"to": "branch:<project>/<branch>"`
 
 A `notice` (only a notice; an ask to a branch is `422`) may be addressed to a branch instead of a

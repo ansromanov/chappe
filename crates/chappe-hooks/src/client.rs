@@ -178,6 +178,21 @@ pub(super) struct TakeBody<'a> {
     pub(super) reason: Option<&'a str>,
 }
 
+#[derive(Serialize)]
+pub(super) struct ReplyBody<'a> {
+    pub(super) handle: &'a str,
+    pub(super) thread: i64,
+    pub(super) text: &'a str,
+}
+
+#[derive(Deserialize)]
+pub(super) struct RepliedRow {
+    pub(super) id: i64,
+    /// The first message of the thread.
+    pub(super) thread: i64,
+    pub(super) receivers: Vec<String>,
+}
+
 #[derive(Deserialize)]
 pub(super) struct TakenRow {
     pub(super) id: i64,

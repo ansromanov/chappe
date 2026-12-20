@@ -218,7 +218,7 @@ impl Store {
         if let Some(topic) = topic {
             let text = answer_text(&decided, decided.state);
             match self.owner_message(
-                &decided.handle,
+                std::slice::from_ref(&decided.handle),
                 &decided.project,
                 &topic,
                 &text,

@@ -133,6 +133,7 @@ through_atomic! {
     message_place(id: i64) -> Option<(String, String)>;
     recent_messages(project: &str, topic: &str, limit: usize) -> Vec<crate::chat::Message>;
     queue_message(id: i64, handles: &[String]) -> ();
+    delivery_handles(id: i64) -> Vec<String>;
     queued(handle: &str) -> Vec<QueuedMessage>;
     queued_on(machine: &str) -> Vec<(String, QueuedMessage)>;
     last_delivered(handle: &str) -> Option<i64>;
@@ -343,6 +344,16 @@ contract_tests! {
             assert_eq!(b.state_of(3, "video-1"), "delivered", "a session that has it keeps it");
             let got: Vec<i64> = m.queued("audio-1").unwrap().iter().map(|q| q.id).collect();
             assert_eq!(got, [1, 2, 3]);
+        });
+    }
+
+    delivery_handles_are_every_session_the_message_was_queued_for => |s| {
+        s.queue_ways(queue, |_, m| {
+            m.queue_message(3, &["video-1".to_string(), "audio-1".to_string()]).unwrap();
+            m.mark_delivered("video-1", &[3], T0 + 5).unwrap();
+            assert_eq!(m.delivery_handles(3).unwrap(), ["audio-1", "left-1", "video-1"], "by handle, delivered too");
+            assert_eq!(m.delivery_handles(2).unwrap(), ["audio-1"]);
+            assert!(m.delivery_handles(99).unwrap().is_empty());
         });
     }
 

@@ -28,14 +28,15 @@ impl Store {
         let project = self.registry().session(handle)?.map(|s| s.project);
         let project =
             project.ok_or_else(|| SendError::Unavailable(format!("no session {handle}")))?;
-        self.owner_message(handle, &project, GENERAL, text, None, now)
+        self.owner_message(&[handle.to_string()], &project, GENERAL, text, None, now)
     }
 
-    /// The message of the owner itself: stored in `topic` of `project`, addressed to `handle`
-    /// (a reply when `reply_to` is set), queued for that session only.
+    /// The message of the owner itself: stored in `topic` of `project`, addressed to the first
+    /// of `handles` (a reply when `reply_to` is set), queued for each of them. The wake reported
+    /// is the one of the first.
     pub(super) fn owner_message(
         &self,
-        handle: &str,
+        handles: &[String],
         project: &str,
         topic: &str,
         text: &str,
@@ -44,16 +45,27 @@ impl Store {
     ) -> Result<Dm> {
         let text =
             crate::message::clean_text(text).map_err(|e| SendError::Invalid(e.to_string()))?;
+        let handle = handles
+            .first()
+            .ok_or_else(|| SendError::Unavailable("nobody to send to".into()))?;
         let (id, wake) = self.sending(|tx| {
-            let session = dm_receiver(handle, tx.session(handle)?, now)?;
+            let mut sessions = Vec::new();
+            for h in handles {
+                sessions.push(dm_receiver(h, tx.session(h)?, now)?);
+            }
             let id = tx.add_message(&NewRecord {
                 target: Some(handle),
                 to_handle: Some(handle),
                 reply_to,
                 ..NewRecord::plain(project, topic, OWNER, Kind::Announce, &text, now)
             })?;
-            tx.queue_message(id, &[handle.to_string()])?;
-            Ok((id, decide_wake_in(tx, &session, now, false)?))
+            tx.queue_message(id, handles)?;
+            let mut first = None;
+            for session in &sessions {
+                let wake = decide_wake_in(tx, session, now, false)?;
+                first.get_or_insert(wake);
+            }
+            Ok((id, first.expect("at least one receiver")))
         })?;
         Ok(Dm {
             message: Message {
@@ -65,7 +77,7 @@ impl Store {
                 kind: Kind::Announce,
                 text,
                 created_at: now,
-                target: Some(handle.to_string()),
+                target: Some(handle.clone()),
                 ask: None,
                 answers: None,
                 reply_to,

@@ -135,6 +135,14 @@ mod decide {
 
     use super::*;
 
+    /// (root sender, queued for the root, repliers, the participants)
+    type Case = (
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+        &'static [&'static str],
+    );
+
     fn message(id: i64, sender: &str, reply_to: Option<i64>) -> Message {
         Message {
             id,
@@ -168,15 +176,38 @@ mod decide {
     }
 
     #[test]
-    fn a_reply_goes_to_the_author_of_an_open_thread() {
+    fn an_open_thread_takes_replies_and_another_says_why_not() {
         let open = thread_of(3, vec![message(3, "dev-1", None)], ThreadState::Open).unwrap();
-        assert_eq!(reply_target(&open).unwrap(), ("dev-1", "demo", "audio", 3));
+        assert!(ensure_open(&open).is_ok());
         let closed = Thread {
             state: ThreadState::Archived,
             ..open
         };
-        let err = reply_target(&closed).unwrap_err().to_string();
+        let err = ensure_open(&closed).unwrap_err().to_string();
         assert_eq!(err, "the thread of #3 is archived: open it to reply");
+    }
+
+    fn handles(of: &[&str]) -> Vec<String> {
+        of.iter().map(|h| h.to_string()).collect()
+    }
+
+    #[test]
+    fn participants_are_the_root_sender_the_queued_and_the_repliers_once_each() {
+        // (root sender, queued for the root, repliers) -> participants
+        let table: [Case; 5] = [
+            ("a", &[], &[], &["a"]),
+            ("a", &["b", "c"], &[], &["a", "b", "c"]),
+            ("a", &["b", "a"], &["c", "b"], &["a", "b", "c"]),
+            (OWNER, &["b"], &[OWNER], &["b"]),
+            (OWNER, &[], &[], &[]),
+        ];
+        for (root, queued, repliers, want) in table {
+            assert_eq!(
+                participants(root, &handles(queued), &handles(repliers)),
+                handles(want),
+                "{root} {queued:?} {repliers:?}"
+            );
+        }
     }
 }
 
@@ -191,4 +222,127 @@ fn a_thread_with_more_replies_than_the_limit_still_opens_at_its_root() {
     let t = s.thread(root).unwrap().unwrap();
     assert_eq!(t.root.id, root);
     assert_eq!(t.replies.len(), 499);
+}
+
+/// `a` asked `b` (the root, queued for `b`); a steward is a third party of nothing.
+fn ask_between(s: &Store, a: &str, b: &str) -> i64 {
+    let root = say(s, a, "is the driver ready?");
+    s.atomic(|tx| tx.queue_message(root, &[b.to_string()]))
+        .unwrap();
+    root
+}
+
+fn texts(s: &Store, handle: &str, now: i64) -> Vec<String> {
+    let inbox = s.inbox(&devbox(), handle, now).unwrap();
+    inbox.messages.into_iter().map(|m| m.text).collect()
+}
+
+#[test]
+fn a_session_replies_in_a_thread_and_the_other_participants_get_it_without_a_wake() {
+    let s = store();
+    let (a, b, c) = (session(&s), session(&s), session(&s));
+    let root = ask_between(&s, &a, &b);
+    let r = s
+        .thread_reply(&devbox(), &b, root, " yes,\n  tagged ", T0 + 1)
+        .unwrap();
+    assert_eq!(
+        r.receivers,
+        std::slice::from_ref(&a),
+        "not the sender, not the owner"
+    );
+    let t = s.thread(root).unwrap().unwrap();
+    assert_eq!(t.replies.len(), 1);
+    assert_eq!(t.replies[0].reply_to, Some(root));
+    assert_eq!(t.replies[0].sender, b);
+    assert_eq!(t.replies[0].text, "yes, tagged", "one cleaned line");
+    assert_eq!(texts(&s, &a, T0 + 2), ["yes, tagged"]);
+    assert!(texts(&s, &b, T0 + 2).is_empty());
+    assert!(texts(&s, &c, T0 + 2).is_empty(), "a bystander gets nothing");
+    // A reply to a reply lands in the same thread.
+    let again = s
+        .thread_reply(&devbox(), &a, t.replies[0].id, "thanks", T0 + 400)
+        .unwrap();
+    assert_eq!(s.thread(again.id).unwrap().unwrap().root.id, root);
+    assert_eq!(again.receivers, [b]);
+}
+
+#[test]
+fn a_reply_of_a_session_is_refused_when_it_is_not_in_the_thread_or_it_is_not_open() {
+    let s = store();
+    let (a, b, c) = (session(&s), session(&s), session(&s));
+    let root = ask_between(&s, &a, &b);
+    let unavailable = |r: Result<Replied>| matches!(r, Err(SendError::Unavailable(_)));
+    assert!(
+        unavailable(s.thread_reply(&devbox(), &c, root, "hi", T0)),
+        "not a participant"
+    );
+    assert!(
+        unavailable(s.thread_reply(&devbox(), &a, 9999, "hi", T0)),
+        "no such thread"
+    );
+    s.set_thread_state(root, ThreadState::Closed, T0).unwrap();
+    assert!(unavailable(s.thread_reply(
+        &devbox(),
+        &b,
+        root,
+        "late",
+        T0 + 1
+    )));
+    s.set_thread_state(root, ThreadState::Open, T0 + 2).unwrap();
+    assert!(matches!(
+        s.thread_reply(&devbox(), &b, root, "  ", T0 + 3),
+        Err(SendError::Invalid(_))
+    ));
+    assert!(
+        matches!(
+            s.thread_reply(&devbox(), &b, root, &"f".repeat(40), T0 + 3),
+            Err(SendError::Refused(_))
+        ),
+        "a token is not sent"
+    );
+    // The handle must be the caller's own.
+    let other = Agent {
+        machine: "host-b".into(),
+        tool: "claude".into(),
+    };
+    assert!(s.thread_reply(&other, &b, root, "hi", T0 + 3).is_err());
+    assert_eq!(s.thread(root).unwrap().unwrap().replies.len(), 0);
+}
+
+#[test]
+fn the_owner_replies_to_every_session_of_the_thread() {
+    let s = store();
+    let (a, b, c) = (session(&s), session(&s), session(&s));
+    let root = ask_between(&s, &a, &b);
+    s.thread_reply(&devbox(), &b, root, "on it", T0 + 1)
+        .unwrap();
+    s.thread_reply(&devbox(), &a, root, "good", T0 + 2).unwrap();
+    // `c` joins by being queued for the thread's root.
+    s.atomic(|tx| tx.queue_message(root, std::slice::from_ref(&c)))
+        .unwrap();
+    let reply = s.owner_reply(root, "ship it", T0 + 3).unwrap();
+    assert_eq!(
+        reply.message.target.as_deref(),
+        Some(a.as_str()),
+        "addressed to the author"
+    );
+    for handle in [&a, &b, &c] {
+        let got = texts(&s, handle, T0 + 1000);
+        assert_eq!(got.last().map(String::as_str), Some("ship it"), "{handle}");
+    }
+}
+
+#[test]
+fn the_owner_reply_skips_a_session_that_left_and_needs_one_who_works() {
+    let s = store();
+    let (a, b) = (session(&s), session(&s));
+    let root = ask_between(&s, &a, &b);
+    s.leave(&devbox(), &a, T0 + 1).unwrap();
+    s.owner_reply(root, "ship it", T0 + 2).unwrap();
+    assert_eq!(texts(&s, &b, T0 + 1000), ["ship it"]);
+    s.leave(&devbox(), &b, T0 + 3).unwrap();
+    assert!(matches!(
+        s.owner_reply(root, "again", T0 + 4),
+        Err(SendError::Unavailable(_))
+    ));
 }

@@ -54,6 +54,10 @@ and no way to greet, thank, acknowledge or report progress. Add --handle HANDLE
       Take a steward's notice offered to you: the first to take it owns it and the
       others no longer get it. --head and --reason say which, when several were offered.
       Nobody takes it in 15 minutes, or the taker goes silent for 2 hours: the owner gets it.
+  reply --thread NUMBER --text TEXT
+      One line in a thread you take part in (the message you asked or answered, or any
+      message of it), for its other sessions. Nobody is woken; they see it at their next
+      inbox. Not for greetings or thanks.
   owner --what TEXT --why TEXT --expect TEXT
       You are blocked on a decision or permission only the owner can give.
   approve --action ACTION --target TEXT --why TEXT [--head SHA] [--by 30m] [--topic NAME]
@@ -136,6 +140,12 @@ pub enum Command {
         pull: Option<String>,
         head: Option<String>,
         reason: Option<String>,
+    },
+    /// One line in a thread, for the other sessions of it.
+    Reply {
+        handle: Option<String>,
+        thread: Option<i64>,
+        text: Option<String>,
     },
     Register(Register),
     Run(Run),
@@ -283,6 +293,17 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             pull: take(&mut pairs, "pull")?,
             head: take(&mut pairs, "head")?,
             reason: take(&mut pairs, "reason")?,
+        },
+        "reply" => Command::Reply {
+            handle: take(&mut pairs, "handle")?,
+            thread: take(&mut pairs, "thread")?
+                .map(|n| {
+                    n.trim_start_matches('#')
+                        .parse()
+                        .map_err(|_| "--thread: a message number".to_string())
+                })
+                .transpose()?,
+            text: take(&mut pairs, "text")?,
         },
         "beat" => Command::Beat {
             handle: take(&mut pairs, "handle")?,
@@ -530,6 +551,27 @@ mod tests {
             })
         );
         assert!(parse_str("take --pull acme/app#7 --to x").is_err());
+    }
+
+    #[test]
+    fn a_reply_names_the_thread_and_the_text() {
+        assert_eq!(
+            parse(&[
+                "reply".into(),
+                "--thread".into(),
+                "#12".into(),
+                "--text".into(),
+                "yes, tagged".into(),
+                "--handle=dev-1".into()
+            ]),
+            Ok(Command::Reply {
+                handle: Some("dev-1".into()),
+                thread: Some(12),
+                text: Some("yes, tagged".into()),
+            })
+        );
+        assert!(parse_str("reply --thread x --text y").is_err());
+        assert!(parse_str("reply --thread 1 --to x").is_err());
     }
 
     #[test]
