@@ -243,6 +243,17 @@ fn recent_messages(
     )
 }
 
+fn sent_ask(conn: &Connection, handle: &str, id: i64) -> rusqlite::Result<Option<Message>> {
+    Ok(messages_where(
+        conn,
+        "sender = ?1 AND id = ?2 AND kind = 'ask'",
+        &[&handle, &id],
+        1,
+    )?
+    .into_iter()
+    .next())
+}
+
 fn queue_message(conn: &Connection, id: i64, handles: &[String]) -> rusqlite::Result<()> {
     for handle in handles {
         conn.execute(
@@ -586,6 +597,9 @@ impl<T: OnConn> MessageStore for T {
     }
     fn session_messages(&self, handle: &str, limit: usize) -> Result<Vec<Message>> {
         self.on(|c| send::session_messages(c, handle, limit))
+    }
+    fn sent_ask(&self, handle: &str, id: i64) -> Result<Option<Message>> {
+        self.on(|c| sent_ask(c, handle, id))
     }
     fn thread_root(&self, id: i64) -> Result<Option<i64>> {
         self.on(|c| send::thread_root(c, id))

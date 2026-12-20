@@ -189,6 +189,23 @@ contract_tests! {
         });
     }
 
+    sent_ask_lookup_is_sender_scoped_and_finds_old_messages => |s| {
+        s.queue_ways(projects, |_, m| {
+            let ask = m
+                .add_message(&NewRecord::plain("demo", GENERAL, "audio-1", Kind::Ask, "old ask", T0))
+                .unwrap();
+            let other = m
+                .add_message(&NewRecord::plain("demo", GENERAL, "kernel-1", Kind::Ask, "other ask", T0 + 1))
+                .unwrap();
+            for i in 0..1_001 {
+                post(m, GENERAL, "audio-1", &format!("later {i}"), T0 + 2 + i);
+            }
+            assert_eq!(m.sent_ask("audio-1", ask).unwrap().map(|x| x.id), Some(ask));
+            assert_eq!(m.sent_ask("kernel-1", ask).unwrap(), None);
+            assert_eq!(m.sent_ask("audio-1", other).unwrap(), None);
+        });
+    }
+
     recent_messages_are_the_last_of_a_topic_oldest_first => |s| {
         s.queue_ways(projects, |b, m| {
             let first = post(m, GENERAL, "dev-1", "m0", T0);

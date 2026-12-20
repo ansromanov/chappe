@@ -126,7 +126,10 @@ pub(super) async fn sent_asks(
     Query(query): Query<SentQuery>,
 ) -> Result<Json<Vec<SentAskView>>, ApiError> {
     state.store.live_session(&agent, &handle, now())?;
-    let messages = state.store.session_messages(&handle, 1_000)?;
+    let messages = match query.id {
+        Some(id) => state.store.sent_ask(&handle, id)?.into_iter().collect(),
+        None => state.store.session_messages(&handle, 1_000)?,
+    };
     let mut asks: Vec<SentAskView> = messages
         .iter()
         .filter(|message| message.sender == handle)

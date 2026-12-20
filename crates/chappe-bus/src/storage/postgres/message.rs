@@ -691,6 +691,10 @@ on_both! {
             let handle = handle.to_owned();
             self.on(move |c| send::session_messages(c, &handle, limit))
         }
+        fn sent_ask(&self, handle: &str, id: i64) -> Result<Option<Message>> {
+            let handle = handle.to_owned();
+            self.on(move |c| send::sent_ask(c, &handle, id))
+        }
         fn thread_root(&self, id: i64) -> Result<Option<i64>> {
             self.on(move |c| send::thread_root(c, id))
         }
