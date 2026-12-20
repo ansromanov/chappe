@@ -76,6 +76,7 @@ fn facts(sessions: Vec<Session>, session: Option<Session>) -> RouteFacts {
         dormant: None,
         issue_sessions: vec![],
         coordinators: vec![],
+        any_coordinators: vec![],
         session,
         ask: None,
     }
@@ -127,8 +128,11 @@ fn a_hand_over_goes_to_the_owner_whoever_works_on_the_branch() {
             "branch:demo/feat/login",
             "not-merging",
             &nobody,
-            owner(Some(
-                "Meant for: branch:demo/feat/login, where nobody works now",
+            Ok((
+                "@coordinator".into(),
+                vec![],
+                Some(BranchRoute::Queued),
+                Some("Meant for: branch:demo/feat/login, where nobody works now; queued for the coordinator".into()),
             )),
         ),
     ];

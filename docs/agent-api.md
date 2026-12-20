@@ -117,7 +117,7 @@ A steward sends only `notice`, always about a pull request:
 | `to` | the author's handle, or `branch:<project>/<branch>` (not `@role` or `project:`); except `main-red`, which may also go to `@dev` or `project:<name>`; for `handed-over` only `owner` or `branch:<project>/<branch>`, and `owner` only for `handed-over` and `digest` (which goes to `owner` alone) |
 | `pull` | not given for `digest`; else `owner/repo#number`; owner and repo of letters, digits, `-`, `_`, `.`; kept as lowercase `owner/repo#N` without leading zeros |
 | `head` | not given for `digest`; else the full head commit id, 40 (SHA-1) or 64 (SHA-256) hex digits, compared lowercase |
-| `reason` | one of `checks-red`, `main-red`, `review-threads`, `not-merging`, `handed-over` (the steward gives up on the pull request), `digest` (a summary for the owner) |
+| `reason` | one of `checks-red`, `main-red`, `review-threads`, `not-merging`, `awaiting-review` (every required check is green or pending and only the review marker is missing), `handed-over` (the steward gives up on the pull request), `digest` (a summary for the owner) |
 
 `main-red` (the default branch went red after the merge) is for the project's developers, not only the
 author of the pull request: it may go to `@dev` or `project:<name>`, and to nothing else among the
@@ -175,7 +175,7 @@ From the command line: `chappe notice --to HANDLE --what ... --why ... --pull ac
 
 ### Offered to the developers when nobody works on the branch
 
-A steward's notice with the reason `checks-red`, `not-merging` or `review-threads`, addressed to
+A steward's notice with the reason `checks-red`, `not-merging`, `review-threads` or `awaiting-review`, addressed to
 `branch:<project>/<branch>` where no session works now, used to reach only the owner. It is offered
 to the project's developers first. The steward sends exactly what it sent before (the same fields,
 the same budget key, one notice per key for good); the service decides:
@@ -194,11 +194,13 @@ the same budget key, one notice per key for good); the service decides:
   message is the branch address.
 - The text gets three lines after the steward's own: who it was offered to and why, what to do (for
   `checks-red` fix the red check named above, for `not-merging` merge the default branch into the
-  branch and see why it does not merge, for `review-threads` answer and resolve the review threads),
+  branch and see why it does not merge, for `review-threads` answer and resolve the review threads,
+  for `awaiting-review` run /code-review on the head, fix the findings and post the review marker
+  naming the full head),
   and ``First to run `chappe take --pull acme/app#7` owns it; untaken in 15 minutes, it goes to the
   owner``. The link is the steward's `link`.
-- Nobody eligible, or a text that would pass the 600-character limit with those lines: the owner,
-  exactly as before (`"route": "owner"`, the `Meant for` line).
+- Nobody eligible: the coordinator chain below. A text that would pass the 600-character limit
+  with those lines: the owner, exactly as before (`"route": "owner"`, the `Meant for` line).
   `main-red` (see above), `handed-over` and a branch somebody works on are routed as before.
 
 The first developer to take it owns it (`POST /v1/pulls/take`, below). The others no longer get it:
@@ -293,10 +295,18 @@ every other form of `to` at most 40. A project that does not exist is `409` (`th
   `not-merging` or `review-threads` goes to the claim before it is offered to the developers.
 - A steward's hand-over (`"reason": "handed-over"`) goes to the owner either way (see
   [Stewards](#notices-post-v1messages)).
-- A steward's notice with `checks-red`, `not-merging` or `review-threads` to a branch nobody
-  works on is offered to the project's developers first (`"route": "developers"`, see
+- A steward's notice with `checks-red`, `not-merging`, `review-threads` or `awaiting-review` to a
+  branch nobody works on is offered to the project's developers first (`"route": "developers"`, see
   [Offered to the developers](#offered-to-the-developers-when-nobody-works-on-the-branch)); the
-  owner gets it when nobody eligible is there, or later when nobody takes it.
+  owner gets it later when nobody takes it.
+- When nobody eligible is there, a **steward's** notice goes on, in this order: a live session of
+  the project working on the issue the branch names (`"route": "issue"`); a live `coordinator` of
+  the project, else a live `coordinator` of any project, as a coordinator is registered under one
+  project but serves them all (`"route": "coordinator"`); else it is queued for the role
+  `coordinator` (target `@coordinator`, `"receivers": []`, `"route": "queued"`) and given to the
+  next session that registers with that role, in any project, for up to a day (`QUEUE_TTL`),
+  once. The owner is never the target of a steward's notice on this path. A notice of an ordinary
+  session still ends at the owner, as described above.
 
 The reply says which happened, in a field present only for branch addresses and hand-overs:
 
@@ -306,7 +316,7 @@ The reply says which happened, in a field present only for branch addresses and 
  "wake": null, "dry_run": false, "route": "session"}
 ```
 
-`"route": "owner"` comes with `"receivers": []`; `"route": "developers"` lists the developers it
+`"route": "owner"` and `"route": "queued"` come with `"receivers": []`; `"route": "developers"` lists the developers it
 was offered to; `"route": "dormant"` names the session whose host is asked to resume it. A dry run gives the same answer without sending.
 The usual budgets apply (a steward's budget for a steward: one notice per pull request, head and
 reason, whichever way it was routed). A notice does not wake an idle session; it reads it at its

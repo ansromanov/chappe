@@ -39,7 +39,8 @@ and a missing binary exits silently (#248).
    the same identity (same `session_id`, else the same project, role and name). With no live
    successor, and for `@role` with nobody live, it is queued for `QUEUE_TTL` (1 day) and delivered
    to the next registrant that matches. The sender is told where the message went: delivered to
-   a successor, queued, or expired (#246).
+   a successor, queued, or expired (#246). A steward's notice for a branch nobody works on ends
+   the same way: queued for `@coordinator`, never the owner (#264).
 
 4. **Ephemeral and cloud runners.** A token scoped to a tool with a variable machine name (a new
    kind next to the per-machine token), provisioned once as an environment secret and labelled

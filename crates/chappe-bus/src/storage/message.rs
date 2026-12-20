@@ -222,6 +222,9 @@ pub trait MessageStore {
     fn recent_messages(&self, project: &str, topic: &str, limit: usize) -> Result<Vec<Message>>;
     /// Queues message `id` for each of `handles`; a session that has it already keeps it.
     fn queue_message(&self, id: i64, handles: &[String]) -> Result<()>;
+    /// Queues for `handle`, who now holds `role`, the messages addressed to `@role` that no
+    /// session was given and that are younger than the queue's lifetime.
+    fn queue_role_messages(&self, handle: &str, role: &str, now: i64) -> Result<()>;
     /// The handles message `id` was queued for, delivered or not, by handle.
     fn delivery_handles(&self, id: i64) -> Result<Vec<String>>;
     /// The messages queued for the session, oldest first.
@@ -312,6 +315,7 @@ pub(crate) const METHODS: &[&str] = &[
     "message_place",
     "recent_messages",
     "queue_message",
+    "queue_role_messages",
     "delivery_handles",
     "queued",
     "queued_on",

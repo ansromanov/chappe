@@ -39,6 +39,7 @@ fn only_a_red_check_a_stuck_merge_and_review_threads_are_offered() {
         ("checks-red", true),
         ("not-merging", true),
         ("review-threads", true),
+        ("awaiting-review", true),
         ("main-red", false),
         ("handed-over", false),
         ("something-else", false),
@@ -615,12 +616,11 @@ fn without_developers_or_for_other_reasons_the_routes_stay_as_they_were() {
         .unwrap();
     assert_eq!(
         (sent.route, receivers(&sent).len()),
-        (Some(BranchRoute::Owner), 0)
+        (Some(BranchRoute::Queued), 0)
     );
-    assert!(
-        sent.text
-            .ends_with("Meant for: branch:demo/feat/nobody, where nobody works now")
-    );
+    assert!(sent.text.ends_with(
+        "Meant for: branch:demo/feat/nobody, where nobody works now; queued for the coordinator"
+    ));
     // A live developer, but a red default branch or a hand-over keep their routes, and so does
     // a notice too long to carry the developers' lines.
     let long = Outgoing {
@@ -640,7 +640,10 @@ fn without_developers_or_for_other_reasons_the_routes_stay_as_they_were() {
         "{}",
         sent.text
     );
-    for reason in ["main-red", "handed-over"] {
+    for (reason, route) in [
+        ("main-red", BranchRoute::Queued),
+        ("handed-over", BranchRoute::Owner),
+    ] {
         let sent = s
             .send(
                 &bot(),
@@ -648,7 +651,7 @@ fn without_developers_or_for_other_reasons_the_routes_stay_as_they_were() {
                 now + 1,
             )
             .unwrap();
-        assert_eq!(sent.route, Some(BranchRoute::Owner), "{reason}");
+        assert_eq!(sent.route, Some(route), "{reason}");
     }
     // Somebody on the branch: it reaches that session, as before.
     let author = on(
@@ -899,4 +902,18 @@ fn an_offer_for_a_project_whose_developers_are_all_idle_goes_to_them_not_the_own
     assert_eq!(sent.route, Some(BranchRoute::Developers));
     assert_eq!(receivers(&sent), [a.as_str(), b.as_str()]);
     assert!(to_owner(&s).is_empty());
+}
+
+#[test]
+fn an_awaiting_review_offer_says_to_review_the_head_and_post_the_marker() {
+    let key = PullKey {
+        pull: "acme/app#7".into(),
+        head: "0123456789abcdef0123456789abcdef01234567".into(),
+        reason: "awaiting-review",
+    };
+    let note = developers_note(&key, "demo", "branch:demo/feat/x");
+    assert!(
+        note.contains("run /code-review on the head, fix the findings, post the review marker naming the full head"),
+        "{note}"
+    );
 }

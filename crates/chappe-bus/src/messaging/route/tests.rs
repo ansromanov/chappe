@@ -343,6 +343,55 @@ fn a_notice_for_a_pull_request_on_another_branch_finds_the_session_of_its_issue_
 }
 
 #[test]
+fn a_branch_notice_reaches_a_coordinator_of_another_project_or_waits_for_one_never_the_owner() {
+    let s = store();
+    let steward = on(&s, &bot(), "steward", "demo", None);
+    let pull = |n: u32, reason: &str| Outgoing {
+        pull: some(&format!("acme/app#{n}")),
+        head: some(HEAD),
+        reason: some(reason),
+        ..notice(&steward, "branch:demo/feat/nobody")
+    };
+    // Nobody live anywhere: queued for the role, not sent to the owner.
+    let sent = s.send(&bot(), pull(1, "awaiting-review"), T0 + 1).unwrap();
+    assert_eq!(
+        (handles(&sent), sent.route),
+        (vec![], Some(BranchRoute::Queued))
+    );
+    // The next coordinator to register, in any project, is given it, once.
+    let boss = on(&s, &mac(), "coordinator", "core", None);
+    let items = s.inbox(&mac(), &boss, T0 + 10).unwrap().messages;
+    assert_eq!(items.len(), 1);
+    assert!(
+        items[0].text.contains("nobody works now"),
+        "{}",
+        items[0].text
+    );
+    let second = s
+        .register(
+            &dev(),
+            NewSession {
+                roles: vec!["coordinator".into()],
+                project: "core".into(),
+                ..NewSession::default()
+            },
+            T0 + 20,
+        )
+        .unwrap()
+        .handle;
+    assert!(
+        s.inbox(&dev(), &second, T0 + 30)
+            .unwrap()
+            .messages
+            .is_empty()
+    );
+    // Now a coordinator of another project is live: it gets the notice.
+    let sent = s.send(&bot(), pull(2, "checks-red"), T0 + 40).unwrap();
+    assert_eq!(sent.route, Some(BranchRoute::Coordinator));
+    assert_eq!(handles(&sent).len(), 1);
+}
+
+#[test]
 fn an_address_that_is_not_a_branch_says_nothing_about_routing() {
     let s = store();
     let me = on(&s, &mac(), "audio", "demo", None);
@@ -418,6 +467,18 @@ mod decide {
             topic_exists: true,
             sessions,
             ..RouteFacts::default()
+        }
+    }
+
+    /// A steward's notice about a pull request to `to`.
+    fn steward_fields(to: &str) -> Fields {
+        Fields {
+            pull: Some(super::super::super::steward::PullKey {
+                pull: "acme/app#7".into(),
+                head: "0123456789abcdef0123456789abcdef01234567".into(),
+                reason: "awaiting-review",
+            }),
+            ..fields(Kind::Notice, Some(to))
         }
     }
 
@@ -747,7 +808,57 @@ mod decide {
             )],
             ..branch_facts()
         };
-        let r = decide_route(Kind::Notice, &me(), &f, &alone, T0).unwrap();
+        let steward = steward_fields("branch:core/fix/live-gate-229");
+        let r = decide_route(Kind::Notice, &me(), &steward, &alone, T0).unwrap();
+        assert_eq!(r.branch_route, Some(BranchRoute::Queued));
+    }
+
+    #[test]
+    fn a_coordinator_of_another_project_takes_it_when_the_project_has_none() {
+        let f = fields(Kind::Notice, Some("branch:core/fix/live-gate-229"));
+        let other = with_role(session("ops-1", "ops", T0), "coordinator", None);
+        let facts = RouteFacts {
+            any_coordinators: vec![other.clone()],
+            ..branch_facts()
+        };
+        let r = decide_route(Kind::Notice, &me(), &f, &facts, T0).unwrap();
+        assert_eq!(
+            (handles(&r), r.target.as_str(), r.branch_route),
+            (
+                vec!["ops-1"],
+                "branch:core/fix/live-gate-229",
+                Some(BranchRoute::Coordinator)
+            )
+        );
+        // The project's own coordinator comes first.
+        let both = RouteFacts {
+            coordinators: vec![with_role(
+                session("core-4", "core", T0 - 9),
+                "coordinator",
+                None,
+            )],
+            any_coordinators: vec![other],
+            ..branch_facts()
+        };
+        let r = decide_route(Kind::Notice, &me(), &f, &both, T0).unwrap();
+        assert_eq!(handles(&r), vec!["core-4"]);
+    }
+
+    #[test]
+    fn no_coordinator_live_the_notice_is_queued_for_the_role_never_the_owner() {
+        let f = steward_fields("branch:core/fix/live-gate-229");
+        let r = decide_route(Kind::Notice, &me(), &f, &branch_facts(), T0).unwrap();
+        assert_eq!(
+            (handles(&r), r.target.as_str(), r.branch_route),
+            (vec![], "@coordinator", Some(BranchRoute::Queued))
+        );
+        assert!(r.note.as_deref().unwrap().contains("nobody works"));
+    }
+
+    #[test]
+    fn a_notice_that_is_not_a_stewards_still_ends_at_the_owner() {
+        let f = fields(Kind::Notice, Some("branch:core/fix/live-gate-229"));
+        let r = decide_route(Kind::Notice, &me(), &f, &branch_facts(), T0).unwrap();
         assert_eq!(r.branch_route, Some(BranchRoute::Owner));
     }
 

@@ -443,6 +443,32 @@ macro_rules! message_over_state {
                 Ok(())
             }
 
+            fn queue_role_messages(&self, handle: &str, role: &str, now: i64) -> Result<()> {
+                self.with(|st| {
+                    let target = format!("@{role}");
+                    let ids: Vec<i64> = st
+                        .messages
+                        .values()
+                        .filter(|m| {
+                            m.target.as_deref() == Some(target.as_str())
+                                && m.created_at >= now - QUEUE_TTL
+                                && !st.deliveries.iter().any(|d| d.message_id == m.id)
+                        })
+                        .map(|m| m.id)
+                        .collect();
+                    for id in ids {
+                        st.deliveries.push(FakeDelivery {
+                            message_id: id,
+                            handle: handle.to_string(),
+                            state: "queued",
+                            handed_at: None,
+                            delivered_at: None,
+                        });
+                    }
+                });
+                Ok(())
+            }
+
             fn delivery_handles(&self, id: i64) -> Result<Vec<String>> {
                 Ok(self.with(|st| {
                     let mut out: Vec<String> = st

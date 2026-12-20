@@ -192,8 +192,8 @@ fn after_the_claim_expires_a_notice_goes_to_the_project_as_today() {
     let sent = s
         .send(&bot(), steward_notice(&steward, "checks-red", HEAD), late)
         .unwrap();
-    // No developer to offer it to either, so the owner, exactly as without a claim.
-    assert_eq!(sent.route, Some(BranchRoute::Owner));
+    // No developer to offer it to either, no coordinator live: queued for one, as without a claim.
+    assert_eq!(sent.route, Some(BranchRoute::Queued));
     assert_eq!(pending_wakes(&s, &author), 0);
 }
 
@@ -319,11 +319,11 @@ fn the_claim_ends_when_its_pull_request_is_merged_or_closed() {
     assert_eq!(route_after(&[pull_event(true)]), Some(BranchRoute::Dormant));
     assert_eq!(
         route_after(&[pull_event(true), merged]),
-        Some(BranchRoute::Owner)
+        Some(BranchRoute::Queued)
     );
     assert_eq!(
         route_after(&[pull_event(true), pull_event(false)]),
-        Some(BranchRoute::Owner)
+        Some(BranchRoute::Queued)
     );
 }
 
@@ -332,7 +332,7 @@ fn a_green_pull_request_has_no_claim_and_a_red_one_keeps_it() {
     let red = [pull_event(true), run_event(false)];
     assert_eq!(route_after(&red), Some(BranchRoute::Dormant));
     let green = [pull_event(true), run_event(false), run_event(true)];
-    assert_eq!(route_after(&green), Some(BranchRoute::Owner));
+    assert_eq!(route_after(&green), Some(BranchRoute::Queued));
 }
 
 #[test]
