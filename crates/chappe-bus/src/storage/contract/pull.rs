@@ -12,7 +12,7 @@ use crate::storage::{
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
 impl Backend {
-    fn pulls(&self) -> &dyn PullStore {
+    pub(super) fn pulls(&self) -> &dyn PullStore {
         match self {
             Backend::Sqlite(s) => s,
             Backend::Fake(s) => s,

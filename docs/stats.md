@@ -21,3 +21,7 @@ For the last 7 days it also shows:
 Two small tables hold what was not kept before: how each webhook ended (forge, repository, kind of
 event, outcome) and which machine reported each wake. They hold no message text and are pruned after
 thirty days. A request with a bad signature is counted in [the metrics](metrics.md) but not stored.
+
+Messages are deleted after [their retention](deployment.md#message-retention) (48 hours by default). The
+numbers above still count them: before a message goes, its share is added to a daily rollup. A window that
+starts in the middle of a UTC day counts the deleted messages of that whole day.

@@ -22,6 +22,7 @@ pub mod nav_view;
 pub mod notifications;
 pub mod pages;
 pub mod registry;
+pub mod retention;
 pub mod session_label;
 pub mod stats;
 pub mod storage;

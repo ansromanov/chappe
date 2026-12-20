@@ -559,6 +559,59 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     );
 ",
     },
+    Migration {
+        sqlite: "
+    -- What the stats count of the messages that retention deleted (retention.rs): per UTC day,
+    -- project, topic, kind, source and, for a direct message, the tools of its sender and
+    -- recipient; and the seconds of each delivery and answer, counted, by the day it happened.
+    CREATE TABLE message_rollup (
+        day INTEGER NOT NULL,
+        project TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        source TEXT NOT NULL,
+        from_tool TEXT NOT NULL,
+        to_tool TEXT NOT NULL,
+        n INTEGER NOT NULL,
+        answered INTEGER NOT NULL,
+        expired INTEGER NOT NULL,
+        closed INTEGER NOT NULL,
+        PRIMARY KEY (day, project, topic, kind, source, from_tool, to_tool)
+    ) STRICT;
+    CREATE TABLE latency_rollup (
+        day INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('delivery', 'answer')),
+        project TEXT NOT NULL,
+        secs INTEGER NOT NULL,
+        n INTEGER NOT NULL,
+        PRIMARY KEY (day, kind, project, secs)
+    ) STRICT;
+",
+        postgres: "
+    CREATE TABLE message_rollup (
+        day BIGINT NOT NULL,
+        project TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        source TEXT NOT NULL,
+        from_tool TEXT NOT NULL,
+        to_tool TEXT NOT NULL,
+        n BIGINT NOT NULL,
+        answered BIGINT NOT NULL,
+        expired BIGINT NOT NULL,
+        closed BIGINT NOT NULL,
+        PRIMARY KEY (day, project, topic, kind, source, from_tool, to_tool)
+    );
+    CREATE TABLE latency_rollup (
+        day BIGINT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('delivery', 'answer')),
+        project TEXT NOT NULL,
+        secs BIGINT NOT NULL,
+        n BIGINT NOT NULL,
+        PRIMARY KEY (day, kind, project, secs)
+    );
+",
+    },
 ];
 
 /// The index of the first step whose PostgreSQL side is not [`BEFORE_POSTGRES`].

@@ -69,6 +69,29 @@ a network; see [PostgreSQL](configuration.md#postgresql). For a private certific
 migrations at start and refuses a database written by a newer version. Update the service first, then
 the clients.
 
+## Message retention
+
+Messages older than `CHAPPE_RETENTION` (default 48 hours, `0` keeps everything) are deleted every ten
+minutes, in batches, with their deliveries, thread rows and approvals. Kept until they are done with: an
+ask that still waits for an answer, an approval that waits for a decision, a message nobody has received
+yet (still queued or handed over), and anything a kept message refers to (the ask of a kept answer, the root
+of a kept reply).
+
+Before a message goes, what `/stats` and `/metrics` count of it (`chappe_messages_total`, closed asks, the
+answer and delivery times, asks and the pairs of tools, by UTC day) is added to two small tables. The
+`/metrics` counters and histograms and the all-time totals are exactly the same afterwards. The `/stats`
+windows (day, week) count a deleted message by its UTC day, so they are day-granular once messages are
+deleted: a window that starts in the middle of a day counts that whole day. The tool pair of a direct
+message is taken when it is deleted (`?` if the session is gone by then).
+
+A notice of a steward (`steward_notices`) is deleted with its message, so after the retention the same pull
+request and head can be noticed again: the once-per-head rule holds for the retention window only.
+
+`chappe-bus prune` deletes what the retention allows once; `chappe-bus prune --all` deletes every
+message nobody waits on, whatever its age (the first run on an old database). It reads `CHAPPE_DB` like the
+service, runs in one transaction and may run while the service is up. Take a
+[backup](#backups-and-upgrades) first: the deleted text is gone.
+
 ## Connecting machines
 
 On every machine where agents run, install `chappe` (and `chappe-host` if wanted), put the token in

@@ -102,6 +102,14 @@ impl Store {
         self.db.atomic(f)
     }
 
+    /// [`Store::atomic`] that takes the write lock at once on SQLite; for reading, then writing.
+    pub(crate) fn atomic_write<R>(
+        &self,
+        f: impl FnOnce(&mut dyn crate::storage::Tx) -> Result<R>,
+    ) -> Result<R> {
+        self.db.atomic_write(f)
+    }
+
     pub fn metrics(&self) -> &std::sync::Arc<crate::metrics::Metrics> {
         &self.metrics
     }

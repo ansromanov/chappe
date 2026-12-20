@@ -19,6 +19,7 @@ mod message;
 mod notification;
 mod pull;
 mod registry;
+mod retention;
 mod stats;
 mod task;
 mod wake;
@@ -59,9 +60,26 @@ struct State {
     collisions: BTreeMap<(String, String, String, String), i64>,
     /// When a pair was introduced for a merged head: by the pair in order and the head.
     introductions: BTreeMap<(String, String, String), i64>,
+    /// What retention deleted, counted: by UTC day, project, topic, kind, source and, for a
+    /// direct message, the tools of its sender and recipient.
+    message_rollup: BTreeMap<RollupKey, RollupCounts>,
+    /// The seconds of deliveries and answers that were deleted, counted: by UTC day, kind
+    /// (`delivery` or `answer`), project and seconds.
+    latency_rollup: BTreeMap<(i64, &'static str, String, i64), i64>,
     forge: forge::ForgeState,
     /// The task cache, by forge, repository, number and kind.
     tasks: BTreeMap<(String, String, i64, crate::tasks::facts::TaskKind), super::StoredTask>,
+}
+
+/// The key of a row of the message rollup.
+type RollupKey = (i64, String, String, String, String, String, String);
+
+#[derive(Clone, Debug, Default)]
+struct RollupCounts {
+    n: i64,
+    answered: i64,
+    expired: i64,
+    closed: i64,
 }
 
 /// A stored session and what the stored row has beyond [`Session`].

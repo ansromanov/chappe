@@ -11,6 +11,8 @@ use crate::storage::{
 };
 use crate::store::Result;
 
+const DAY: i64 = 86_400;
+
 /// The fake keeps no file; it says it takes one page.
 const NOMINAL_SIZE_BYTES: i64 = 4096;
 
@@ -30,7 +32,7 @@ fn counted<'a>(keys: impl IntoIterator<Item = Vec<&'a str>>) -> Counted {
         .collect()
 }
 
-fn source(sender: &str) -> &'static str {
+pub(super) fn source(sender: &str) -> &'static str {
     match sender {
         OWNER => OWNER,
         FORGE => FORGE,
@@ -39,23 +41,88 @@ fn source(sender: &str) -> &'static str {
     }
 }
 
+/// The rollup rows whose day ends after `since`.
+fn rolled(
+    st: &State,
+    since: i64,
+) -> impl Iterator<Item = (&super::RollupKey, &super::RollupCounts)> + '_ {
+    st.message_rollup
+        .iter()
+        .filter(move |(k, _)| (k.0 + 1) * DAY > since)
+}
+
+/// Counts of the rollup rows by the key `by` makes of each, where `value` is not 0.
+fn rolled_by<K: Ord>(
+    st: &State,
+    since: i64,
+    by: impl Fn(&super::RollupKey) -> K,
+    value: impl Fn(&super::RollupCounts) -> i64,
+) -> BTreeMap<K, i64> {
+    let mut out = BTreeMap::new();
+    for (k, v) in rolled(st, since).filter(|(_, v)| value(v) != 0) {
+        *out.entry(by(k)).or_insert(0) += value(v);
+    }
+    out
+}
+
+/// `live` and `rolled`, added key by key.
+fn merged<K: Ord>(mut live: BTreeMap<K, i64>, rolled: BTreeMap<K, i64>) -> BTreeMap<K, i64> {
+    for (k, n) in rolled {
+        *live.entry(k).or_insert(0) += n;
+    }
+    live
+}
+
+/// Each deleted delivery or answer time of `kind` made after `since`, with its project.
+fn rolled_times<'a>(
+    st: &'a State,
+    kind: &'a str,
+    since: i64,
+) -> impl Iterator<Item = (&'a str, i64)> + 'a {
+    st.latency_rollup
+        .iter()
+        .filter(move |((day, k, ..), _)| *k == kind && (day + 1) * DAY > since)
+        .flat_map(|((_, _, project, secs), n)| {
+            std::iter::repeat_n((project.as_str(), *secs), *n as usize)
+        })
+}
+
 fn metric_counts(st: &State) -> MetricCounts {
     let msgs = || st.messages.values();
     MetricCounts {
-        messages: counted(
-            msgs().map(|m| vec![m.project.as_str(), m.kind.stored(), source(&m.sender)]),
-        ),
+        messages: merged(
+            count(msgs().map(|m| {
+                vec![
+                    m.project.clone(),
+                    m.kind.stored().to_string(),
+                    source(&m.sender).to_string(),
+                ]
+            })),
+            rolled_by(
+                st,
+                i64::MIN,
+                |k| vec![k.1.clone(), k.3.clone(), k.4.clone()],
+                |v| v.n,
+            ),
+        )
+        .into_iter()
+        .collect(),
         rejections: counted(
             st.rejections
                 .iter()
                 .map(|(_, project, reason)| vec![project.as_str(), reason.as_str()]),
         ),
-        asks_closed: counted(
-            st.ask_closed
-                .keys()
-                .filter_map(|id| st.messages.get(id))
-                .map(|m| vec![m.project.as_str()]),
-        ),
+        asks_closed: merged(
+            count(
+                st.ask_closed
+                    .keys()
+                    .filter_map(|id| st.messages.get(id))
+                    .map(|m| vec![m.project.clone()]),
+            ),
+            rolled_by(st, i64::MIN, |k| vec![k.1.clone()], |v| v.closed),
+        )
+        .into_iter()
+        .collect(),
         deliveries: counted(st.deliveries.iter().map(|d| vec![d.state])),
         wakes: counted(st.wakes.values().map(|w| vec![w.state.as_str()])),
         approvals: counted(st.approvals.values().map(|a| vec![a.state.as_str()])),
@@ -106,11 +173,18 @@ fn answers(st: &State, since: i64) -> impl Iterator<Item = (&super::FakeMessage,
 fn metric_times(st: &State, delivery_bounds: &[f64], answer_bounds: &[f64]) -> MetricTimes {
     MetricTimes {
         deliveries: buckets(
-            delivery_times(st, i64::MIN).map(|d| (vec![], d)),
+            delivery_times(st, i64::MIN)
+                .map(|d| (vec![], d))
+                .chain(rolled_times(st, "delivery", i64::MIN).map(|(_, d)| (vec![], d))),
             delivery_bounds,
         ),
         answers: buckets(
-            answers(st, i64::MIN).map(|(ask, d)| (vec![ask.project.clone()], d)),
+            answers(st, i64::MIN)
+                .map(|(ask, d)| (vec![ask.project.clone()], d))
+                .chain(
+                    rolled_times(st, "answer", i64::MIN)
+                        .map(|(project, d)| (vec![project.to_string()], d)),
+                ),
             answer_bounds,
         ),
     }
@@ -123,22 +197,44 @@ fn period_facts(st: &State, since: i64, now: i64) -> PeriodFacts {
         .filter(|m| m.kind.stored() == Kind::Ask.stored())
         .collect();
     PeriodFacts {
-        messages: count(recent().map(|m| (m.project.clone(), m.kind.stored())))
-            .into_iter()
-            .map(|((project, kind), count)| MessageCount {
-                project,
-                kind: kind.to_string(),
-                count,
-            })
+        messages: merged(
+            count(recent().map(|m| (m.project.clone(), m.kind.stored().to_string()))),
+            rolled_by(st, since, |k| (k.1.clone(), k.3.clone()), |v| v.n),
+        )
+        .into_iter()
+        .map(|((project, kind), count)| MessageCount {
+            project,
+            kind,
+            count,
+        })
+        .collect(),
+        delivery_times: delivery_times(st, since)
+            .chain(rolled_times(st, "delivery", since).map(|(_, d)| d))
+            .map(|d| d.max(0))
             .collect(),
-        delivery_times: delivery_times(st, since).map(|d| d.max(0)).collect(),
-        answer_times: answers(st, since).map(|(_, d)| d.max(0)).collect(),
-        asks: asks.len() as i64,
-        answered: asks.iter().filter(|m| answered(m.id)).count() as i64,
+        answer_times: answers(st, since)
+            .map(|(_, d)| d)
+            .chain(rolled_times(st, "answer", since).map(|(_, d)| d))
+            .map(|d| d.max(0))
+            .collect(),
+        asks: asks.len() as i64
+            + rolled(st, since)
+                .filter(|(k, _)| k.3 == "ask")
+                .map(|(_, v)| v.n)
+                .sum::<i64>(),
+        answered: asks.iter().filter(|m| answered(m.id)).count() as i64
+            + rolled(st, since)
+                .filter(|(k, _)| k.3 == "ask")
+                .map(|(_, v)| v.answered)
+                .sum::<i64>(),
         expired: asks
             .iter()
             .filter(|m| m.reply_by.is_some_and(|r| r < now) && !answered(m.id))
-            .count() as i64,
+            .count() as i64
+            + rolled(st, since)
+                .filter(|(k, _)| k.3 == "ask")
+                .map(|(_, v)| v.expired)
+                .sum::<i64>(),
         rejections: count(
             st.rejections
                 .iter()
@@ -147,14 +243,17 @@ fn period_facts(st: &State, since: i64, now: i64) -> PeriodFacts {
         )
         .into_iter()
         .collect(),
-        topics: count(recent().map(|m| (m.project.clone(), m.topic.clone())))
-            .into_iter()
-            .map(|((project, topic), count)| TopicCount {
-                project,
-                topic,
-                count,
-            })
-            .collect(),
+        topics: merged(
+            count(recent().map(|m| (m.project.clone(), m.topic.clone()))),
+            rolled_by(st, since, |k| (k.1.clone(), k.2.clone()), |v| v.n),
+        )
+        .into_iter()
+        .map(|((project, topic), count)| TopicCount {
+            project,
+            topic,
+            count,
+        })
+        .collect(),
     }
 }
 
@@ -197,18 +296,24 @@ fn traffic_since(st: &State, since: i64) -> TrafficFacts {
             count,
         })
         .collect(),
-        pairs: count(
-            st.messages
-                .values()
-                .filter(|m| m.created_at > since)
-                .filter_map(|m| {
-                    let to = m.to_handle.as_deref()?;
-                    let from = match m.sender.as_str() {
-                        OWNER | FORGE => m.sender.clone(),
-                        s => tool(s),
-                    };
-                    Some((from, tool(to)))
-                }),
+        pairs: merged(
+            count(
+                st.messages
+                    .values()
+                    .filter(|m| m.created_at > since)
+                    .filter_map(|m| {
+                        let to = m.to_handle.as_deref()?;
+                        let from = match m.sender.as_str() {
+                            OWNER | FORGE => m.sender.clone(),
+                            s => tool(s),
+                        };
+                        Some((from, tool(to)))
+                    }),
+            ),
+            rolled_by(st, since, |k| (k.5.clone(), k.6.clone()), |v| v.n)
+                .into_iter()
+                .filter(|((_, to), _)| !to.is_empty())
+                .collect(),
         )
         .into_iter()
         .map(|((from, to), count)| Pair { from, to, count })

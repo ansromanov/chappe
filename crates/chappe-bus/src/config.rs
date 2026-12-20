@@ -34,6 +34,10 @@ pub struct Config {
     /// Machines the operator expects (`CHAPPE_EXPECTED_MACHINES=host-a,host-b`): one with no
     /// token and no signal is listed on the Hosts page as never joined. Empty: none.
     pub expected_machines: Vec<String>,
+    /// How long messages are kept (`CHAPPE_RETENTION`: `48h`, `7d`; `0` keeps them all), in
+    /// seconds. Older ones are deleted by the service's periodic tick, their numbers kept
+    /// for `/stats` and `/metrics`. Unset: 48 hours.
+    pub retention_secs: i64,
 }
 
 impl Config {
@@ -67,8 +71,33 @@ impl Config {
             expected_machines: parse_machines(
                 &get("CHAPPE_EXPECTED_MACHINES").unwrap_or_default(),
             )?,
+            retention_secs: retention_secs(get("CHAPPE_RETENTION").as_deref())?,
         })
     }
+}
+
+/// `CHAPPE_RETENTION` in seconds: a whole number of hours (`48h`) or days (`7d`); `0` is off.
+/// Unset or empty: 48 hours. Anything else is refused, so a typo does not change what is deleted.
+fn retention_secs(value: Option<&str>) -> Result<i64, String> {
+    let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(crate::retention::DEFAULT_KEEP_SECS);
+    };
+    let bad =
+        || format!("CHAPPE_RETENTION {v:?}: expected 0, or a number of hours (48h) or days (7d)");
+    if v == "0" {
+        return Ok(0);
+    }
+    let (digits, unit) = match (v.strip_suffix('h'), v.strip_suffix('d')) {
+        (Some(d), _) => (d, 3_600),
+        (_, Some(d)) => (d, 86_400),
+        _ => return Err(bad()),
+    };
+    digits
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n > 0)
+        .and_then(|n| n.checked_mul(unit))
+        .ok_or_else(bad)
 }
 
 /// Where the data is: `CHAPPE_DB`.
@@ -360,6 +389,39 @@ mod tests {
         for bad in ["0", "-2", "soon", "1.5", "", "99999999999999999"] {
             let c = Config::from_lookup(|k| (k == "CHAPPE_QUIET_DAYS").then(|| bad.to_string()));
             assert_eq!(c.unwrap().quiet_after_secs, week, "{bad}");
+        }
+    }
+
+    #[test]
+    fn retention_defaults_to_two_days_and_takes_hours_days_or_zero() {
+        let hours = |h: i64| h * 3_600;
+        assert_eq!(config(&[]).unwrap().retention_secs, hours(48));
+        let with = |v: &str| {
+            Config::from_lookup(|k| (k == "CHAPPE_RETENTION").then(|| v.to_string()))
+                .unwrap()
+                .retention_secs
+        };
+        assert_eq!(with("12h"), hours(12));
+        assert_eq!(with(" 7d "), hours(7 * 24));
+        assert_eq!(with("0"), 0, "off");
+        assert_eq!(with(""), hours(48), "empty is unset");
+    }
+
+    #[test]
+    fn a_bad_retention_is_refused_not_guessed() {
+        for bad in [
+            "soon",
+            "48",
+            "-1h",
+            "0h",
+            "1.5d",
+            "h",
+            "99999999999999999d",
+            "2w",
+        ] {
+            let c = Config::from_lookup(|k| (k == "CHAPPE_RETENTION").then(|| bad.to_string()));
+            let err = c.err().unwrap_or_default();
+            assert!(err.contains("CHAPPE_RETENTION"), "{bad}: {err}");
         }
     }
 

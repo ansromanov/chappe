@@ -100,6 +100,11 @@ pub(crate) const TABLES: &[Table] = &[
     ]),
     table("branch_pulls", &["project", "branch", "open", "green", "at"]),
     table("introductions", &["a", "b", "head", "at"]),
+    table("message_rollup", &[
+        "day", "project", "topic", "kind", "source", "from_tool", "to_tool", "n", "answered",
+        "expired", "closed",
+    ]),
+    table("latency_rollup", &["day", "kind", "project", "secs", "n"]),
 ];
 
 /// What was found before (and, for the rows, after) the target's migrations ran.

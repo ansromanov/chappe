@@ -34,6 +34,7 @@ mod notification;
 /// Its two transitions are raced on two connections by the contract suite.
 pub(in crate::storage) mod pull;
 mod registry;
+mod retention;
 mod stats;
 mod task;
 mod wake;

@@ -15,9 +15,9 @@ use crate::storage::{
 use crate::store::Agent;
 
 /// The messages [`seed`] posts.
-struct Seeded {
-    ask: i64,
-    late_ask: i64,
+pub(super) struct Seeded {
+    pub(super) ask: i64,
+    pub(super) late_ask: i64,
 }
 
 impl Backend {
@@ -48,7 +48,7 @@ impl Backend {
 /// Two sessions of two tools and a little of everything: asks (one answered, one run out),
 /// an owner's message, a forge line, an old announcement, an approval card, deliveries,
 /// refusals, a wake and the two logs.
-fn seed(s: &Backend) -> Seeded {
+pub(super) fn seed(s: &Backend) -> Seeded {
     let m = s.messages();
     m.ensure_project("demo").unwrap();
     let new = NewSession {

@@ -19,6 +19,7 @@ mod message;
 mod notification;
 mod pull;
 pub(crate) mod registry;
+mod retention;
 mod stats;
 mod task;
 mod wake;
@@ -102,6 +103,15 @@ impl Sqlite {
     pub fn atomic<R>(&self, f: impl FnOnce(&mut dyn Tx) -> Result<R>) -> Result<R> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        let out = f(&mut SqliteTx { conn: &tx })?;
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// [`Sqlite::atomic`] with `BEGIN IMMEDIATE`.
+    pub fn atomic_write<R>(&self, f: impl FnOnce(&mut dyn Tx) -> Result<R>) -> Result<R> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let out = f(&mut SqliteTx { conn: &tx })?;
         tx.commit()?;
         Ok(out)

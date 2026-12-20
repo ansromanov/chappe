@@ -519,8 +519,12 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                 },
             )
         }),
-        Command::Topics { project } => {
-            let q = query(project.as_deref(), None, None);
+        Command::Topics { project, all } => {
+            let mut q = query(project.as_deref(), None, None);
+            if all {
+                q.push(if q.is_empty() { '?' } else { '&' });
+                q.push_str("all=1");
+            }
             Ok(client.get(&format!("/v1/topics{q}")))
         }
         Command::Message(m) => message(&client, m, env),
@@ -619,6 +623,10 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                 Some("topic") => match serde_json::from_str::<TopicRow>(&body) {
                     Ok(t) => {
                         let _ = writeln!(out, "created #{} in {}", t.name, t.project);
+                        let _ = writeln!(
+                            out,
+                            "It is listed by `chappe topics` after its first message; `chappe topics --all` lists it now."
+                        );
                     }
                     Err(_) => return unexpected(err),
                 },

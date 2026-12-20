@@ -1,6 +1,7 @@
 //! `chappe-bus` serves the page and the agent interface.
 //! `chappe-bus backup <file>` writes a consistent copy of the database.
 //! `chappe-bus migrate-db --from <file>` copies a SQLite database into PostgreSQL.
+//! `chappe-bus prune [--all]` deletes old messages, keeping their numbers for the stats.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -12,7 +13,7 @@ use chappe_bus::web::{AppState, serve as serve_web};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-const USAGE: &str = "usage: chappe-bus            run the service (settings in CHAPPE_* variables)\n       chappe-bus backup FILE  copy the database to FILE, which must not exist\n       chappe-bus migrate-db --from SQLITE_FILE [--to URL | --to-env VAR]\n                               copy a SQLite database into an empty PostgreSQL database\n                               (URL by default from CHAPPE_MIGRATE_TO)";
+const USAGE: &str = "usage: chappe-bus            run the service (settings in CHAPPE_* variables)\n       chappe-bus backup FILE  copy the database to FILE, which must not exist\n       chappe-bus migrate-db --from SQLITE_FILE [--to URL | --to-env VAR]\n                               copy a SQLite database into an empty PostgreSQL database\n                               (URL by default from CHAPPE_MIGRATE_TO)\n       chappe-bus prune [--all]\n                               delete the messages older than CHAPPE_RETENTION (default 48h), or with\n                               --all every message nobody waits on; the numbers of /stats and /metrics stay";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -28,6 +29,7 @@ async fn main() -> ExitCode {
         ["migrate-db", rest @ ..] => chappe_bus::migrate::run(rest, |k| std::env::var(k).ok())
             .map(|out| print!("{out}"))
             .map_err(Into::into),
+        ["prune", rest @ ..] => prune(rest),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -46,6 +48,19 @@ fn backup(dest: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
     Store::open_db(&config.db)?.backup_to(dest)?;
     println!("database copied to {}", dest.display());
+    Ok(())
+}
+
+fn prune(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::from_env()?;
+    let store = Store::open_db(&config.db)?;
+    let out = chappe_bus::retention::run(
+        args,
+        &store,
+        config.retention_secs,
+        chappe_bus::store::now(),
+    )?;
+    print!("{out}");
     Ok(())
 }
 
@@ -92,7 +107,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
-    tokio::spawn(digests(state.clone()));
+    tokio::spawn(digests(state.clone(), config.retention_secs));
     serve_web(listener, state, async move {
         wait_for_signal().await;
         eprintln!("chappe-bus: shutting down");
@@ -102,8 +117,9 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Writes the digest of a finished day once, a few minutes into the next one.
-async fn digests(state: chappe_bus::web::Shared) {
+/// The service's periodic work: queue and offer sweeps, the digest of a finished day (once, a
+/// few minutes into the next one) and the deletion of messages past their retention.
+async fn digests(state: chappe_bus::web::Shared, retention_secs: i64) {
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
     loop {
         tick.tick().await;
@@ -118,6 +134,21 @@ async fn digests(state: chappe_bus::web::Shared) {
         match state.store.post_digests(chappe_bus::store::now()) {
             Ok(pages) => pages.into_iter().for_each(|p| state.notify(p)),
             Err(e) => eprintln!("chappe-bus: digest: {e}"),
+        }
+        // After the digest, which counts the day just ended. On a thread of its own: the
+        // transactions are short, but they must not hold up this runtime.
+        let pruning = state.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            pruning
+                .store
+                .prune_messages(chappe_bus::store::now(), retention_secs)
+        })
+        .await;
+        match result {
+            Ok(Ok(done)) if done.deleted == 0 => {}
+            Ok(Ok(done)) => eprintln!("chappe-bus: retention: deleted {} messages", done.deleted),
+            Ok(Err(e)) => eprintln!("chappe-bus: retention: {e}"),
+            Err(e) => eprintln!("chappe-bus: retention: {e}"),
         }
     }
 }

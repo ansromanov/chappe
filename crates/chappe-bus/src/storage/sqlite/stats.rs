@@ -35,11 +35,14 @@ fn metric_counts(conn: &Connection) -> rusqlite::Result<MetricCounts> {
     Ok(MetricCounts {
         messages: grouped(
             conn,
-            "SELECT project, kind,
-                    CASE sender WHEN 'owner' THEN 'owner' WHEN 'forge' THEN 'forge' WHEN 'chappe' THEN 'chappe'
-                    ELSE 'agent' END,
-                    COUNT(*)
-             FROM messages GROUP BY 1, 2, 3",
+            "SELECT project, kind, source, SUM(n) FROM (
+                 SELECT project, kind,
+                        CASE sender WHEN 'owner' THEN 'owner' WHEN 'forge' THEN 'forge' WHEN 'chappe' THEN 'chappe'
+                        ELSE 'agent' END AS source,
+                        COUNT(*) AS n
+                 FROM messages GROUP BY 1, 2, 3
+                 UNION ALL SELECT project, kind, source, n FROM message_rollup)
+             GROUP BY 1, 2, 3",
             3,
         )?,
         rejections: grouped(
@@ -49,7 +52,10 @@ fn metric_counts(conn: &Connection) -> rusqlite::Result<MetricCounts> {
         )?,
         asks_closed: grouped(
             conn,
-            "SELECT m.project, COUNT(*) FROM ask_closed c JOIN messages m ON m.id = c.message_id
+            "SELECT project, SUM(n) FROM (
+                 SELECT m.project AS project, COUNT(*) AS n
+                 FROM ask_closed c JOIN messages m ON m.id = c.message_id GROUP BY 1
+                 UNION ALL SELECT project, closed FROM message_rollup WHERE closed > 0)
              GROUP BY 1",
             1,
         )?,
@@ -60,7 +66,8 @@ fn metric_counts(conn: &Connection) -> rusqlite::Result<MetricCounts> {
 }
 
 /// Durations of whole seconds counted into `bounds` by the database: `inner` selects
-/// `labels` label columns named `l0`, `l1`... and `d`, the duration.
+/// `labels` label columns named `l0`, `l1`... then `d`, the duration, and `w`, how many
+/// times it happened (a row of the rollup stands for many).
 fn time_buckets(
     conn: &Connection,
     inner: &str,
@@ -69,7 +76,7 @@ fn time_buckets(
 ) -> rusqlite::Result<Vec<TimeBuckets>> {
     let cols: String = bounds
         .iter()
-        .map(|b| format!(", COALESCE(SUM(d <= {b}), 0)"))
+        .map(|b| format!(", COALESCE(SUM(w * (d <= {b})), 0)"))
         .collect();
     let select = (0..labels).map(|i| format!("l{i}, ")).collect::<String>();
     let group = (1..=labels)
@@ -77,7 +84,7 @@ fn time_buckets(
         .collect::<Vec<_>>()
         .join(", ");
     let sql = format!(
-        "SELECT {select}COUNT(*), COALESCE(SUM(d), 0){cols} FROM ({inner}) {}",
+        "SELECT {select}COALESCE(SUM(w), 0), COALESCE(SUM(d * w), 0){cols} FROM ({inner}) {}",
         if labels == 0 {
             String::new()
         } else {
@@ -114,16 +121,18 @@ fn metric_times(
     Ok(MetricTimes {
         deliveries: time_buckets(
             conn,
-            "SELECT d.delivered_at - m.created_at AS d FROM deliveries d
+            "SELECT d.delivered_at - m.created_at AS d, 1 AS w FROM deliveries d
              JOIN messages m ON m.id = d.message_id
-             WHERE d.state = 'delivered' AND d.delivered_at IS NOT NULL",
+             WHERE d.state = 'delivered' AND d.delivered_at IS NOT NULL
+             UNION ALL SELECT secs, n FROM latency_rollup WHERE kind = 'delivery'",
             0,
             delivery_bounds,
         )?,
         answers: time_buckets(
             conn,
-            "SELECT m.project AS l0, a.created_at - m.created_at AS d FROM messages a
-             JOIN messages m ON m.id = a.answers",
+            "SELECT m.project AS l0, a.created_at - m.created_at AS d, 1 AS w FROM messages a
+             JOIN messages m ON m.id = a.answers
+             UNION ALL SELECT project, secs, n FROM latency_rollup WHERE kind = 'answer'",
             1,
             answer_bounds,
         )?,
@@ -145,9 +154,29 @@ fn period_facts(conn: &Connection, since: i64, now: i64) -> rusqlite::Result<Per
             .query_map([since], |r| r.get::<_, i64>(0))?
             .collect()
     };
+    // The rollup is by UTC day: a day counts in the window when it ends after `since`.
+    let rolled = |kind: &str| -> rusqlite::Result<Vec<i64>> {
+        let mut out = Vec::new();
+        let mut stmt = conn.prepare(
+            "SELECT MAX(0, secs), n FROM latency_rollup
+             WHERE kind = ?2 AND (day + 1) * 86400 > ?1",
+        )?;
+        let rows = stmt.query_map(params![since, kind], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+        })?;
+        for row in rows {
+            let (secs, n) = row?;
+            out.extend(std::iter::repeat_n(secs, n as usize));
+        }
+        Ok(out)
+    };
     let messages = conn
         .prepare(
-            "SELECT project, kind, COUNT(*) FROM messages WHERE created_at > ?1 GROUP BY 1, 2",
+            "SELECT project, kind, SUM(n) FROM (
+                 SELECT project, kind, COUNT(*) AS n FROM messages WHERE created_at > ?1 GROUP BY 1, 2
+                 UNION ALL SELECT project, kind, n FROM message_rollup
+                           WHERE (day + 1) * 86400 > ?1)
+             GROUP BY 1, 2",
         )?
         .query_map([since], |r| {
             Ok(MessageCount {
@@ -157,16 +186,18 @@ fn period_facts(conn: &Connection, since: i64, now: i64) -> rusqlite::Result<Per
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let delivery_times = durations(
+    let mut delivery_times = durations(
         "SELECT MAX(0, d.delivered_at - m.created_at) FROM deliveries d
          JOIN messages m ON m.id = d.message_id
          WHERE d.state = 'delivered' AND d.delivered_at IS NOT NULL AND d.delivered_at > ?1",
     )?;
-    let answer_times = durations(
+    let mut answer_times = durations(
         "SELECT MAX(0, a.created_at - m.created_at) FROM messages a
          JOIN messages m ON m.id = a.answers WHERE a.created_at > ?1",
     )?;
-    let (asks, answered, expired) = conn.query_row(
+    delivery_times.extend(rolled("delivery")?);
+    answer_times.extend(rolled("answer")?);
+    let (asks, answered, expired): (i64, i64, i64) = conn.query_row(
         "SELECT COUNT(*),
                 COALESCE(SUM(EXISTS (SELECT 1 FROM messages a WHERE a.answers = m.id)), 0),
                 COALESCE(SUM(m.reply_by < ?2 AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.answers = m.id)), 0)
@@ -174,13 +205,24 @@ fn period_facts(conn: &Connection, since: i64, now: i64) -> rusqlite::Result<Per
         params![since, now],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
+    let (r_asks, r_answered, r_expired): (i64, i64, i64) = conn.query_row(
+        "SELECT COALESCE(SUM(n), 0), COALESCE(SUM(answered), 0), COALESCE(SUM(expired), 0)
+         FROM message_rollup WHERE kind = 'ask' AND (day + 1) * 86400 > ?1",
+        [since],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let (asks, answered, expired) = (asks + r_asks, answered + r_answered, expired + r_expired);
     let rejections = conn
         .prepare("SELECT reason, COUNT(*) FROM rejections WHERE at > ?1 GROUP BY 1")?
         .query_map([since], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let topics = conn
         .prepare(
-            "SELECT project, topic, COUNT(*) FROM messages WHERE created_at > ?1 GROUP BY 1, 2",
+            "SELECT project, topic, SUM(n) FROM (
+                 SELECT project, topic, COUNT(*) AS n FROM messages WHERE created_at > ?1 GROUP BY 1, 2
+                 UNION ALL SELECT project, topic, n FROM message_rollup
+                           WHERE (day + 1) * 86400 > ?1)
+             GROUP BY 1, 2",
         )?
         .query_map([since], |r| {
             Ok(TopicCount {
@@ -231,12 +273,16 @@ fn traffic_since(conn: &Connection, since: i64) -> rusqlite::Result<TrafficFacts
         .collect::<rusqlite::Result<_>>()?;
     let pairs = conn
         .prepare(
-            "SELECT CASE WHEN m.sender IN ('owner', 'forge') THEN m.sender ELSE COALESCE(s.tool, '?') END,
-                    COALESCE(r.tool, '?'), COUNT(*)
-             FROM messages m
-             LEFT JOIN sessions s ON s.handle = m.sender
-             LEFT JOIN sessions r ON r.handle = m.to_handle
-             WHERE m.created_at > ?1 AND m.to_handle IS NOT NULL
+            "SELECT f, t, SUM(n) FROM (
+                 SELECT CASE WHEN m.sender IN ('owner', 'forge') THEN m.sender ELSE COALESCE(s.tool, '?') END AS f,
+                        COALESCE(r.tool, '?') AS t, COUNT(*) AS n
+                 FROM messages m
+                 LEFT JOIN sessions s ON s.handle = m.sender
+                 LEFT JOIN sessions r ON r.handle = m.to_handle
+                 WHERE m.created_at > ?1 AND m.to_handle IS NOT NULL
+                 GROUP BY 1, 2
+                 UNION ALL SELECT from_tool, to_tool, n FROM message_rollup
+                           WHERE to_tool <> '' AND (day + 1) * 86400 > ?1)
              GROUP BY 1, 2",
         )?
         .query_map([since], |r| {
