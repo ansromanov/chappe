@@ -12,7 +12,7 @@ chappe_messages_total{project="demo",kind="answer",source="agent"} 1
 chappe_messages_total{project="demo",kind="ask",source="agent"} 4
 chappe_messages_total{project="demo",kind="notice",source="forge"} 1
 chappe_messages_total{project="demo",kind="owner",source="agent"} 2
-# HELP chappe_rejections_total Messages the rules turned away, by project and reason (secret, hour, asks, duplicate, pair, announce).
+# HELP chappe_rejections_total Messages the rules turned away, by project and reason (secret, hour, asks, duplicate, announce).
 # TYPE chappe_rejections_total counter
 chappe_rejections_total{project="demo",reason="duplicate"} 1
 chappe_rejections_total{project="demo",reason="secret"} 1

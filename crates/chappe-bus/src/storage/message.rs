@@ -114,8 +114,6 @@ pub struct BudgetQuery<'a> {
     /// Where the message goes.
     pub project: &'a str,
     pub topic: &'a str,
-    /// The one session it goes to, for the budget of a pair.
-    pub peer: Option<&'a str>,
     /// The same text to the same target after this is a duplicate.
     pub duplicate_since: i64,
     /// The start of the hour and of the day the budgets count in.
@@ -135,9 +133,6 @@ pub struct BudgetFacts {
     pub asks_in_hour: i64,
     /// Announcements of the sender in the topic in the day.
     pub announced_in_day: i64,
-    /// Asks, answers and notices between the sender and the peer in the topic since the
-    /// owner last wrote there; 0 without a peer.
-    pub pair: i64,
 }
 
 /// A refused message, for the noise numbers.

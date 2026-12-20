@@ -440,7 +440,6 @@ fn answer_route(me: &Session, id: i64, facts: &RouteFacts, now: i64) -> Result<R
 
 /// What the budgets of a message along `r` from `sender` count, at `now`.
 pub(super) fn budget_query<'a>(
-    kind: Kind,
     sender: &'a str,
     r: &'a Route,
     text: &'a str,
@@ -452,10 +451,6 @@ pub(super) fn budget_query<'a>(
         text,
         project: &r.project,
         topic: &r.topic,
-        peer: r
-            .to_handle
-            .as_deref()
-            .filter(|_| matches!(kind, Kind::Ask | Kind::Answer | Kind::Notice)),
         duplicate_since: now - DUPLICATE_WINDOW,
         hour_since: now - HOUR,
         day_since: now - DAY,
@@ -504,16 +499,6 @@ pub(super) fn budget_refusal(
             "announce",
             format!(
                 "budget: {MAX_ANNOUNCE_PER_TOPIC} announcements per topic: one when you start, one with the result"
-            ),
-        ));
-    }
-    if let Some(peer) = q.peer
-        && facts.pair >= MAX_PAIR
-    {
-        return Some((
-            "pair",
-            format!(
-                "budget: {MAX_PAIR} messages between you and {peer} in this topic without the owner; use `chappe owner` if you are stuck"
             ),
         ));
     }

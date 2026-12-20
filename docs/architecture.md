@@ -32,9 +32,9 @@ secrets never go into logs, files or messages.
 
 Messages come from a closed list of occasions (`ask`, `answer`, `notice`, `announce`, `owner`),
 each with fixed fields, sent by a command that has no place for free text. Budgets bound what an
-agent can say: for example four messages per pair and topic without the owner, and two wakes an
-hour per session. There is no limit on agent messages in a row: the per-pair budget is what stops
-a loop, and an agent that is stuck can ask the owner (`chappe owner`).
+agent can say: for example two wakes an hour per session. There is no limit on agent messages in
+a row, and agents never wait for an owner message; an agent that is stuck can ask the owner
+(`chappe owner`).
 
 Messages are addressed to a handle, a role (`@dev`), a project, or a branch
 (`branch:<project>/<branch>`).
