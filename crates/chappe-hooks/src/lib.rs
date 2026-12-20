@@ -389,6 +389,9 @@ fn register(client: &Client, r: Register, env: &Env) -> Result<Reply, String> {
     // The tool tells its commands the id of the session: the host needs it to wake it.
     let session_id = r.session_id.as_deref().or(env.tool_session_id());
     let name = r.name.clone().or_else(|| env.session_name(session_id));
+    if let Some(warning) = unnamed_register_warning(name.as_deref(), session_id) {
+        eprintln!("{warning}");
+    }
     let mut body = RegisterBody {
         roles: &r.roles,
         project,
@@ -407,6 +410,14 @@ fn register(client: &Client, r: Register, env: &Env) -> Result<Reply, String> {
         return Ok(client.post_json("/v1/sessions", &body));
     }
     Ok(reply)
+}
+
+/// The warning for a manual `register` that has neither a name nor a session id:
+/// it has no identity, so the service mints a new session on every call (#247).
+fn unnamed_register_warning(name: Option<&str>, session_id: Option<&str>) -> Option<&'static str> {
+    (name.is_none() && session_id.is_none()).then_some(
+        "chappe: warning: register without --name or a session id has no identity: every call creates a new session; pass a stable --name to keep one handle",
+    )
 }
 
 /// Whether a service that predates `name_by_hand` turned the registration away for it.

@@ -450,3 +450,14 @@ fn an_older_service_that_does_not_know_name_by_hand_is_told_again_without_it() {
     assert!(!refuses_name_by_hand(&refused(403, "name_by_hand")));
     assert!(!refuses_name_by_hand(&Reply::Ok("{}".into())));
 }
+
+#[test]
+fn register_without_name_and_session_id_warns_that_every_call_is_a_new_session() {
+    let warning = unnamed_register_warning(None, None).expect("a warning");
+    assert!(
+        warning.contains("--name") && warning.contains("new session"),
+        "{warning}"
+    );
+    assert_eq!(unnamed_register_warning(Some("audio"), None), None);
+    assert_eq!(unnamed_register_warning(None, Some("abc")), None);
+}
