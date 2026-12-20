@@ -202,6 +202,16 @@ pub(super) fn steward_facts(c: &mut Client, n: &OwnedNotice, since: i64) -> Resu
     })
 }
 
+pub(super) fn steward_notices_of(c: &mut Client, pull: &str) -> Result<Vec<(i64, String)>> {
+    c.query(
+        "SELECT message_id, head FROM steward_notices WHERE pull = $1 ORDER BY message_id",
+        &[&pull],
+    )?
+    .iter()
+    .map(|r| Ok((r.try_get(0)?, r.try_get(1)?)))
+    .collect()
+}
+
 pub(super) fn record_steward_notice(
     c: &mut Client,
     n: &OwnedNotice,

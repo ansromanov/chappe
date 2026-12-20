@@ -662,6 +662,10 @@ on_both! {
             let notice = OwnedNotice::from(notice);
             self.in_tx(move |c| send::steward_facts(c, &notice, since))
         }
+        fn steward_notices_of(&self, pull: &str) -> Result<Vec<(i64, String)>> {
+            let pull = pull.to_string();
+            self.on(move |c| send::steward_notices_of(c, &pull))
+        }
         fn record_steward_notice(
             &self,
             notice: &StewardNotice<'_>,

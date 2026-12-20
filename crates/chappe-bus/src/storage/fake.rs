@@ -48,8 +48,8 @@ struct State {
     ask_closed: BTreeMap<i64, i64>,
     /// Refused messages: when, the sender's project and the reason.
     rejections: Vec<(i64, String, String)>,
-    /// The keys of stewards' notices: agent, pull request, head, reason, and when.
-    steward_notices: Vec<(String, String, String, String, i64)>,
+    /// The keys of stewards' notices: agent, pull request, head, reason, when and the message.
+    steward_notices: Vec<(String, String, String, String, i64, i64)>,
     approvals: BTreeMap<i64, Approval>,
     /// Steward's notices offered to developers, with their takes, by message id.
     pull_offers: BTreeMap<i64, super::pull::Offer>,

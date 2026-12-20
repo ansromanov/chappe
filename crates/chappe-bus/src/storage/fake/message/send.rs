@@ -115,7 +115,7 @@ pub(super) fn add_rejection(st: &mut State, r: &Rejection<'_>) {
         .push((r.at, r.project.to_string(), r.reason.to_string()));
 }
 
-fn is_key(k: &(String, String, String, String, i64), n: &StewardNotice<'_>) -> bool {
+fn is_key(k: &(String, String, String, String, i64, i64), n: &StewardNotice<'_>) -> bool {
     k.0 == n.agent && k.1 == n.pull && k.2 == n.head && k.3 == n.reason
 }
 
@@ -134,13 +134,30 @@ pub(super) fn steward_facts(st: &State, n: &StewardNotice<'_>, since: i64) -> St
     }
 }
 
-pub(super) fn record_steward_notice(st: &mut State, n: &StewardNotice<'_>, now: i64) {
+pub(super) fn steward_notices_of(st: &State, pull: &str) -> Vec<(i64, String)> {
+    let mut found: Vec<(i64, String)> = st
+        .steward_notices
+        .iter()
+        .filter(|k| k.1 == pull)
+        .map(|k| (k.5, k.2.clone()))
+        .collect();
+    found.sort_by_key(|k| k.0);
+    found
+}
+
+pub(super) fn record_steward_notice(
+    st: &mut State,
+    n: &StewardNotice<'_>,
+    message_id: i64,
+    now: i64,
+) {
     st.steward_notices.push((
         n.agent.to_string(),
         n.pull.to_string(),
         n.head.to_string(),
         n.reason.to_string(),
         now,
+        message_id,
     ));
 }
 

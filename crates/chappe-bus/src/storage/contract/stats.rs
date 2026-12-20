@@ -4,7 +4,7 @@
 
 use super::wake::T0;
 use super::*;
-use crate::message::{FORGE, GENERAL, Kind, OWNER};
+use crate::message::{CHAPPE, FORGE, GENERAL, Kind, OWNER};
 use crate::registry::NewSession;
 use crate::stats::{MessageCount, Pair, TopicCount, WebhookHealth};
 use crate::storage::stats::METHODS;
@@ -92,6 +92,7 @@ fn seed(s: &Backend) -> Seeded {
         None,
     );
     post(FORGE, Kind::Notice, T0 + 5, None, None, None);
+    post(CHAPPE, Kind::Notice, T0 + 6, None, None, None);
     let late_ask = post(
         "audio-1",
         Kind::Ask,
@@ -202,6 +203,7 @@ contract_tests! {
                         (&["demo", "announce", "agent"], 1),
                         (&["demo", "answer", "agent"], 1),
                         (&["demo", "ask", "agent"], 2),
+                        (&["demo", "notice", "chappe"], 1),
                         (&["demo", "notice", "forge"], 1),
                         (&["demo", "owner", "agent"], 1),
                         (&["demo", "owner", "owner"], 1),
@@ -253,14 +255,14 @@ contract_tests! {
             let p = st.period_facts(T0 - 1, T0 + 60).unwrap();
             assert_eq!(
                 messages(p.messages),
-                owned(&[("demo", "answer", 1), ("demo", "ask", 2), ("demo", "notice", 1), ("demo", "owner", 2)]),
+                owned(&[("demo", "answer", 1), ("demo", "ask", 2), ("demo", "notice", 2), ("demo", "owner", 2)]),
                 "the announcement is older; an approval card is stored as the owner's kind"
             );
             assert_eq!(p.delivery_times, [15]);
             assert_eq!(p.answer_times, [30]);
             assert_eq!((p.asks, p.answered, p.expired), (2, 1, 1), "ask {} answered, {} ran out", ids.ask, ids.late_ask);
             assert_eq!(p.rejections, [("secret".to_string(), 1)]);
-            assert_eq!(topics(p.topics), owned(&[("demo", GENERAL, 6)]));
+            assert_eq!(topics(p.topics), owned(&[("demo", GENERAL, 7)]));
             let p = st.period_facts(T0 - 1, T0 + 50).unwrap();
             assert_eq!(p.expired, 0, "its time is not before now yet");
             let p = st.period_facts(T0 + 12, T0 + 60).unwrap();

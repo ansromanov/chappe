@@ -163,9 +163,16 @@ pub(crate) fn sweep_offers_in(tx: &dyn Tx, now: i64) -> crate::store::Result<Vec
                 now,
             )
         })?;
+        let event = PullEvent::Returned {
+            notice: offer.message_id,
+            why,
+        };
+        let told = follow_up_in(tx, &offer.pull, &event, now)?;
         let topic = format!("msg:{}/{}", offer.project, offer.topic);
-        if !posted.contains(&topic) {
-            posted.push(topic);
+        for topic in std::iter::once(topic).chain(told) {
+            if !posted.contains(&topic) {
+                posted.push(topic);
+            }
         }
     }
     Ok(posted)
@@ -336,6 +343,14 @@ fn take_in(
     // The others no longer get it at their next checkpoint.
     tx.withdraw_offer(offer.message_id, Some(&me.handle))?;
     tx.touch(&me.handle, now)?;
+    let mut swept = swept;
+    if !mine {
+        let event = PullEvent::Taken {
+            notice: offer.message_id,
+            by: session_label(&me),
+        };
+        swept.extend(follow_up_in(tx, &offer.pull, &event, now)?);
+    }
     Ok(Ok(Taken {
         id: offer.message_id,
         pull: offer.pull,

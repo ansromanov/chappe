@@ -152,6 +152,7 @@ through_atomic! {
     agent_run(project: &str, topic: &str) -> i64;
     add_rejection(r: &crate::storage::Rejection<'_>) -> ();
     steward_facts(notice: &crate::storage::StewardNotice<'_>, since: i64) -> crate::storage::StewardFacts;
+    steward_notices_of(pull: &str) -> Vec<(i64, String)>;
     record_steward_notice(notice: &crate::storage::StewardNotice<'_>, message_id: i64, now: i64) -> ();
     answered_asks(since: i64) -> Vec<crate::storage::AnsweredAsk>;
     answer_times(since: i64) -> Vec<Option<i64>>;

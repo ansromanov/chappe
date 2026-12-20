@@ -561,6 +561,9 @@ impl<T: OnConn> MessageStore for T {
     fn steward_facts(&self, notice: &StewardNotice<'_>, since: i64) -> Result<StewardFacts> {
         self.in_tx(|c| send::steward_facts(c, notice, since))
     }
+    fn steward_notices_of(&self, pull: &str) -> Result<Vec<(i64, String)>> {
+        self.on(|c| send::steward_notices_of(c, pull))
+    }
     fn record_steward_notice(
         &self,
         notice: &StewardNotice<'_>,

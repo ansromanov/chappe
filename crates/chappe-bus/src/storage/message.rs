@@ -272,6 +272,9 @@ pub trait MessageStore {
     /// What the budget of a steward needs to know about `notice`; `in_hour` counts the
     /// bot's notices after `since`.
     fn steward_facts(&self, notice: &StewardNotice<'_>, since: i64) -> Result<StewardFacts>;
+    /// The steward's notices about `pull` (`owner/repo#7`, lowercase): the message and the head
+    /// commit of each, oldest first.
+    fn steward_notices_of(&self, pull: &str) -> Result<Vec<(i64, String)>>;
     /// Uses up the key of a steward's notice, sent as message `message_id`.
     fn record_steward_notice(
         &self,
@@ -335,6 +338,7 @@ pub(crate) const METHODS: &[&str] = &[
     "agent_run",
     "add_rejection",
     "steward_facts",
+    "steward_notices_of",
     "record_steward_notice",
     "answered_asks",
     "answer_times",

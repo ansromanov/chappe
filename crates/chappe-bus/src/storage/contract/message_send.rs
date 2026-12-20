@@ -208,6 +208,25 @@ contract_tests! {
         });
     }
 
+    the_notices_of_a_pull_are_listed_with_their_heads_oldest_first => |s| {
+        s.queue_ways(projects, |_, m| {
+            let (a, b, c) = (
+                add(m, rec("bot-1", Kind::Notice, "one", T0)),
+                add(m, rec("bot-1", Kind::Notice, "two", T0 + 1)),
+                add(m, rec("bot-1", Kind::Notice, "three", T0 + 2)),
+            );
+            let key = StewardNotice { agent: "lineworker@ci", pull: "acme/app#7", head: "aaa", reason: "checks-red" };
+            assert!(m.steward_notices_of("acme/app#7").unwrap().is_empty());
+            m.record_steward_notice(&key, b, T0 + 1).unwrap();
+            m.record_steward_notice(&StewardNotice { head: "bbb", ..key }, c, T0 + 2).unwrap();
+            m.record_steward_notice(&StewardNotice { pull: "acme/app#8", ..key }, a, T0).unwrap();
+            assert_eq!(
+                m.steward_notices_of("acme/app#7").unwrap(),
+                [(b, "aaa".to_string()), (c, "bbb".to_string())]
+            );
+        });
+    }
+
     answered_asks_are_the_asks_with_an_answer_newest_first => |s| {
         s.queue_ways(projects, |_, m| {
             let old = add(m, rec("audio-1", Kind::Ask, "Need: old", T0 - 1000));
