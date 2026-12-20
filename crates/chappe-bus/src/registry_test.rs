@@ -206,6 +206,15 @@ fn registering_manually_again_reuses_recent_session_identity() {
 }
 
 #[test]
+fn two_unnamed_manual_registrations_stay_distinct() {
+    let s = store();
+    let first = s.register(&devbox(), new("audio", "demo"), T0).unwrap();
+    let second = s.register(&devbox(), new("audio", "demo"), T0 + 1).unwrap();
+    assert_ne!(second.handle, first.handle);
+    assert_eq!(s.sessions(Filter::default(), T0 + 1).unwrap().len(), 2);
+}
+
+#[test]
 fn beat_keeps_a_session_active_and_reports_the_previous_state() {
     let s = store();
     let h = s

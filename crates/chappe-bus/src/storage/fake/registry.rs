@@ -99,6 +99,7 @@ macro_rules! registry_over_state {
                                     None => new.roles.first().is_some_and(|role| {
                                         s.project == new.project
                                             && s.roles.iter().any(|r| r == role)
+                                            && new.name.is_some()
                                             && s.name == new.name
                                     }),
                                 }

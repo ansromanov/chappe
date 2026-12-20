@@ -141,7 +141,7 @@ fn find_registered(
            AND (($4::text IS NOT NULL AND session_id = $4)
              OR ($4::text IS NULL AND project = $5
                  AND (',' || roles || ',') LIKE '%,' || $6 || ',%'
-                 AND name IS NOT DISTINCT FROM $7))
+                 AND name = $7))
          ORDER BY (left_at IS NOT NULL), last_seen DESC, handle COLLATE \"C\" LIMIT 1",
         &[
             &agent.machine,

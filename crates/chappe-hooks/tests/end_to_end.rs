@@ -406,9 +406,22 @@ fn a_manual_register_without_a_session_id_reuses_its_identity() {
     let bus = Bus::start();
     let env = bus.env(Some(DEVBOX));
     assert_eq!(env.tool_session_id(), None);
-    let first = register(&env, "audio", "demo");
-    assert_eq!(register(&env, "audio", "demo"), first);
+    let named = |env: &Env| {
+        let r = chappe(env, "register --role audio --project demo --name worker");
+        assert_eq!(r.code, 0, "{}", r.err);
+        r.out.trim().to_string()
+    };
+    let first = named(&env);
+    assert_eq!(named(&env), first);
     assert_eq!(chappe(&env, "who").out.matches("audio-").count(), 1);
+}
+
+#[test]
+fn unnamed_manual_registrations_stay_distinct() {
+    let bus = Bus::start();
+    let env = bus.env(Some(DEVBOX));
+    let first = register(&env, "audio", "demo");
+    assert_ne!(register(&env, "audio", "demo"), first);
 }
 
 const ASK: &str = r#"--what "check the sound in the browser" --why "updated the driver" --expect "works or not" --by 30m"#;

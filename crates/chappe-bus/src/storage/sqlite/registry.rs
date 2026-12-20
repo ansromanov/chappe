@@ -118,7 +118,7 @@ pub(crate) fn find_registered(
            AND ((?4 IS NOT NULL AND session_id = ?4)
              OR (?4 IS NULL AND project = ?5
                  AND (',' || roles || ',') LIKE '%,' || ?6 || ',%'
-                 AND name IS ?7))
+                 AND name = ?7))
          ORDER BY left_at IS NOT NULL, last_seen DESC, handle LIMIT 1",
         params![
             agent.machine,
