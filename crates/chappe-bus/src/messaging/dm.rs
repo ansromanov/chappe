@@ -33,7 +33,8 @@ impl Store {
 
     /// The message of the owner itself: stored in `topic` of `project`, addressed to the first
     /// of `handles` (a reply when `reply_to` is set), queued for each of them. The wake reported
-    /// is the one of the first.
+    /// is the one of the first;
+    /// every idle receiver is asked to be woken in the same transaction.
     pub(super) fn owner_message(
         &self,
         handles: &[String],
