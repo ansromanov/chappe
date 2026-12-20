@@ -87,10 +87,9 @@ fn retention_secs(value: Option<&str>) -> Result<i64, String> {
     if v == "0" {
         return Ok(0);
     }
-    let (digits, unit) = v.split_at(v.len() - 1);
-    let unit = match unit {
-        "h" => 3_600,
-        "d" => 86_400,
+    let (digits, unit) = match (v.strip_suffix('h'), v.strip_suffix('d')) {
+        (Some(d), _) => (d, 3_600),
+        (_, Some(d)) => (d, 86_400),
         _ => return Err(bad()),
     };
     digits

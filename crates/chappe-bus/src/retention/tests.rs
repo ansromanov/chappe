@@ -157,7 +157,11 @@ mod store {
         let s = store();
         let out = run(&[], &s, 0, T0 + 500 * HOUR).unwrap();
         assert!(out.contains("retention is off"), "{out}");
-        assert_eq!(s.prune_messages(T0 + 500 * HOUR, 48 * HOUR).unwrap(), 3, "still all there");
+        assert_eq!(
+            s.prune_messages(T0 + 500 * HOUR, 48 * HOUR).unwrap(),
+            3,
+            "still all there"
+        );
         let err = run(&["--force"], &s, 48 * HOUR, T0).unwrap_err();
         assert!(err.contains("chappe-bus prune"), "{err}");
     }
