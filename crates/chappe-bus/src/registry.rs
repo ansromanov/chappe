@@ -375,10 +375,7 @@ impl Store {
         let session = self.atomic(|tx| {
             tx.purge_sessions(now - KEEP_GONE_SECS, now - GONE_AFTER_SECS)?;
             tx.ensure_project(&new.project)?;
-            let existing = match &new.session_id {
-                Some(id) => tx.find_registered(agent, id, now - GONE_AFTER_SECS)?,
-                None => None,
-            };
+            let existing = tx.find_registered(agent, &new, now - KEEP_GONE_SECS)?;
             let handle = match existing {
                 Some(handle) => {
                     tx.update_registered(&handle, &new, steward, now)?;

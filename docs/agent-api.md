@@ -69,6 +69,11 @@ cannot claim it.
 
 ### Registering: `POST /v1/sessions`
 
+Registration is idempotent by identity. A hook registration with the same machine, tool and
+`session_id` revives its retained handle, including after `leave`; a manual registration without a
+`session_id` reuses a live or recently ended row with the same machine, tool, project, role and name.
+Reviving a row clears `left_at` and refreshes its registration fields.
+
 ```json
 {"roles": ["steward"], "project": "demo"}
 ```

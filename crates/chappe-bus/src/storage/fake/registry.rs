@@ -83,19 +83,33 @@ macro_rules! registry_over_state {
             fn find_registered(
                 &self,
                 agent: &Agent,
-                session_id: &str,
+                new: &NewSession,
                 seen_after: i64,
             ) -> Result<Option<String>> {
                 Ok(self.with(|st| {
                     st.sessions
                         .values()
                         .map(|f| &f.session)
-                        .find(|s| {
+                        .filter(|s| {
                             s.machine == agent.machine
                                 && s.tool == agent.tool
-                                && s.session_id.as_deref() == Some(session_id)
-                                && s.left_at.is_none()
                                 && (s.last_seen > seen_after || s.steward)
+                                && match &new.session_id {
+                                    Some(id) => s.session_id.as_deref() == Some(id),
+                                    None => new.roles.first().is_some_and(|role| {
+                                        s.project == new.project
+                                            && s.roles.iter().any(|r| r == role)
+                                            && new.name.is_some()
+                                            && s.name == new.name
+                                    }),
+                                }
+                        })
+                        .min_by_key(|s| {
+                            (
+                                s.left_at.is_some(),
+                                std::cmp::Reverse(s.last_seen),
+                                &s.handle,
+                            )
                         })
                         .map(|s| s.handle.clone())
                 }))
@@ -167,6 +181,7 @@ macro_rules! registry_over_state {
                     }
                     f.name_by_hand = (new.name_by_hand && new.name.is_some()) || f.name_by_hand;
                     s.process_gone_at = None;
+                    s.left_at = None;
                     s.steward = steward;
                 });
                 Ok(())

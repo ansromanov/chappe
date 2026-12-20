@@ -58,10 +58,17 @@ fn register_takes_machine_and_tool_from_the_token() {
 fn handles_are_unique() {
     let s = store();
     let handles: std::collections::HashSet<_> = (0..200)
-        .map(|_| {
-            s.register(&devbox(), new("kernel", "demo"), T0)
-                .unwrap()
-                .handle
+        .map(|i| {
+            s.register(
+                &devbox(),
+                NewSession {
+                    name: Some(format!("worker-{i}")),
+                    ..new("kernel", "demo")
+                },
+                T0,
+            )
+            .unwrap()
+            .handle
         })
         .collect();
     assert_eq!(handles.len(), 200);
@@ -172,7 +179,7 @@ fn registering_again_with_the_same_session_id_returns_the_same_record() {
 }
 
 #[test]
-fn a_session_id_of_an_ended_session_starts_a_new_one() {
+fn a_session_id_of_an_ended_session_revives_its_handle() {
     let s = store();
     let n = || NewSession {
         session_id: Some("sid-1".into()),
@@ -180,10 +187,31 @@ fn a_session_id_of_an_ended_session_starts_a_new_one() {
     };
     let first = s.register(&devbox(), n(), T0).unwrap();
     s.leave(&devbox(), &first.handle, T0 + 1).unwrap();
-    assert_ne!(
-        s.register(&devbox(), n(), T0 + 2).unwrap().handle,
-        first.handle
-    );
+    let revived = s.register(&devbox(), n(), T0 + 2).unwrap();
+    assert_eq!(revived.handle, first.handle);
+    assert_eq!(revived.left_at, None);
+}
+
+#[test]
+fn registering_manually_again_reuses_recent_session_identity() {
+    let s = store();
+    let n = || NewSession {
+        name: Some("worker".into()),
+        ..new("audio", "demo")
+    };
+    let first = s.register(&devbox(), n(), T0).unwrap();
+    let second = s.register(&devbox(), n(), T0 + 1).unwrap();
+    assert_eq!(second.handle, first.handle);
+    assert_eq!(s.sessions(Filter::default(), T0 + 1).unwrap().len(), 1);
+}
+
+#[test]
+fn two_unnamed_manual_registrations_stay_distinct() {
+    let s = store();
+    let first = s.register(&devbox(), new("audio", "demo"), T0).unwrap();
+    let second = s.register(&devbox(), new("audio", "demo"), T0 + 1).unwrap();
+    assert_ne!(second.handle, first.handle);
+    assert_eq!(s.sessions(Filter::default(), T0 + 1).unwrap().len(), 2);
 }
 
 #[test]

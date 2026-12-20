@@ -93,9 +93,33 @@ pub fn run_hook(
 
     let context = match event {
         "SessionStart" => start(&client, env, session_id, &payload, tool, err),
-        "PostToolBatch" => inbox(&client, env, session_id, &payload, event, true),
-        "UserPromptSubmit" => inbox(&client, env, session_id, &payload, event, false),
-        "PreInvocation" => inbox(&client, env, session_id, &payload, event, true),
+        "PostToolBatch" => inbox(
+            &client,
+            env,
+            session_id,
+            &payload,
+            event,
+            true,
+            RegisterOnInbox { tool, err },
+        ),
+        "UserPromptSubmit" => inbox(
+            &client,
+            env,
+            session_id,
+            &payload,
+            event,
+            false,
+            RegisterOnInbox { tool, err },
+        ),
+        "PreInvocation" => inbox(
+            &client,
+            env,
+            session_id,
+            &payload,
+            event,
+            true,
+            RegisterOnInbox { tool, err },
+        ),
         other => {
             let _ = writeln!(err, "chappe hook: no handler for {other:?}");
             None
@@ -389,6 +413,11 @@ pub(crate) fn role_of(name: &str, map: &str) -> Option<String> {
 }
 
 /// What is waiting for the session, as context for its next step.
+struct RegisterOnInbox<'a> {
+    tool: Tool,
+    err: &'a mut dyn Write,
+}
+
 fn inbox(
     client: &Client,
     env: &Env,
@@ -396,8 +425,20 @@ fn inbox(
     payload: &Value,
     event: &str,
     rate_limited: bool,
+    registration: RegisterOnInbox<'_>,
 ) -> Option<String> {
-    let handle = env.remembered_handle(session_id)?;
+    let remembered = env.remembered_handle(session_id);
+    if needs_registration(remembered.as_deref(), None) {
+        return start(
+            client,
+            env,
+            session_id,
+            payload,
+            registration.tool,
+            registration.err,
+        );
+    }
+    let handle = remembered?;
     let is_due = !rate_limited || due(env, session_id);
     // The session moves between worktrees and branches as it works: the board finds its issue
     // by them, and a steward its session by the branch. Git is asked when the ask is due or the
@@ -440,6 +481,16 @@ fn inbox(
         activity: activity.as_ref(),
     };
     let (reply, refused) = post_inbox(client, &mut body);
+    if needs_registration(Some(&handle), Some(&reply)) {
+        return start(
+            client,
+            env,
+            session_id,
+            payload,
+            registration.tool,
+            registration.err,
+        );
+    }
     memo.project_refused |= refused;
     match reply {
         Reply::Ok(reply) => {
@@ -461,6 +512,10 @@ fn inbox(
             None
         }
     }
+}
+
+fn needs_registration(handle: Option<&str>, reply: Option<&Reply>) -> bool {
+    handle.is_none() || matches!(reply, Some(Reply::Refused { status: 410, .. }))
 }
 
 /// Asks the inbox. A service older than the field `project` refuses it (`422`): it is asked

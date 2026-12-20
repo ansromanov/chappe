@@ -511,7 +511,19 @@ fn an_ask_can_go_to_a_project_and_reaches_one_session_of_it() {
 #[test]
 fn a_role_with_two_holders_gets_the_ask_at_the_latest_signal_and_the_notice_at_both() {
     let w = world();
-    let second = session(&w.s, &mac(), &["audio"], "demo", T0 + 100);
+    let second =
+        w.s.register(
+            &mac(),
+            NewSession {
+                roles: vec!["audio".into()],
+                project: "demo".into(),
+                name: Some("second audio session".into()),
+                ..NewSession::default()
+            },
+            T0 + 100,
+        )
+        .unwrap()
+        .handle;
     let sent =
         w.s.send(&gm(), ask(&w.browser, "@audio", "x"), T0 + 200)
             .unwrap();
@@ -668,7 +680,19 @@ fn a_message_goes_to_a_topic_that_exists() {
 #[test]
 fn only_the_addressed_session_answers_before_the_asker_stops_waiting() {
     let w = world();
-    let second = session(&w.s, &mac(), &["audio"], "demo", T0 + 100);
+    let second =
+        w.s.register(
+            &mac(),
+            NewSession {
+                roles: vec!["audio".into()],
+                project: "demo".into(),
+                name: Some("second audio session".into()),
+                ..NewSession::default()
+            },
+            T0 + 100,
+        )
+        .unwrap()
+        .handle;
     let id =
         w.s.send(&gm(), ask(&w.browser, "@audio", "x"), T0 + 200)
             .unwrap()

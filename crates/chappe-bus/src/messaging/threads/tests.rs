@@ -18,9 +18,14 @@ fn store() -> Store {
 }
 
 fn session(s: &Store) -> String {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let new = NewSession {
         roles: vec!["dev".into()],
         project: "demo".into(),
+        name: Some(format!(
+            "session-{}",
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        )),
         ..NewSession::default()
     };
     s.register(&devbox(), new, T0).unwrap().handle

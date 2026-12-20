@@ -108,14 +108,27 @@ pub(crate) fn purge_sessions(
 pub(crate) fn find_registered(
     conn: &Connection,
     agent: &Agent,
-    session_id: &str,
+    new: &NewSession,
     seen_after: i64,
 ) -> rusqlite::Result<Option<String>> {
     conn.query_row(
         "SELECT handle FROM sessions
-         WHERE machine = ?1 AND tool = ?2 AND session_id = ?3
-           AND left_at IS NULL AND (last_seen > ?4 OR steward = 1)",
-        params![agent.machine, agent.tool, session_id, seen_after],
+         WHERE machine = ?1 AND tool = ?2
+           AND (last_seen > ?3 OR steward = 1)
+           AND ((?4 IS NOT NULL AND session_id = ?4)
+             OR (?4 IS NULL AND project = ?5
+                 AND (',' || roles || ',') LIKE '%,' || ?6 || ',%'
+                 AND name = ?7))
+         ORDER BY left_at IS NOT NULL, last_seen DESC, handle LIMIT 1",
+        params![
+            agent.machine,
+            agent.tool,
+            seen_after,
+            new.session_id,
+            new.project,
+            new.roles.first(),
+            new.name
+        ],
         |r| r.get(0),
     )
     .optional()
@@ -165,7 +178,7 @@ pub(crate) fn update_registered(
              worktree = ?6, transcript = ?7, last_seen = ?8,
              name = CASE WHEN ?11 OR NOT name_by_hand THEN COALESCE(?9, name) ELSE name END,
              name_by_hand = ?11 AND ?9 IS NOT NULL OR name_by_hand,
-             process_gone_at = NULL, steward = ?10
+             process_gone_at = NULL, left_at = NULL, steward = ?10
          WHERE handle = ?1",
         params![
             handle,
@@ -375,8 +388,13 @@ impl RegistryStore for Sqlite {
     fn purge_sessions(&self, seen_before: i64, silent_before: i64) -> Result<()> {
         Ok(purge_sessions(&self.conn(), seen_before, silent_before)?)
     }
-    fn find_registered(&self, agent: &Agent, id: &str, seen_after: i64) -> Result<Option<String>> {
-        Ok(find_registered(&self.conn(), agent, id, seen_after)?)
+    fn find_registered(
+        &self,
+        agent: &Agent,
+        new: &NewSession,
+        seen_after: i64,
+    ) -> Result<Option<String>> {
+        Ok(find_registered(&self.conn(), agent, new, seen_after)?)
     }
     fn insert_session(
         &self,
@@ -463,8 +481,13 @@ impl RegistryStore for SqliteTx<'_> {
     fn purge_sessions(&self, seen_before: i64, silent_before: i64) -> Result<()> {
         Ok(purge_sessions(self.conn, seen_before, silent_before)?)
     }
-    fn find_registered(&self, agent: &Agent, id: &str, seen_after: i64) -> Result<Option<String>> {
-        Ok(find_registered(self.conn, agent, id, seen_after)?)
+    fn find_registered(
+        &self,
+        agent: &Agent,
+        new: &NewSession,
+        seen_after: i64,
+    ) -> Result<Option<String>> {
+        Ok(find_registered(self.conn, agent, new, seen_after)?)
     }
     fn insert_session(
         &self,

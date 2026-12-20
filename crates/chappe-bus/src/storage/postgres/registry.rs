@@ -130,17 +130,28 @@ fn purge_sessions(c: &mut Client, seen_before: i64, silent_before: i64) -> Resul
 fn find_registered(
     c: &mut Client,
     agent: &Agent,
-    session_id: &str,
+    new: &NewSession,
     seen_after: i64,
 ) -> Result<Option<String>> {
-    // At most one live record per session id; the order only makes a broken table
-    // answer the same way each time.
+    // Prefer live rows, then the most recently ended matching identity.
     c.query_opt(
         "SELECT handle FROM sessions
-         WHERE machine = $1 AND tool = $2 AND session_id = $3
-           AND left_at IS NULL AND (last_seen > $4 OR steward = 1)
-         ORDER BY handle COLLATE \"C\" LIMIT 1",
-        &[&agent.machine, &agent.tool, &session_id, &seen_after],
+         WHERE machine = $1 AND tool = $2
+           AND (last_seen > $3 OR steward = 1)
+           AND (($4::text IS NOT NULL AND session_id = $4)
+             OR ($4::text IS NULL AND project = $5
+                 AND (',' || roles || ',') LIKE '%,' || $6 || ',%'
+                 AND name = $7))
+         ORDER BY (left_at IS NOT NULL), last_seen DESC, handle COLLATE \"C\" LIMIT 1",
+        &[
+            &agent.machine,
+            &agent.tool,
+            &seen_after,
+            &new.session_id,
+            &new.project,
+            &new.roles.first(),
+            &new.name,
+        ],
     )?
     .map(|r| r.try_get(0))
     .transpose()
@@ -192,7 +203,7 @@ fn update_registered(
              name = CASE WHEN $11 OR name_by_hand = 0 THEN COALESCE($9, name) ELSE name END,
              name_by_hand = CASE WHEN ($11 AND $9::text IS NOT NULL) OR name_by_hand <> 0
                                  THEN 1 ELSE 0 END,
-             process_gone_at = NULL, steward = $10
+             process_gone_at = NULL, left_at = NULL, steward = $10
          WHERE handle = $1",
         &[
             &handle,
@@ -376,9 +387,9 @@ on_both! {
         fn purge_sessions(&self, seen_before: i64, silent_before: i64) -> Result<()> {
             self.on(move |c| purge_sessions(c, seen_before, silent_before))
         }
-        fn find_registered(&self, agent: &Agent, id: &str, seen_after: i64) -> Result<Option<String>> {
-            let (agent, id) = (agent.clone(), id.to_owned());
-            self.on(move |c| find_registered(c, &agent, &id, seen_after))
+        fn find_registered(&self, agent: &Agent, new: &NewSession, seen_after: i64) -> Result<Option<String>> {
+            let (agent, new) = (agent.clone(), new.clone());
+            self.on(move |c| find_registered(c, &agent, &new, seen_after))
         }
         fn insert_session(
             &self,

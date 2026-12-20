@@ -1,10 +1,29 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::client::Reply;
 use crate::http::FakeHttp;
+use std::collections::HashMap;
 
 fn client(fake: &Arc<FakeHttp>) -> Client {
     Client::with_http("http://bus.invalid", "tok".into(), Box::new(fake.clone()))
+}
+
+fn hook_env(id: &str, remembered: Option<&str>) -> (Env, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("chappe-hook-{}-{id}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let env = Env {
+        vars: HashMap::from([
+            ("XDG_STATE_HOME".into(), dir.display().to_string()),
+            ("CHAPPE_PROJECT".into(), "demo".into()),
+            ("CHAPPE_ROLES".into(), "dev".into()),
+        ]),
+        cwd: None,
+    };
+    if let Some(handle) = remembered {
+        env.remember_handle(id, handle);
+    }
+    (env, dir)
 }
 
 fn body(project: Option<&str>) -> InboxBody<'_> {
@@ -68,6 +87,90 @@ fn only_a_refused_project_is_asked_again() {
         assert!(matches!(reply, Reply::Refused { .. }) && !stop, "{reason}");
         assert_eq!(sent(&fake).len(), 1, "{reason}");
     }
+}
+
+#[test]
+fn a_missing_or_gone_handle_needs_registration() {
+    assert!(needs_registration(None, None));
+    assert!(needs_registration(
+        Some("dev-1"),
+        Some(&Reply::Refused {
+            status: 410,
+            reason: "gone".into(),
+        })
+    ));
+    assert!(!needs_registration(
+        Some("dev-1"),
+        Some(&Reply::Refused {
+            status: 403,
+            reason: "forbidden".into(),
+        })
+    ));
+}
+
+#[test]
+fn inbox_registers_when_the_handle_is_missing() {
+    let id = format!("missing-{}", std::process::id());
+    let (env, dir) = hook_env(&id, None);
+    let fake = Arc::new(FakeHttp::default().answer(200, r#"{"handle":"dev-2"}"#));
+    let mut err = Vec::new();
+    let _ = inbox(
+        &client(&fake),
+        &env,
+        &id,
+        &json!({}),
+        "UserPromptSubmit",
+        false,
+        RegisterOnInbox {
+            tool: Tool::Claude,
+            err: &mut err,
+        },
+    );
+    assert_eq!(env.remembered_handle(&id).as_deref(), Some("dev-2"));
+    assert_eq!(
+        fake.sent()
+            .iter()
+            .map(|r| r.url.as_str())
+            .collect::<Vec<_>>(),
+        ["http://bus.invalid/v1/sessions"]
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn inbox_registers_again_when_the_service_says_handle_is_gone() {
+    let id = format!("gone-{}", std::process::id());
+    let (env, dir) = hook_env(&id, Some("dev-1"));
+    let fake = Arc::new(
+        FakeHttp::default()
+            .answer(410, r#"{"error":"gone"}"#)
+            .answer(200, r#"{"handle":"dev-2"}"#),
+    );
+    let mut err = Vec::new();
+    let _ = inbox(
+        &client(&fake),
+        &env,
+        &id,
+        &json!({}),
+        "UserPromptSubmit",
+        false,
+        RegisterOnInbox {
+            tool: Tool::Claude,
+            err: &mut err,
+        },
+    );
+    assert_eq!(env.remembered_handle(&id).as_deref(), Some("dev-2"));
+    assert_eq!(
+        fake.sent()
+            .iter()
+            .map(|r| r.url.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "http://bus.invalid/v1/inbox",
+            "http://bus.invalid/v1/sessions",
+        ]
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

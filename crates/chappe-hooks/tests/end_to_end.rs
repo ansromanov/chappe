@@ -401,6 +401,29 @@ fn register(env: &Env, role: &str, project: &str) -> String {
     r.out.trim().to_string()
 }
 
+#[test]
+fn a_manual_register_without_a_session_id_reuses_its_identity() {
+    let bus = Bus::start();
+    let env = bus.env(Some(DEVBOX));
+    assert_eq!(env.tool_session_id(), None);
+    let named = |env: &Env| {
+        let r = chappe(env, "register --role audio --project demo --name worker");
+        assert_eq!(r.code, 0, "{}", r.err);
+        r.out.trim().to_string()
+    };
+    let first = named(&env);
+    assert_eq!(named(&env), first);
+    assert_eq!(chappe(&env, "who").out.matches("audio-").count(), 1);
+}
+
+#[test]
+fn unnamed_manual_registrations_stay_distinct() {
+    let bus = Bus::start();
+    let env = bus.env(Some(DEVBOX));
+    let first = register(&env, "audio", "demo");
+    assert_ne!(register(&env, "audio", "demo"), first);
+}
+
 const ASK: &str = r#"--what "check the sound in the browser" --why "updated the driver" --expect "works or not" --by 30m"#;
 
 #[test]
@@ -677,11 +700,16 @@ fn a_session_is_found_by_the_id_its_tool_gives_it_so_no_flags_are_needed() {
     // Registering again from the same tool session is the same session.
     assert_eq!(register(&env, "audio", "demo"), handle);
     assert_eq!(chappe(&env, "who").out.matches("audio-").count(), 1);
-    // After leave the name is forgotten.
+    // Leave keeps the session identity. Registering it again revives the same handle.
     assert_eq!(chappe(&env, "leave").out, "ok\n");
     let after = chappe(&env, "beat");
-    assert_eq!(after.code, 2);
-    assert!(after.err.contains("no handle"), "{}", after.err);
+    assert_ne!(
+        after.code, 2,
+        "the remembered handle is still used: {}",
+        after.err
+    );
+    assert_eq!(register(&env, "audio", "demo"), handle);
+    assert_eq!(chappe(&env, "beat").out, "ok\n");
     // Another tool session on the same machine has its own name.
     let other = in_session(bus.env(Some(DEVBOX)), "noflags-2", "c1d2e3f4-0002");
     assert_ne!(register(&other, "kernel", "demo"), handle);

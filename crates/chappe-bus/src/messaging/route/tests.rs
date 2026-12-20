@@ -37,6 +37,7 @@ fn on(s: &Store, a: &Agent, role: &str, project: &str, branch: Option<&str>) -> 
     let new = NewSession {
         roles: vec![role.into()],
         project: project.into(),
+        name: branch.map(|name| name.chars().take(60).collect()),
         branch: branch.map(str::to_string),
         ..NewSession::default()
     };
