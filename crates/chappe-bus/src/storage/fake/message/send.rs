@@ -33,16 +33,6 @@ pub(super) fn ask_record(st: &State, id: i64) -> Option<AskRecord> {
     })
 }
 
-/// The id of the owner's last message in the topic, or 0.
-fn owner_last(st: &State, project: &str, topic: &str) -> i64 {
-    st.messages
-        .values()
-        .filter(|m| m.project == project && m.topic == topic && m.sender == OWNER)
-        .map(|m| m.id)
-        .max()
-        .unwrap_or(0)
-}
-
 pub(super) fn budget_facts(st: &State, q: &BudgetQuery<'_>) -> BudgetFacts {
     let mine: Vec<&FakeMessage> = st
         .messages
@@ -53,25 +43,6 @@ pub(super) fn budget_facts(st: &State, q: &BudgetQuery<'_>) -> BudgetFacts {
         .iter()
         .filter(|m| m.created_at > q.hour_since)
         .collect();
-    let pair = q.peer.map_or(0, |peer| {
-        let since = owner_last(st, q.project, q.topic);
-        let between = |m: &FakeMessage| {
-            let to = m.to_handle.as_deref();
-            (m.sender == q.sender && to == Some(peer)) || (m.sender == peer && to == Some(q.sender))
-        };
-        st.messages
-            .values()
-            .filter(|m| {
-                m.project == q.project
-                    && m.topic == q.topic
-                    && [Kind::Ask, Kind::Answer, Kind::Notice]
-                        .iter()
-                        .any(|k| stored_as(m, *k))
-                    && between(m)
-                    && m.id > since
-            })
-            .count() as i64
-    });
     BudgetFacts {
         duplicate: mine.iter().any(|m| {
             m.target.as_deref() == Some(q.target)
@@ -90,7 +61,6 @@ pub(super) fn budget_facts(st: &State, q: &BudgetQuery<'_>) -> BudgetFacts {
                     && m.created_at > q.day_since
             })
             .count() as i64,
-        pair,
     }
 }
 

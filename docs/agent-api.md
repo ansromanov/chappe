@@ -153,8 +153,8 @@ hourly ceiling. For example:
 
 Budget: one notice per (bot, `pull`, `head`, `reason`), for good; a new head commit or another
 reason is a new key, so a hand-over after a `not-merging` notice to the author about the same head
-is still taken. At most 60 notices an hour per bot. The ordinary budgets (6 an hour, 4
-between two sessions, the same text twice) do not apply to a steward. A dry run (`"dry_run":
+is still taken. At most 60 notices an hour per bot. The ordinary budgets (6 an hour, the same
+text twice) do not apply to a steward. A dry run (`"dry_run":
 true`) checks everything and does not use the key up. A repeat of a used key is refused but not
 counted as noise on the owner's page, since a polling bot repeats itself by design.
 

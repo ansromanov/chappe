@@ -55,7 +55,7 @@ Notes on reading some of them:
 | `chappe_delivery_seconds` | histogram | – | Time from a message being stored to its delivery to a session. |
 | `chappe_answer_seconds` | histogram | `project` | Time from an ask to its answer, by project. |
 | `chappe_messages_total` | counter | `project`, `kind`, `source` | Messages stored, by project, kind and who wrote them (agent, owner, forge or chappe). |
-| `chappe_rejections_total` | counter | `project`, `reason` | Messages the rules turned away, by project and reason (secret, hour, asks, duplicate, pair, announce). |
+| `chappe_rejections_total` | counter | `project`, `reason` | Messages the rules turned away, by project and reason (secret, hour, asks, duplicate, announce). |
 | `chappe_asks_closed_total` | counter | `project` | Asks whose time ran out unanswered, by project. |
 | `chappe_deliveries` | gauge | `state` | Deliveries to sessions now, by state (queued, handed, delivered, expired). |
 | `chappe_sessions` | gauge | `state`, `tool` | Sessions that have not ended, by state (active, idle) and tool. |

@@ -676,8 +676,8 @@ mod decide {
         assert!(refused(ask, None).contains("the asker's session has ended"));
     }
 
-    fn query<'a>(kind: Kind, r: &'a Route) -> BudgetQuery<'a> {
-        budget_query(kind, "audio-1", r, "text", T0)
+    fn query(r: &Route) -> BudgetQuery<'_> {
+        budget_query("audio-1", r, "text", T0)
     }
 
     fn route_to(peer: Option<&str>) -> Route {
@@ -699,15 +699,13 @@ mod decide {
         approvals: Option<ApprovalCounts>,
     ) -> Option<&'static str> {
         let r = route_to(Some("kernel-1"));
-        budget_refusal(kind, &query(kind, &r), &facts, approvals).map(|(c, _)| c)
+        budget_refusal(kind, &query(&r), &facts, approvals).map(|(c, _)| c)
     }
 
     #[test]
-    fn the_budget_query_names_a_peer_only_for_a_conversation() {
+    fn the_budget_query_counts_from_the_given_time() {
         let r = route_to(Some("kernel-1"));
-        assert_eq!(query(Kind::Ask, &r).peer, Some("kernel-1"));
-        assert_eq!(query(Kind::Announce, &r).peer, None);
-        let q = query(Kind::Ask, &r);
+        let q = query(&r);
         assert_eq!(
             (q.duplicate_since, q.hour_since, q.day_since),
             (T0 - DUPLICATE_WINDOW, T0 - HOUR, T0 - DAY)
@@ -795,17 +793,6 @@ mod decide {
             ),
             Some("announce")
         );
-        assert_eq!(
-            code(
-                Kind::Ask,
-                BudgetFacts {
-                    pair: MAX_PAIR,
-                    ..none
-                },
-                None
-            ),
-            Some("pair")
-        );
     }
 
     #[test]
@@ -816,8 +803,7 @@ mod decide {
             oldest_in_hour: Some(T0 - 600),
             ..BudgetFacts::default()
         };
-        let (_, why) =
-            budget_refusal(Kind::Notice, &query(Kind::Notice, &r), &facts, None).unwrap();
+        let (_, why) = budget_refusal(Kind::Notice, &query(&r), &facts, None).unwrap();
         assert!(
             why.ends_with(&format!("opens at {} UTC", format_hm(T0 - 600 + HOUR))),
             "{why}"

@@ -139,7 +139,6 @@ contract_tests! {
                 text: "q1",
                 project: "demo",
                 topic: GENERAL,
-                peer: Some("kernel-1"),
                 duplicate_since: now - 1800,
                 hour_since: now - 3600,
                 day_since: now - 86_400,
@@ -152,11 +151,10 @@ contract_tests! {
                     oldest_in_hour: Some(T0),
                     asks_in_hour: 1,
                     announced_in_day: 1,
-                    pair: 2,
                 },
-                "the pair counts from the owner's last message"
+                "the budgets count what they need"
             );
-            let other = BudgetQuery { text: "q2", peer: None, topic: "events", hour_since: T0 + 21, ..q };
+            let other = BudgetQuery { text: "q2", topic: "events", hour_since: T0 + 21, ..q };
             assert_eq!(
                 m.budget_facts(&other).unwrap(),
                 BudgetFacts { sent_in_hour: 1, oldest_in_hour: Some(T0 + 22), announced_in_day: 1, ..BudgetFacts::default() }
@@ -169,10 +167,10 @@ contract_tests! {
     add_rejection_notes_a_refused_message => |s| {
         s.queue_ways(projects, |b, m| {
             m.add_rejection(&Rejection { at: T0, sender: "audio-1", project: "demo", kind: Kind::Ask, reason: "hour" }).unwrap();
-            m.add_rejection(&Rejection { at: T0 + 1, sender: "kernel-1", project: "core", kind: Kind::Notice, reason: "pair" }).unwrap();
+            m.add_rejection(&Rejection { at: T0 + 1, sender: "kernel-1", project: "core", kind: Kind::Notice, reason: "asks" }).unwrap();
             assert_eq!(
                 b.rejections(),
-                [(T0, "demo".to_string(), "hour".to_string()), (T0 + 1, "core".to_string(), "pair".to_string())]
+                [(T0, "demo".to_string(), "hour".to_string()), (T0 + 1, "core".to_string(), "asks".to_string())]
             );
         });
     }

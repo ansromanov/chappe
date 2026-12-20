@@ -87,24 +87,12 @@ pub(super) fn budget_facts(
         "SELECT COUNT(*) FROM messages WHERE sender = ?1 AND kind = 'announce' AND project = ?2 AND topic = ?3 AND created_at > ?4",
         params![q.sender, q.project, q.topic, q.day_since],
     )?;
-    let pair = match q.peer {
-        Some(peer) => count(
-            conn,
-            "SELECT COUNT(*) FROM messages
-             WHERE project = ?1 AND topic = ?2 AND kind IN ('ask', 'answer', 'notice')
-               AND ((sender = ?3 AND to_handle = ?4) OR (sender = ?4 AND to_handle = ?3))
-               AND id > COALESCE((SELECT MAX(id) FROM messages WHERE project = ?1 AND topic = ?2 AND sender = 'owner'), 0)",
-            params![q.project, q.topic, q.sender, peer],
-        )?,
-        None => 0,
-    };
     Ok(BudgetFacts {
         duplicate,
         sent_in_hour,
         oldest_in_hour,
         asks_in_hour,
         announced_in_day,
-        pair,
     })
 }
 

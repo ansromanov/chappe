@@ -105,7 +105,7 @@ pub const SERIES: &[Series] = &[
     ),
     counter(
         "chappe_rejections_total",
-        "Messages the rules turned away, by project and reason (secret, hour, asks, duplicate, pair, announce).",
+        "Messages the rules turned away, by project and reason (secret, hour, asks, duplicate, announce).",
         &["project", "reason"],
     ),
     counter(
