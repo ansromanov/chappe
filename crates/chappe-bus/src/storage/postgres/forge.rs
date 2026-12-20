@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use postgres::Client;
 
 use super::{OnClient, on_both};
+use crate::dormant::BranchPull;
 use crate::forge::{Claim, Lease, LeaseKind};
 use crate::storage::{
     DueDigest, ForgeActivity, ForgeHorizon, ForgeStore, LeaseFacts, NewClaim, NewLease,
@@ -24,6 +25,7 @@ fn forget_forge_before(c: &mut Client, h: &ForgeHorizon) -> Result<()> {
     c.execute("DELETE FROM leases WHERE until < $1", &[&h.leases])?;
     c.execute("DELETE FROM claims WHERE at < $1", &[&h.leases])?;
     c.execute("DELETE FROM activity WHERE at < $1", &[&h.activity])?;
+    c.execute("DELETE FROM branch_pulls WHERE at < $1", &[&h.activity])?;
     Ok(())
 }
 
@@ -232,6 +234,44 @@ fn mark_branch_merged(c: &mut Client, repo: &str, branch: &str) -> Result<usize>
     Ok(usize::try_from(n).unwrap_or(usize::MAX))
 }
 
+fn note_branch_pull(
+    c: &mut Client,
+    project: &str,
+    branch: &str,
+    open: bool,
+    at: i64,
+) -> Result<()> {
+    c.execute(
+        "INSERT INTO branch_pulls (project, branch, open, green, at) VALUES ($1, $2, $3, 0, $4)
+         ON CONFLICT (project, branch) DO UPDATE SET open = excluded.open, at = excluded.at",
+        &[&project, &branch, &i64::from(open), &at],
+    )?;
+    Ok(())
+}
+
+fn note_branch_checks(c: &mut Client, project: &str, branch: &str, green: bool) -> Result<()> {
+    c.execute(
+        "UPDATE branch_pulls SET green = $3 WHERE project = $1 AND branch = $2",
+        &[&project, &branch, &i64::from(green)],
+    )?;
+    Ok(())
+}
+
+fn branch_pull(c: &mut Client, project: &str, branch: &str) -> Result<Option<BranchPull>> {
+    c.query_opt(
+        "SELECT open, green FROM branch_pulls WHERE project = $1 AND branch = $2",
+        &[&project, &branch],
+    )?
+    .map(|r| {
+        let (open, green): (i64, i64) = (r.try_get(0)?, r.try_get(1)?);
+        Ok(BranchPull {
+            open: open != 0,
+            green: green != 0,
+        })
+    })
+    .transpose()
+}
+
 fn red_workflows(c: &mut Client, repo: &str) -> Result<Vec<String>> {
     c.query(
         "SELECT workflow FROM main_state WHERE repo = $1 AND red = 1
@@ -423,6 +463,18 @@ on_both! {
         fn mark_branch_merged(&self, repo: &str, branch: &str) -> Result<usize> {
             let (repo, branch) = (repo.to_owned(), branch.to_owned());
             self.on(move |c| mark_branch_merged(c, &repo, &branch))
+        }
+        fn note_branch_pull(&self, project: &str, branch: &str, open: bool, at: i64) -> Result<()> {
+            let (project, branch) = (project.to_owned(), branch.to_owned());
+            self.on(move |c| note_branch_pull(c, &project, &branch, open, at))
+        }
+        fn note_branch_checks(&self, project: &str, branch: &str, green: bool) -> Result<()> {
+            let (project, branch) = (project.to_owned(), branch.to_owned());
+            self.on(move |c| note_branch_checks(c, &project, &branch, green))
+        }
+        fn branch_pull(&self, project: &str, branch: &str) -> Result<Option<BranchPull>> {
+            let (project, branch) = (project.to_owned(), branch.to_owned());
+            self.on(move |c| branch_pull(c, &project, &branch))
         }
         fn red_workflows(&self, repo: &str) -> Result<Vec<String>> {
             let repo = repo.to_owned();

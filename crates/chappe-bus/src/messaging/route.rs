@@ -192,9 +192,7 @@ pub(super) fn route_facts(
                 .pull
                 .as_ref()
                 .is_some_and(|k| super::steward::offer::offered_to_developers(k.reason));
-            let history =
-                tx.branch_sessions(project, branch, now - crate::dormant::LOOKBACK_SECS)?;
-            facts.dormant = crate::dormant::claim_of(history, now);
+            facts.dormant = crate::dormant::claim_on(tx, project, branch, now)?;
             if offered && me.steward && facts.sessions.is_empty() {
                 let filter = Filter {
                     project: Some(project),

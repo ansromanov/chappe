@@ -3,7 +3,9 @@
 
 use serde_json::Value;
 
-use super::{Comment, CommentAction, ForgeEvent, Merged, Pushed, Release, Run, RunOutcome};
+use super::{
+    Comment, CommentAction, ForgeEvent, Merged, PullState, Pushed, Release, Run, RunOutcome,
+};
 use crate::tasks::facts::{
     ForgeState, MAX_TITLE_CHARS, TaskChange, TaskFact, TaskKind, closes, names, short,
 };
@@ -71,7 +73,19 @@ fn pull_request(payload: &Value, repo: String) -> Option<ForgeEvent> {
                 .unwrap_or("?")
                 .to_string(),
         })),
-        _ => None,
+        // Any other event of the pull request carries its state.
+        _ => {
+            let open = match pull["state"].as_str()? {
+                "open" => true,
+                "closed" => false,
+                _ => return None,
+            };
+            Some(ForgeEvent::Pull(PullState {
+                repo,
+                branch: branch?,
+                open,
+            }))
+        }
     }
 }
 

@@ -506,6 +506,11 @@ impl Store {
         Ok(session)
     }
 
+    /// The session holding the dormant claim on `branch` of `project` ([`crate::dormant`]).
+    pub fn dormant_claim(&self, project: &str, branch: &str, now: i64) -> Result<Option<Session>> {
+        Ok(self.atomic(|tx| crate::dormant::claim_on(&*tx, project, branch, now))?)
+    }
+
     /// Sessions that have not ended: active first, then by latest signal.
     pub fn sessions(&self, filter: Filter<'_>, now: i64) -> Result<Vec<Session>> {
         let mut sessions = self.registry().live_sessions(filter, now)?;

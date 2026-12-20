@@ -22,7 +22,10 @@ the branch an issue claim in the forge names.
 
 Response `200`: a JSON array, active sessions first, then by the latest signal. An empty array
 means nobody works there now. Ended sessions (left, or silent for a day) and sessions silent for
-two hours whose process the host daemon did not find are not listed.
+two hours whose process the host daemon did not find are not listed. With both `project` and
+`branch`, the session holding the dormant claim on that branch (see below) is listed after the
+live ones, with `"state": "dormant"`: its session will be resumed when a message comes for the
+branch.
 
 ```json
 [
@@ -251,7 +254,10 @@ every other form of `to` at most 40. A project that does not exist is `409` (`th
   adds the line `Meant for: branch:<project>/<branch>, where nobody works now` to the text.
 - A session that registered on the branch and then left (or went silent for a day) keeps a
   dormant claim on it for 24 hours after it ended, until a session registers on the branch
-  again. A notice to a branch with no live session goes to that claim: it is queued for the
+  again. The claim follows the branch's pull request as the webhooks of Gitea and GitHub report
+  it (a GitLab merge request is only noticed when merged): it ends when the pull request is merged
+  or closed, and is not kept while the last run of the branch passed. Where no webhook told of a
+  pull request, the claim stays for the 24 hours. A notice to a branch with no live session goes to that claim: it is queued for the
   session's handle (`"route": "dormant"`, the session in `receivers`) and the host daemon of its
   machine is asked to resume it (`claude -p --resume <session id>` in its recorded worktree, see
   [the host daemon](host.md)) with the notice as the message, by the usual wake rules: a host

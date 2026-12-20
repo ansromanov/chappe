@@ -3,6 +3,7 @@
 
 use super::wake::T0;
 use super::*;
+use crate::dormant::BranchPull;
 use crate::forge::{Claim, Lease, LeaseKind};
 use crate::registry::NewSession;
 use crate::storage::forge::METHODS;
@@ -209,6 +210,41 @@ contract_tests! {
                 assert_eq!(f.lease_facts(REPO, 480, "claude@a", 10).unwrap(), LeaseFacts { seen: true, before: None });
                 assert_eq!(f.lease_facts(REPO, 482, "claude@a", 40).unwrap(), LeaseFacts::default());
                 assert_eq!(f.lease_facts("acme/other", 480, "claude@a", 20).unwrap(), LeaseFacts::default());
+            },
+        );
+    }
+
+    a_branch_pull_follows_its_events => |s| {
+        s.forge_ways(
+            |_| {},
+            |f| {
+                assert_eq!(f.branch_pull("demo", "fix/a").unwrap(), None);
+                // Checks of a branch without a known pull request say nothing.
+                f.note_branch_checks("demo", "fix/a", true).unwrap();
+                assert_eq!(f.branch_pull("demo", "fix/a").unwrap(), None);
+                f.note_branch_pull("demo", "fix/a", true, T0).unwrap();
+                assert_eq!(
+                    f.branch_pull("demo", "fix/a").unwrap(),
+                    Some(BranchPull { open: true, green: false }),
+                    "an opened pull request is not green until a run says so"
+                );
+                f.note_branch_checks("demo", "fix/a", true).unwrap();
+                f.note_branch_pull("demo", "fix/a", true, T0 + 1).unwrap();
+                assert_eq!(
+                    f.branch_pull("demo", "fix/a").unwrap(),
+                    Some(BranchPull { open: true, green: true }),
+                    "another open event keeps what the checks said"
+                );
+                f.note_branch_pull("demo", "fix/a", false, T0 + 2).unwrap();
+                assert_eq!(
+                    f.branch_pull("demo", "fix/a").unwrap(),
+                    Some(BranchPull { open: false, green: true })
+                );
+                assert_eq!(f.branch_pull("other", "fix/a").unwrap(), None, "per project");
+                // What is old enough is forgotten with the other ledgers.
+                let horizon = ForgeHorizon { deliveries: 0, leases: 0, activity: T0 + 3 };
+                f.forget_forge_before(&horizon).unwrap();
+                assert_eq!(f.branch_pull("demo", "fix/a").unwrap(), None);
             },
         );
     }

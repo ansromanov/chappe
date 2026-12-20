@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use super::{Fake, FakeTx, State};
+use crate::dormant::BranchPull;
 use crate::forge::{Claim, Lease, LeaseKind};
 use crate::storage::{
     DueDigest, ForgeActivity, ForgeHorizon, ForgeStore, LeaseFacts, NewClaim, NewLease,
@@ -22,6 +23,8 @@ pub(super) struct ForgeState {
     activity: HashMap<(ForgeActivity, String, String), (String, i64)>,
     /// By repository and workflow: red, since.
     main_state: HashMap<(String, String), (bool, i64)>,
+    /// By project and branch: open, green, and when.
+    branch_pulls: HashMap<(String, String), (bool, bool, i64)>,
     digests: Vec<(String, i64)>,
     /// Webhook deliveries: when, the forge, the repository, the event and the outcome.
     pub(super) webhook_log: Vec<(i64, String, String, String, String)>,
@@ -182,6 +185,7 @@ macro_rules! forge_over_state {
                     f.leases.retain(|_, l| l.until >= h.leases);
                     f.claims.retain(|_, c| c.at >= h.leases);
                     f.activity.retain(|_, (_, at)| *at >= h.activity);
+                    f.branch_pulls.retain(|_, (_, _, at)| *at >= h.activity);
                 });
                 Ok(())
             }
@@ -315,6 +319,41 @@ macro_rules! forge_over_state {
                         }
                     }
                     changed
+                }))
+            }
+
+            fn note_branch_pull(
+                &self,
+                project: &str,
+                branch: &str,
+                open: bool,
+                at: i64,
+            ) -> Result<()> {
+                self.with(|st| {
+                    let key = (project.to_string(), branch.to_string());
+                    let green = st.forge.branch_pulls.get(&key).is_some_and(|p| p.1);
+                    st.forge.branch_pulls.insert(key, (open, green, at));
+                });
+                Ok(())
+            }
+
+            fn note_branch_checks(&self, project: &str, branch: &str, green: bool) -> Result<()> {
+                self.with(|st| {
+                    let key = (project.to_string(), branch.to_string());
+                    if let Some(p) = st.forge.branch_pulls.get_mut(&key) {
+                        p.1 = green;
+                    }
+                });
+                Ok(())
+            }
+
+            fn branch_pull(&self, project: &str, branch: &str) -> Result<Option<BranchPull>> {
+                Ok(self.with(|st| {
+                    let key = (project.to_string(), branch.to_string());
+                    st.forge
+                        .branch_pulls
+                        .get(&key)
+                        .map(|&(open, green, _)| BranchPull { open, green })
                 }))
             }
 

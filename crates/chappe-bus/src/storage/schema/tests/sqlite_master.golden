@@ -40,6 +40,9 @@ CREATE INDEX sessions_by_project ON sessions (project, last_seen)
 index sqlite_autoindex_activity_1 activity
 
 
+index sqlite_autoindex_branch_pulls_1 branch_pulls
+
+
 index sqlite_autoindex_claims_1 claims
 
 
@@ -135,6 +138,16 @@ CREATE TABLE approvals (
 
 table ask_closed ask_closed
 CREATE TABLE ask_closed (message_id INTEGER PRIMARY KEY, at INTEGER NOT NULL) STRICT
+
+table branch_pulls branch_pulls
+CREATE TABLE branch_pulls (
+        project TEXT NOT NULL,
+        branch TEXT NOT NULL,
+        open INTEGER NOT NULL,
+        green INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (project, branch)
+    ) STRICT
 
 table claims claims
 CREATE TABLE claims (
