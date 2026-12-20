@@ -551,13 +551,13 @@ fn what_the_rules_turn_away_is_explained_to_the_agent() {
 
     let nobody = chappe(
         &devbox,
-        &format!("ask --to @kernel {ASK} --send --handle {browser}"),
+        &format!("ask --to project:nowhere {ASK} --send --handle {browser}"),
     );
     assert_eq!(nobody.code, 1);
     assert!(
         nobody
             .err
-            .contains("not sent: nobody is working on @kernel in demo; nothing was posted"),
+            .contains("not sent: nobody is working in the project nowhere; nothing was posted"),
         "{}",
         nobody.err
     );

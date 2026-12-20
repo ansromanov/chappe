@@ -315,6 +315,38 @@ async fn reading_the_inbox_tells_the_page_that_the_ask_was_delivered() {
 }
 
 #[tokio::test]
+async fn an_ask_to_an_empty_role_is_queued_and_reaches_its_next_holder() {
+    let (app, _) = app();
+    let browser = register(&app, TOKEN, r#"{"roles":["browser"],"project":"demo"}"#).await;
+    let ask = format!(
+        r#"{{"handle":"{browser}","kind":"ask","to":"@kernel","what":"check the sound","why":"updated the driver","expect":"works or not","by":"30m"}}"#
+    );
+    let (status, sent) = post(&app, TOKEN, "/v1/messages", &ask).await;
+    assert_eq!(status, StatusCode::CREATED, "{sent}");
+    assert!(
+        sent.contains(r#""route":"queued""#) && sent.contains(r#""receivers":[]"#),
+        "{sent}"
+    );
+    let id = id_of(&sent);
+    let path = format!("/v1/sessions/{browser}/sent?id={id}");
+    let (_, _, state) = call(&app, api("GET", &path, Some(TOKEN), None)).await;
+    assert!(state.contains(r#""state":"queued""#), "{state}");
+
+    let kernel = register(&app, TOKEN_MAC, r#"{"roles":["kernel"],"project":"demo"}"#).await;
+    let (status, inbox) = post(
+        &app,
+        TOKEN_MAC,
+        "/v1/inbox",
+        &format!(r#"{{"handle":"{kernel}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{inbox}");
+    assert!(inbox.contains("check the sound"), "{inbox}");
+    let (_, _, state) = call(&app, api("GET", &path, Some(TOKEN), None)).await;
+    assert!(state.contains(r#""state":"delivered""#), "{state}");
+}
+
+#[tokio::test]
 async fn the_sender_can_check_an_ask_from_queued_through_answered() {
     let (app, _) = app();
     let browser = register(&app, TOKEN, r#"{"roles":["browser"],"project":"demo"}"#).await;
@@ -687,9 +719,9 @@ async fn refusals_have_their_own_statuses_and_reasons() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{out}");
     assert!(out.starts_with(r#"{"error":""#));
     // Nobody to send to.
-    let (status, out) = send(ask("@kernel", "x")).await;
+    let (status, out) = send(ask("project:nowhere", "x")).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(out.contains("nobody is working on @kernel"), "{out}");
+    assert!(out.contains("nobody is working in the project"), "{out}");
     // A message that looks like a secret is refused whoever it is for.
     let (status, out) = send(ask("@kernel", &"ab".repeat(20))).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{out}");

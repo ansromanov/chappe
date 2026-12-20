@@ -424,10 +424,8 @@ pub(super) fn decide_route(
         Address::Role(role) => {
             let mut holders = others();
             if holders.is_empty() {
-                return Err(SendError::Unavailable(format!(
-                    "nobody is working on @{role} in {}; nothing was posted",
-                    me.project
-                )));
+                // Kept for the next holder, never for the owner.
+                return Ok(queued_for_role(me, f, role));
             }
             if kind == Kind::Ask {
                 // Two sessions hold the role: the one with the latest signal gets the ask.
@@ -452,15 +450,36 @@ pub(super) fn decide_route(
         }
         Address::Handle(to) => match &facts.session {
             None => Err(SendError::Unavailable(format!("there is no session {to}"))),
-            Some(s) if s.ended(now) => Err(SendError::Unavailable(format!(
-                "{to} has ended; nothing was posted"
-            ))),
             Some(s) if s.steward => Err(SendError::Unavailable(format!(
                 "{to} is a steward (a bot that follows pull requests) and takes no messages; nothing was posted"
+            ))),
+            // Its successor is the next session of its first specific role (not the generic
+            // "dev") in the sender's project; with only "dev", any developer of it.
+            Some(s) if s.ended(now) && s.project == me.project && !s.roles.is_empty() => {
+                let role = s.roles.iter().find(|r| *r != "dev").unwrap_or(&s.roles[0]);
+                Ok(queued_for_role(me, f, role))
+            }
+            Some(s) if s.ended(now) => Err(SendError::Unavailable(format!(
+                "{to} has ended; nothing was posted"
             ))),
             Some(s) => Ok(to_sessions(s.handle.clone(), vec![s.clone()])),
         },
         Address::Answer(id) => answer_route(me, id, facts, now),
+    }
+}
+
+/// A message nobody can take now: kept for the next session that registers with `role` in the
+/// sender's project ([`super::QUEUE_TTL`]).
+fn queued_for_role(me: &Session, f: &Fields, role: &str) -> Route {
+    Route {
+        project: me.project.clone(),
+        topic: f.topic.clone(),
+        target: format!("@{role}"),
+        to_handle: None,
+        receivers: vec![],
+        answers: None,
+        branch_route: Some(BranchRoute::Queued),
+        note: None,
     }
 }
 

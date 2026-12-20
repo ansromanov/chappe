@@ -707,11 +707,11 @@ fn a_session_silent_for_two_hours_whose_process_is_gone_is_gone_and_is_not_asked
     assert_eq!(session.state(late), State::Gone);
     assert!(!audio_listed(&w, late));
     w.s.beat(&gm(), &w.browser, late).unwrap();
-    let refused = w.s.send(&gm(), ask(&w.browser, "@audio", "late"), late);
-    assert!(
-        matches!(refused, Err(SendError::Unavailable(_))),
-        "{refused:?}"
-    );
+    let sent =
+        w.s.send(&gm(), ask(&w.browser, "@audio", "late"), late)
+            .unwrap();
+    assert_eq!(sent.route, Some(crate::messaging::BranchRoute::Queued));
+    assert!(sent.receivers.is_empty(), "{sent:?}");
 }
 
 #[test]

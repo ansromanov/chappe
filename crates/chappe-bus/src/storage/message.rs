@@ -223,8 +223,15 @@ pub trait MessageStore {
     /// Queues message `id` for each of `handles`; a session that has it already keeps it.
     fn queue_message(&self, id: i64, handles: &[String]) -> Result<()>;
     /// Queues for `handle`, who now holds `role`, the messages addressed to `@role` that no
-    /// session was given and that are younger than the queue's lifetime.
-    fn queue_role_messages(&self, handle: &str, role: &str, now: i64) -> Result<()>;
+    /// session was given and that are younger than the queue's lifetime, from other senders. With
+    /// `project`, only those of that project; a role that serves every project passes none.
+    fn queue_role_messages(
+        &self,
+        handle: &str,
+        project: Option<&str>,
+        role: &str,
+        now: i64,
+    ) -> Result<()>;
     /// The handles message `id` was queued for, delivered or not, by handle.
     fn delivery_handles(&self, id: i64) -> Result<Vec<String>>;
     /// The messages queued for the session, oldest first.

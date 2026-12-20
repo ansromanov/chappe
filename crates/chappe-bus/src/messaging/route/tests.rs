@@ -356,7 +356,7 @@ fn a_branch_notice_reaches_a_coordinator_of_another_project_or_waits_for_one_nev
     let sent = s.send(&bot(), pull(1, "awaiting-review"), T0 + 1).unwrap();
     assert_eq!(
         (handles(&sent), sent.route),
-        (vec![], Some(BranchRoute::Queued))
+        (vec![], Some(crate::messaging::BranchRoute::Queued))
     );
     // The next coordinator to register, in any project, is given it, once.
     let boss = on(&s, &mac(), "coordinator", "core", None);
@@ -593,16 +593,64 @@ mod decide {
             (vec!["kernel-1", "kernel-2"], None)
         );
         let nobody = facts(vec![me()]);
-        assert!(
-            refusal(decide_route(
-                Kind::Ask,
-                &me(),
-                &fields(Kind::Ask, Some("@kernel")),
-                &nobody,
-                T0
-            ))
-            .contains("nobody is working on @kernel in demo")
+        // Nobody holds the role: kept for the next holder of it in the sender's project.
+        let r = decide_route(
+            Kind::Ask,
+            &me(),
+            &fields(Kind::Ask, Some("@kernel")),
+            &nobody,
+            T0,
+        )
+        .unwrap();
+        assert_eq!(
+            (r.branch_route, r.target.as_str(), r.project.as_str()),
+            (
+                Some(crate::messaging::BranchRoute::Queued),
+                "@kernel",
+                "demo"
+            )
         );
+        assert!(r.receivers.is_empty() && r.to_handle.is_none());
+    }
+
+    #[test]
+    fn a_message_to_an_ended_session_of_the_senders_project_is_queued_for_its_role() {
+        let f = fields(Kind::Notice, Some("kernel-1"));
+        let ended = Session {
+            left_at: Some(T0),
+            roles: vec!["kernel".into(), "dev".into()],
+            ..session("kernel-1", "demo", T0)
+        };
+        let with = RouteFacts {
+            session: Some(ended),
+            ..facts(vec![])
+        };
+        let r = decide_route(Kind::Notice, &me(), &f, &with, T0 + 1).unwrap();
+        assert_eq!(
+            (r.branch_route, r.target.as_str(), r.receivers.len()),
+            (Some(crate::messaging::BranchRoute::Queued), "@kernel", 0)
+        );
+    }
+
+    #[test]
+    fn an_ended_session_is_queued_for_its_specific_role_whatever_the_order() {
+        let target = |roles: &[&str]| {
+            let ended = Session {
+                left_at: Some(T0),
+                roles: roles.iter().map(|r| r.to_string()).collect(),
+                ..session("x-1", "demo", T0)
+            };
+            let with = RouteFacts {
+                session: Some(ended),
+                ..facts(vec![])
+            };
+            let f = fields(Kind::Notice, Some("x-1"));
+            decide_route(Kind::Notice, &me(), &f, &with, T0 + 1)
+                .unwrap()
+                .target
+        };
+        assert_eq!(target(&["dev", "audio"]), "@audio");
+        assert_eq!(target(&["dev"]), "@dev");
     }
 
     #[test]
@@ -810,7 +858,7 @@ mod decide {
         };
         let steward = steward_fields("branch:core/fix/live-gate-229");
         let r = decide_route(Kind::Notice, &me(), &steward, &alone, T0).unwrap();
-        assert_eq!(r.branch_route, Some(BranchRoute::Queued));
+        assert_eq!(r.branch_route, Some(crate::messaging::BranchRoute::Queued));
     }
 
     #[test]
@@ -850,7 +898,11 @@ mod decide {
         let r = decide_route(Kind::Notice, &me(), &f, &branch_facts(), T0).unwrap();
         assert_eq!(
             (handles(&r), r.target.as_str(), r.branch_route),
-            (vec![], "@coordinator", Some(BranchRoute::Queued))
+            (
+                vec![],
+                "@coordinator",
+                Some(crate::messaging::BranchRoute::Queued)
+            )
         );
         assert!(r.note.as_deref().unwrap().contains("nobody works"));
     }
