@@ -121,6 +121,30 @@ fn forget_collisions(c: &mut Client, before: i64) -> Result<()> {
     Ok(())
 }
 
+fn introduction_told(c: &mut Client, a: &str, b: &str, head: &str) -> Result<Option<i64>> {
+    c.query_opt(
+        "SELECT at FROM introductions WHERE a = $1 AND b = $2 AND head = $3",
+        &[&a, &b, &head],
+    )?
+    .map(|r| r.try_get(0))
+    .transpose()
+    .map_err(Into::into)
+}
+
+fn record_introduction(c: &mut Client, a: &str, b: &str, head: &str, at: i64) -> Result<()> {
+    c.execute(
+        "INSERT INTO introductions (a, b, head, at) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (a, b, head) DO UPDATE SET at = excluded.at",
+        &[&a, &b, &head, &at],
+    )?;
+    Ok(())
+}
+
+fn forget_introductions(c: &mut Client, before: i64) -> Result<()> {
+    c.execute("DELETE FROM introductions WHERE at < $1", &[&before])?;
+    Ok(())
+}
+
 on_both! {
     impl ActivityStore {
         fn set_activity(&self, handle: &str, record: &Activity) -> Result<()> {
@@ -150,6 +174,17 @@ on_both! {
         }
         fn forget_collisions(&self, before: i64) -> Result<()> {
             self.on(move |c| forget_collisions(c, before))
+        }
+        fn introduction_told(&self, a: &str, b: &str, head: &str) -> Result<Option<i64>> {
+            let (a, b, head) = (a.to_owned(), b.to_owned(), head.to_owned());
+            self.on(move |c| introduction_told(c, &a, &b, &head))
+        }
+        fn record_introduction(&self, a: &str, b: &str, head: &str, at: i64) -> Result<()> {
+            let (a, b, head) = (a.to_owned(), b.to_owned(), head.to_owned());
+            self.on(move |c| record_introduction(c, &a, &b, &head, at))
+        }
+        fn forget_introductions(&self, before: i64) -> Result<()> {
+            self.on(move |c| forget_introductions(c, before))
         }
     }
 }

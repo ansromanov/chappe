@@ -313,6 +313,8 @@ fn the_claim_ends_when_its_pull_request_is_merged_or_closed() {
         number: Some(7),
         branch: Some(BRANCH.into()),
         head: None,
+        base: None,
+        default_branch: None,
     });
     assert_eq!(route_after(&[pull_event(true)]), Some(BranchRoute::Dormant));
     assert_eq!(

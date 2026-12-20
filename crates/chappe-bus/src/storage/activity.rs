@@ -1,5 +1,5 @@
 //! The activity area: the latest record of what each session does, and the pairs of
-//! sessions told about a collision. The decisions (what a record keeps, who collides, when a
+//! sessions told about a collision or introduced after a merge. The decisions (what a record keeps, who collides, when a
 //! pair is told again) stay in `activity.rs` and `collision.rs`; this is only what they read
 //! and write. A session's record is read with the session (`RegistryStore::session`); the
 //! notes of a collision are left with `MessageStore::leave_note`.
@@ -61,6 +61,12 @@ pub trait ActivityStore {
     fn collisions_of(&self, handle: &str, since: i64) -> Result<Vec<ToldCollision>>;
     /// Forgets the collisions told before `before`.
     fn forget_collisions(&self, before: i64) -> Result<()>;
+    /// When the pair (in order) was introduced for the merged `head`.
+    fn introduction_told(&self, a: &str, b: &str, head: &str) -> Result<Option<i64>>;
+    /// The pair (in order) is introduced for the merged `head` at `at`.
+    fn record_introduction(&self, a: &str, b: &str, head: &str, at: i64) -> Result<()>;
+    /// Forgets the introductions made before `before`.
+    fn forget_introductions(&self, before: i64) -> Result<()>;
 }
 
 /// The methods of [`ActivityStore`]; the contract suite checks each has a test.
@@ -72,4 +78,7 @@ pub(crate) const METHODS: &[&str] = &[
     "record_collision",
     "collisions_of",
     "forget_collisions",
+    "introduction_told",
+    "record_introduction",
+    "forget_introductions",
 ];

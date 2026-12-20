@@ -3,20 +3,21 @@
 //! path of one repository (see `collision.rs`). When one of them merges, the other is likely to
 //! need a rebase: both get one notice from the service in one thread and settle who goes first.
 //!
-//! One introduction per pair and merged head. It is kept as a row of the collisions table
-//! under a reserved path ([`MARK`]), so it needs no table of its own and is forgotten with the
-//! collisions after a day.
+//! Only a merge into the default branch introduces (the event names both; when either is
+//! unknown, nothing is done). The candidates are sessions that hold their branch (alive, or
+//! the dormant claim of [`crate::dormant`]) and whose pull request, as the webhooks noted it,
+//! is not closed. One introduction per pair and merged head, kept in the `introductions`
+//! table and forgotten with the collisions after a day.
 
 use super::*;
+use crate::dormant::claim_on;
 use crate::message::{CHAPPE, MAX_TEXT_CHARS};
-use crate::storage::{CollisionKey, ToldCollision};
+use crate::storage::ToldCollision;
 
 /// Paths named in a notice.
 pub const MAX_PATHS: usize = 5;
 /// A collision told this long ago still counts.
 const WINDOW_SECS: i64 = DAY;
-/// The path under which an introduction is kept, followed by the merged head.
-const MARK: &str = "<introduced>:";
 const MAX_PATH_CHARS: usize = 60;
 
 /// The merged pull request and the session that merged it (the one on its branch).
@@ -83,28 +84,24 @@ fn text(merge: &Merge<'_>, other: &Session, paths: &[String]) -> String {
     text.chars().take(MAX_TEXT_CHARS).collect()
 }
 
-/// The introductions a merge earns: for each live session of `sessions` (other than the
-/// merging one, not a steward) with a collision of the last day with the merging session
-/// in the repository, one, unless the pair was introduced for this merge already. `collisions`
-/// are those of the merging session, as stored.
+/// The introductions a merge earns: for each of `sessions` (candidates, see
+/// [`is_candidate`]; other than the merging one, not a steward) with a collision of the last
+/// day with the merging session in the repository, one, unless the pair is among `told` (the
+/// handles already introduced for this merge). `collisions` are those of the merging session,
+/// as stored.
 pub fn introductions(
     merge: &Merge<'_>,
     sessions: &[Session],
     collisions: &[ToldCollision],
+    told: &[String],
     now: i64,
 ) -> Vec<Introduction> {
     let me = merge.by.handle.as_str();
-    let mark = format!("{MARK}{}", merge.key);
     let pair_of = |c: &ToldCollision| -> Option<String> {
         let other = if c.a == me { &c.b } else { &c.a };
         (c.a == me || c.b == me).then(|| other.clone())
     };
     let ours = collisions.iter().filter(|c| same_repo(&c.repo, merge.repo));
-    let told: Vec<String> = ours
-        .clone()
-        .filter(|c| c.path == mark)
-        .filter_map(pair_of)
-        .collect();
     let mut out: Vec<Introduction> = Vec::new();
     for other in sessions {
         let Some(branch) = other.branch.as_deref() else {
@@ -112,7 +109,6 @@ pub fn introductions(
         };
         if other.handle == me
             || other.steward
-            || other.ended(now)
             || other.project != merge.by.project
             || branch == merge.branch
             || told.contains(&other.handle)
@@ -121,7 +117,7 @@ pub fn introductions(
         }
         let mut paths: Vec<String> = ours
             .clone()
-            .filter(|c| c.at > now - WINDOW_SECS && !c.path.starts_with(MARK))
+            .filter(|c| c.at > now - WINDOW_SECS)
             .filter(|c| pair_of(c).as_deref() == Some(other.handle.as_str()))
             .map(|c| c.path.clone())
             .collect();
@@ -156,6 +152,26 @@ fn merging_session(
     Ok(found.into_iter().next())
 }
 
+/// Whether `other` may be introduced: it holds its branch (is alive, or is the dormant claim
+/// on it) and the pull request of the branch, when a webhook noted one, is open. Where none is
+/// known, the claim alone decides.
+fn is_candidate(tx: &dyn Tx, other: &Session, now: i64) -> crate::store::Result<bool> {
+    let Some(branch) = other.branch.as_deref() else {
+        return Ok(false);
+    };
+    if tx
+        .branch_pull(&other.project, branch)?
+        .is_some_and(|p| !p.open)
+    {
+        return Ok(false);
+    }
+    if !other.ended(now) {
+        return Ok(true);
+    }
+    let claim = claim_on(tx, &other.project, branch, now)?;
+    Ok(claim.is_some_and(|c| c.handle == other.handle))
+}
+
 /// Writes the introductions a merged pull request earns, once each, and asks to wake the idle
 /// receivers (the wake budget decides). Returns the topics that got a message, as
 /// `msg:<project>/<topic>`.
@@ -183,8 +199,16 @@ pub(crate) fn introduce_in(
         let other = if c.a == by.handle { &c.b } else { &c.a };
         if sessions.iter().all(|s: &Session| s.handle != *other)
             && let Some(s) = tx.session(other)?
+            && is_candidate(tx, &s, now)?
         {
             sessions.push(s);
+        }
+    }
+    let mut told = Vec::new();
+    for s in &sessions {
+        let (a, b) = crate::collision::pair(&by.handle, &s.handle);
+        if tx.introduction_told(a, b, &key)?.is_some() {
+            told.push(s.handle.clone());
         }
     }
     let merge = Merge {
@@ -195,19 +219,9 @@ pub(crate) fn introduce_in(
         by: &by,
     };
     let mut pages = Vec::new();
-    for intro in introductions(&merge, &sessions, &collisions, now) {
-        let mark = format!("{MARK}{key}");
+    for intro in introductions(&merge, &sessions, &collisions, &told, now) {
         let (a, b) = crate::collision::pair(&by.handle, &intro.other);
-        let told = CollisionKey {
-            repo: collisions
-                .iter()
-                .find(|c| same_repo(&c.repo, repo))
-                .map_or(repo, |c| c.repo.as_str()),
-            path: &mark,
-            a,
-            b,
-        };
-        tx.record_collision(&told, now)?;
+        tx.record_introduction(a, b, &key, now)?;
         tx.ensure_project(project)?;
         let id = tx.add_message(&NewRecord::plain(
             project,

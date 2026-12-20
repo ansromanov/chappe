@@ -87,6 +87,22 @@ macro_rules! activity_over_state {
                 self.with(|st| st.collisions.retain(|_, at| *at >= before));
                 Ok(())
             }
+
+            fn introduction_told(&self, a: &str, b: &str, head: &str) -> Result<Option<i64>> {
+                let key = (a.to_string(), b.to_string(), head.to_string());
+                Ok(self.with(|st| st.introductions.get(&key).copied()))
+            }
+
+            fn record_introduction(&self, a: &str, b: &str, head: &str, at: i64) -> Result<()> {
+                let key = (a.to_string(), b.to_string(), head.to_string());
+                self.with(|st| st.introductions.insert(key, at));
+                Ok(())
+            }
+
+            fn forget_introductions(&self, before: i64) -> Result<()> {
+                self.with(|st| st.introductions.retain(|_, at| *at >= before));
+                Ok(())
+            }
         }
     };
 }

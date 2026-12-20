@@ -256,6 +256,8 @@ fn fill_the_rest(c: &Connection) {
              VALUES ('lineworker', 'acme/demo#3', 'abc', 'red', 1, 1800000000);
          INSERT OR IGNORE INTO collisions (repo, path, a, b, at)
              VALUES ('acme/demo', 'src/lib.rs', 'dev@host-a', 'web@host-a', 1800000000);
+         INSERT OR IGNORE INTO introductions (a, b, head, at)
+             VALUES ('dev@host-a', 'web@host-a', 'abc123', 1800000000);
          INSERT OR IGNORE INTO owner_reads (project, topic, last_id) VALUES ('demo', 'general', 2);
          INSERT OR IGNORE INTO owner_seen (key, at) VALUES ('ask:1', 1800000000);
          INSERT OR IGNORE INTO digests (project, day) VALUES ('demo', 20833);

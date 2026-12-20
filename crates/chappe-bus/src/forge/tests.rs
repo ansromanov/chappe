@@ -724,6 +724,8 @@ fn only_a_new_delivery_of_a_used_event_with_a_project_is_handled() {
         number: None,
         branch: None,
         head: None,
+        base: None,
+        default_branch: None,
     });
     assert!(to_handle(true, Some(&nameless)).is_none(), "no project");
 }

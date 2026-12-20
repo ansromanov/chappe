@@ -96,6 +96,8 @@ fn merged(payload: &Value) -> Option<ForgeEvent> {
             number: attrs["iid"].as_i64(),
             branch: attrs["source_branch"].as_str().map(str::to_string),
             head: attrs["last_commit"]["id"].as_str().map(str::to_string),
+            base: attrs["target_branch"].as_str().map(str::to_string),
+            default_branch: text(payload, &["project", "default_branch"]).map(str::to_string),
         })
     })
 }
@@ -237,7 +239,7 @@ mod tests {
         let payload = |action: &str| {
             json!({
                 "project": project(),
-                "object_attributes": {"iid": 16, "action": action, "source_branch": "feature/x", "state": "merged"},
+                "object_attributes": {"iid": 16, "action": action, "source_branch": "feature/x", "target_branch": "main", "state": "merged"},
             })
         };
         assert_eq!(
@@ -247,6 +249,8 @@ mod tests {
                 number: Some(16),
                 branch: Some("feature/x".into()),
                 head: None,
+                base: Some("main".into()),
+                default_branch: Some("main".into()),
             }))
         );
         for action in ["open", "close", "update", "approved"] {

@@ -1734,6 +1734,8 @@ async fn who_lists_the_dormant_claim_of_a_branch_with_its_state() {
         number: Some(1),
         branch: Some("feat/a".into()),
         head: None,
+        base: None,
+        default_branch: None,
     });
     shared
         .store

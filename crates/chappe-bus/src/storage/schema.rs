@@ -537,6 +537,28 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     );
 ",
     },
+    Migration {
+        sqlite: "
+    -- The pairs of sessions introduced after a merge into the default branch (see
+    -- messaging/introduce.rs), once per merged head. The pair is in order, as in collisions.
+    CREATE TABLE introductions (
+        a TEXT NOT NULL,
+        b TEXT NOT NULL,
+        head TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (a, b, head)
+    ) STRICT;
+",
+        postgres: "
+    CREATE TABLE introductions (
+        a TEXT NOT NULL,
+        b TEXT NOT NULL,
+        head TEXT NOT NULL,
+        at BIGINT NOT NULL,
+        PRIMARY KEY (a, b, head)
+    );
+",
+    },
 ];
 
 /// The index of the first step whose PostgreSQL side is not [`BEFORE_POSTGRES`].

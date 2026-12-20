@@ -132,4 +132,35 @@ mod tests {
             pull(false)
         );
     }
+
+    #[test]
+    fn a_merged_pull_request_names_its_base_and_the_default_branch() {
+        let payload = |base: Option<&str>| {
+            let mut p = json!({
+                "action": "closed",
+                "pull_request": {"number": 3, "state": "closed", "merged": true,
+                                 "head": {"ref": "feat/login", "sha": "abc"}},
+                "repository": {"full_name": "acme/demo", "default_branch": "main"},
+            });
+            if let Some(base) = base {
+                p["pull_request"]["base"] = json!({"ref": base});
+            }
+            p
+        };
+        let merged = |base: Option<&str>| {
+            Some(ForgeEvent::Merged(crate::forge::Merged {
+                repo: "acme/demo".into(),
+                number: Some(3),
+                branch: Some("feat/login".into()),
+                head: Some("abc".into()),
+                base: base.map(str::to_string),
+                default_branch: Some("main".into()),
+            }))
+        };
+        assert_eq!(
+            GitHub.parse("pull_request", &payload(Some("release/1"))),
+            merged(Some("release/1"))
+        );
+        assert_eq!(GitHub.parse("pull_request", &payload(None)), merged(None));
+    }
 }

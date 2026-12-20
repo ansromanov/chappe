@@ -112,6 +112,10 @@ pub struct Merged {
     pub branch: Option<String>,
     /// The head commit of that branch when it was merged.
     pub head: Option<String>,
+    /// The branch it was merged into.
+    pub base: Option<String>,
+    /// The default branch of the repository.
+    pub default_branch: Option<String>,
 }
 
 /// A new head commit pushed to the branch of a pull request.
@@ -556,10 +560,15 @@ fn pull_request(
         )?;
     }
     pull_follow_up(tx, repo, merged.number, &PullEvent::Merged, now, out)?;
-    let (number, branch) = (merged.number, merged.branch.as_deref());
-    let head = merged.head.as_deref();
-    out.pages
-        .extend(introduce_in(tx, repo, number, branch, head, project, now)?);
+    // Only the default branch moving makes the others need a rebase.
+    if let (Some(base), Some(default)) = (merged.base.as_deref(), merged.default_branch.as_deref())
+        && base == default
+    {
+        let (number, branch) = (merged.number, merged.branch.as_deref());
+        let head = merged.head.as_deref();
+        out.pages
+            .extend(introduce_in(tx, repo, number, branch, head, project, now)?);
+    }
     // The work of the branch is done: the board says so next to its issue.
     if let Some(branch) = merged.branch.as_deref() {
         out.board |= tx.mark_branch_merged(repo, branch)? > 0;
