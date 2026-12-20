@@ -461,10 +461,15 @@ fn a_session_is_one_line_with_its_name_agent_and_place_everywhere() {
     assert!(people.contains(line), "{people}");
     let board = board_fragment(&[named.clone()], &[], &HashMap::new(), 1000);
     assert!(board.contains(&format!("<td>{line}</td>")), "{board}");
-    // A message of a registered session: the same line, from the registry.
+    // A message of a registered session: the same line, from the registry, with the handle
+    // as a link to the session.
     let feed = messages_fragment_with(&[msg(1, "audio-1111", "x", 0)], &senders(&[named]), 1000);
+    let linked = line.replace(
+        r#"<span class="handle">audio-1111</span>"#,
+        r#"<a class="handle" href="/s/audio-1111">audio-1111</a>"#,
+    );
     assert!(
-        feed.contains(&format!(r#"<span class="who">{line}</span>"#)),
+        feed.contains(&format!(r#"<span class="who">{linked}</span>"#)),
         "{feed}"
     );
     assert!(!feed.contains("<b>"));
@@ -1338,4 +1343,98 @@ fn stats_page_names_the_repository_and_writes_the_time_once() {
     assert!(out.contains("1 min ago"), "{out}");
     assert!(!out.contains("ago ago"), "{out}");
     assert!(out.contains("no repository in the payload"), "{out}");
+}
+
+/// A channel fixture: a steward that has had several handles, a session-to-session ask
+/// and notices to a branch address.
+fn channel() -> (Vec<Message>, Senders) {
+    let mut steward = session("steward-86dd", "demo", 990);
+    steward.steward = true;
+    steward.roles = vec!["steward".into()];
+    steward.name = Some("lineworker".into());
+    let mut dev = session("dev-3403", "demo", 990);
+    dev.name = Some("Fix the parser".into());
+    dev.branch = Some("fix/parser".into());
+    let mut asker = session("dev-1111", "demo", 990);
+    asker.name = Some("Writer".into());
+    let sessions = [steward, dev, asker];
+
+    let mut old_steward = msg(1, "steward-f731", "red check", 100);
+    old_steward.kind = Kind::Notice;
+    old_steward.sender_name = Some("lineworker".into());
+    old_steward.target = Some("owner".into());
+    let mut to_branch = msg(2, "steward-86dd", "red check", 200);
+    to_branch.kind = Kind::Notice;
+    to_branch.target = Some("branch:demo/fix/parser".into());
+    let mut ask = msg(3, "dev-1111", "q", 300);
+    ask.kind = Kind::Ask;
+    ask.target = Some("dev-3403".into());
+    let mut offered = msg(
+        4,
+        "steward-86dd",
+        "Offered to the developers of demo: nobody works on branch:demo/gone",
+        400,
+    );
+    offered.kind = Kind::Notice;
+    offered.target = Some("branch:demo/gone".into());
+    let mut fallback = msg(
+        5,
+        "steward-86dd",
+        "red check\nMeant for: branch:demo/gone, where nobody works now",
+        500,
+    );
+    fallback.kind = Kind::Notice;
+    fallback.target = Some("owner".into());
+    (
+        vec![old_steward, to_branch, ask, offered, fallback],
+        senders(&sessions),
+    )
+}
+
+#[test]
+fn a_steward_is_one_identity_whatever_its_handle() {
+    let (messages, senders) = channel();
+    let feed = messages_fragment_with(&messages, &senders, 1000);
+    let who = r#"<span class="who"><span class="slabel steward"><span class="sname">lineworker (steward)</span>"#;
+    // The old handle (not registered any more) and the current one read the same.
+    assert_eq!(feed.matches(who).count(), 4, "{feed}");
+    assert!(!feed.contains(r#"<span class="who">steward-"#), "{feed}");
+}
+
+#[test]
+fn a_session_receiver_is_its_label_with_the_handle_as_a_link() {
+    let (messages, senders) = channel();
+    let feed = messages_fragment_with(&messages, &senders, 1000);
+    assert!(
+        feed.contains(r#"<span class="to">→ <span class="slabel" title="Fix the parser · claude@host-a · demo/fix/parser · dev-3403 · active, last signal 10 s ago"><span class="sname">Fix the parser</span> · <span class="sagent">claude@host-a</span> · <span class="splace">demo/fix/parser</span> <a class="handle" href="/s/dev-3403">dev-3403</a></span></span>"#),
+        "{feed}"
+    );
+    // The sender of a session is linked the same way.
+    assert!(
+        feed.contains(r#"<a class="handle" href="/s/dev-1111">dev-1111</a>"#),
+        "{feed}"
+    );
+}
+
+#[test]
+fn a_branch_address_says_who_it_reached() {
+    let (messages, senders) = channel();
+    let feed = messages_fragment_with(&messages, &senders, 1000);
+    // Message 2: a live session works on the branch.
+    assert!(
+        feed.contains(
+            r#"→ whoever works on demo/fix/parser: <span class="slabel" title="Fix the parser"#
+        ),
+        "{feed}"
+    );
+    // Message 4: nobody, and the notice was offered to the developers.
+    assert!(
+        feed.contains(r#"<span class="to">→ demo/gone: nobody now — offered to developers</span>"#),
+        "{feed}"
+    );
+    // Message 5: nobody, and it went to the owner.
+    assert!(
+        feed.contains(r#"<span class="to">→ the owner (nobody works on demo/gone now)</span>"#),
+        "{feed}"
+    );
 }
