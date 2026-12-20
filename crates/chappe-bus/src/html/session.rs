@@ -3,6 +3,7 @@
 //! message, and the session's own page, its card.
 
 use super::*;
+use crate::registry::STEWARD;
 use crate::session_label::{Facts, Label, label};
 
 /// The registered sessions by handle, read once per page to label the senders of messages.
@@ -37,14 +38,46 @@ fn label_of(s: &Session, sent_as: Option<&str>, now: i64) -> Label {
 /// `name · tool@machine · project/branch` with the handle in small type, and the same
 /// facts with the state and the last signal in a hover title.
 pub(super) fn label_html(l: &Label) -> String {
+    label_with(
+        l,
+        &format!(r#"<span class="handle">{}</span>"#, escape(&l.handle)),
+    )
+}
+
+/// The same line with the handle as a link to the page of the session, for the feed.
+fn linked_label_html(l: &Label) -> String {
+    let link = format!(
+        r#"<a class="handle" href="/s/{}">{}</a>"#,
+        path_escape(&l.handle),
+        escape(&l.handle)
+    );
+    label_with(l, &link)
+}
+
+fn label_with(l: &Label, handle: &str) -> String {
     format!(
-        r#"<span class="slabel" title="{title}"><span class="sname{built}">{name}</span> · <span class="sagent">{agent}</span> · <span class="splace">{place}</span> <span class="handle">{handle}</span></span>"#,
+        r#"<span class="slabel" title="{title}"><span class="sname{built}">{name}</span> · <span class="sagent">{agent}</span> · <span class="splace">{place}</span> {handle}</span>"#,
         title = escape(&l.title),
         built = if l.built { " built" } else { "" },
         name = escape(&l.name),
         agent = escape(&l.agent),
         place = escape(&l.place),
-        handle = escape(&l.handle),
+    )
+}
+
+/// A steward is one identity, whatever handle it has now: its name and role, and the
+/// machine when it is registered. Its handle changes with every registration, so it is not shown.
+fn steward_html(name: Option<&str>, agent: Option<&str>) -> String {
+    let name = name
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(STEWARD);
+    let agent = agent.map_or(String::new(), |a| {
+        format!(r#" · <span class="sagent">{}</span>"#, escape(a))
+    });
+    format!(
+        r#"<span class="slabel steward"><span class="sname">{} (steward)</span>{agent}</span>"#,
+        escape(name)
     )
 }
 
@@ -61,7 +94,15 @@ pub(super) fn sender_html(m: &Message, senders: &Senders, now: i64) -> String {
         return sender_label(&m.sender);
     }
     match senders.get(&m.sender) {
-        Some(s) => label_html(&label_of(s, m.sender_name.as_deref(), now)),
+        Some(s) if s.steward => steward_html(
+            s.name.as_deref().or(m.sender_name.as_deref()),
+            Some(&s.agent()),
+        ),
+        Some(s) => linked_label_html(&label_of(s, m.sender_name.as_deref(), now)),
+        // A steward that has registered again since: its old handle is `steward-…`.
+        None if m.sender.starts_with(&format!("{STEWARD}-")) => {
+            steward_html(m.sender_name.as_deref(), None)
+        }
         None => match m.sender_name.as_deref() {
             Some(name) => format!(
                 r#"{} <span class="handle">{}</span>"#,
@@ -70,6 +111,56 @@ pub(super) fn sender_html(m: &Message, senders: &Senders, now: i64) -> String {
             ),
             None => escape(&m.sender),
         },
+    }
+}
+
+/// Who a message is for, by name. A session is its label; `branch:<project>/<branch>` is
+/// what the bus did with it: the session that works on the branch now, or nobody, and then
+/// the developers (the notice says so) or the owner (the line "Meant for: ..." says which
+/// branch). Anything else (`@role`, `project:<name>`) is shown as it was addressed.
+pub(super) fn target_html(m: &Message, senders: &Senders, now: i64) -> String {
+    let Some(target) = m.target.as_deref() else {
+        return String::new();
+    };
+    let to = |inner: String| format!(r#" <span class="to">→ {inner}</span>"#);
+    if target == "owner" {
+        let meant = m.text.lines().find_map(|l| {
+            l.strip_prefix("Meant for: branch:")?
+                .strip_suffix(", where nobody works now")
+        });
+        return to(match meant {
+            Some(place) => format!("the owner (nobody works on {} now)", escape(place)),
+            None => "the owner".to_string(),
+        });
+    }
+    if target == "all" {
+        return to("everyone".to_string());
+    }
+    if let Some(place) = target.strip_prefix("branch:") {
+        let live = senders
+            .values()
+            .filter(|s| !s.steward && !s.ended(now))
+            .filter(|s| {
+                place
+                    .split_once('/')
+                    .is_some_and(|(p, b)| s.project == p && s.branch.as_deref() == Some(b))
+            })
+            .max_by_key(|s| s.last_seen);
+        let place = escape(place);
+        return to(match live {
+            Some(s) => format!(
+                "whoever works on {place}: {}",
+                linked_label_html(&label_of(s, None, now))
+            ),
+            None if m.text.contains("Offered to the developers of") => {
+                format!("{place}: nobody now — offered to developers")
+            }
+            None => format!("{place}: nobody now"),
+        });
+    }
+    match senders.get(target) {
+        Some(s) => to(linked_label_html(&label_of(s, None, now))),
+        None => to(escape(target)),
     }
 }
 

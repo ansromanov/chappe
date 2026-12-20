@@ -220,16 +220,6 @@ fn project_html(
     out.push_str("</details>");
 }
 
-/// "→ @audio": who the message is for.
-fn target_label(m: &Message) -> String {
-    match m.target.as_deref() {
-        None => String::new(),
-        Some("all") => r#" <span class="to">→ everyone</span>"#.to_string(),
-        Some("owner") => r#" <span class="to">→ the owner</span>"#.to_string(),
-        Some(t) => format!(r#" <span class="to">→ {}</span>"#, escape(t)),
-    }
-}
-
 /// What kind of message an agent's message is. The owner's own messages are
 /// just messages and carry no badge.
 fn kind_badge(m: &Message) -> String {
@@ -329,7 +319,7 @@ fn message_html(
         ini = escape(&initial(m.sender_name.as_deref().unwrap_or(&m.sender))),
         who = sender_html(m, senders, now),
         badge = kind_badge(m),
-        to = target_label(m),
+        to = target_html(m, senders, now),
         iso = iso_utc(m.created_at),
         hm = format_hm(m.created_at),
         quoted = quoted,
