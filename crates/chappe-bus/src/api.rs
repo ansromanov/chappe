@@ -433,12 +433,9 @@ async fn list_topics(
         if q.project.as_deref().is_some_and(|p| p != project.name) {
             continue;
         }
-        // A topic row stays when its messages are gone; the list shows it again with a message.
-        for t in project
-            .topics
-            .into_iter()
-            .filter(|t| q.all.is_some() || t.messages > 0)
-        {
+        // The topic rows stay when their messages are gone; `all=1` lists the empty ones.
+        let listed = |t: &crate::chat::TopicInfo| q.all.is_some() || t.messages > 0;
+        for t in project.topics.into_iter().filter(listed) {
             out.push(TopicView {
                 project: project.name.clone(),
                 name: t.name,
