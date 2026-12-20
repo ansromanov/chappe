@@ -334,3 +334,32 @@ fn a_green_pull_request_has_no_claim_and_a_red_one_keeps_it() {
     let green = [pull_event(true), run_event(false), run_event(true)];
     assert_eq!(route_after(&green), Some(BranchRoute::Owner));
 }
+
+#[test]
+fn a_dormant_claim_comes_before_a_live_session_of_another_branch_on_the_same_issue() {
+    let s = store();
+    let steward = register(&s, &bot(), "steward", None, None);
+    let author = register(&s, &dev(), "dev", Some("fix/login-229"), Some("sid-login"));
+    let other = {
+        let new = NewSession {
+            roles: vec!["dev".into()],
+            project: "demo".into(),
+            branch: Some("feat/other-229".into()),
+            issue: Some("#229".into()),
+            ..NewSession::default()
+        };
+        s.register(&agent("host-b", "codex"), new, T0)
+            .unwrap()
+            .handle
+    };
+    let left = T0 + 60;
+    s.leave(&dev(), &author, left).unwrap();
+    s.host_is_up("host-a", left + 100);
+    let mut notice = steward_notice(&steward, "checks-red", HEAD);
+    notice.to = Some("branch:demo/fix/login-229".into());
+    let sent = s.send(&bot(), notice, left + 100).unwrap();
+    assert_eq!(sent.route, Some(BranchRoute::Dormant));
+    let receivers: Vec<&str> = sent.receivers.iter().map(|r| r.handle.as_str()).collect();
+    assert_eq!(receivers, [author.as_str()]);
+    assert!(!receivers.contains(&other.as_str()));
+}

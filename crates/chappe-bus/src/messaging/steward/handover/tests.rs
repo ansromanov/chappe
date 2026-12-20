@@ -74,6 +74,8 @@ fn facts(sessions: Vec<Session>, session: Option<Session>) -> RouteFacts {
         sessions,
         developers: vec![],
         dormant: None,
+        issue_sessions: vec![],
+        coordinators: vec![],
         session,
         ask: None,
     }

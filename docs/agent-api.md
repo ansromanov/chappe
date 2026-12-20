@@ -17,7 +17,8 @@ Query parameters, all optional and combined with AND:
 An empty `branch` is refused with `422`. The branch of a session is what it gave at registration
 (`--branch`) or what its hook last reported (the inbox call at each checkpoint carries the current
 branch): it is where the session was at its last checkpoint, not necessarily this minute. A hook
-that reports no branch (detached HEAD) keeps the last one. The filter matches only this field, not
+that reports no branch (detached HEAD) keeps the last one. A session started by `chappe run`
+reports its branch with the beat each minute when it changed. The filter matches only this field, not
 the branch an issue claim in the forge names.
 
 Response `200`: a JSON array, active sessions first, then by the latest signal. An empty array

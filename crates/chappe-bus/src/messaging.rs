@@ -168,6 +168,10 @@ pub enum BranchRoute {
     /// Nobody works on the branch, and a steward's notice was offered to the project's
     /// developers instead (see `steward/offer.rs`).
     Developers,
+    /// Nobody works on the branch, but a session of the project works on the same issue.
+    Issue,
+    /// Nobody works on the branch, its issue or as a developer: the project's coordinator.
+    Coordinator,
     /// The branch's session ended less than a day ago (a dormant claim, see `dormant.rs`): the
     /// message waits in its queue and the host of its machine is asked to resume it.
     Dormant,
@@ -179,6 +183,8 @@ impl BranchRoute {
             BranchRoute::Session => "session",
             BranchRoute::Owner => "owner",
             BranchRoute::Developers => "developers",
+            BranchRoute::Issue => "issue",
+            BranchRoute::Coordinator => "coordinator",
             BranchRoute::Dormant => "dormant",
         }
     }

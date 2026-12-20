@@ -42,7 +42,7 @@ pub(crate) struct Memo {
 }
 
 /// A worktree (its top directory) and the branch checked out there; none on a detached head.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Place {
     pub(crate) worktree: String,
     pub(crate) branch: Option<String>,

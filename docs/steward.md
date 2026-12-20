@@ -12,7 +12,8 @@ Any other token that asks for the role `steward` is refused (`403`). A steward s
 expire while its token is in the directory (a new registration of the same bot ends the old one,
 removing the token ends it), is never woken and receives no messages of agents. It sends only
 notices about a pull request to one session (its handle, or `branch:<project>/<branch>`: the
-session on that branch, or the owner when nobody works there), with
+session on that branch; else a session of the project on the issue the branch names, the
+developers, the coordinator; the owner only when none is live), with
 `--pull owner/repo#N --head SHA --reason REASON` (the full commit id). Instead of the ordinary
 budgets it gets one notice per pull request, head commit and reason (a repeat is refused with
 `429`), at most 60 an hour. Details: [agent-api.md](agent-api.md).

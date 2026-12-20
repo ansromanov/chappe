@@ -290,6 +290,59 @@ fn a_steward_tells_the_author_by_branch_or_the_owner_once_per_key() {
 }
 
 #[test]
+fn a_notice_for_a_pull_request_on_another_branch_finds_the_session_of_its_issue_then_the_coordinator()
+ {
+    let s = store();
+    let steward = on(&s, &bot(), "steward", "demo", None);
+    let new = |role: &str, branch: &str, issue: Option<&str>| NewSession {
+        roles: vec![role.into()],
+        project: "demo".into(),
+        name: Some(branch.into()),
+        branch: Some(branch.into()),
+        issue: issue.map(str::to_string),
+        ..NewSession::default()
+    };
+    let author = s
+        .register(
+            &mac(),
+            new("dev", "feat/handover-order-229", Some("229")),
+            T0,
+        )
+        .unwrap()
+        .handle;
+    let boss = s
+        .register(&dev(), new("coordinator", "main", None), T0)
+        .unwrap()
+        .handle;
+    let pull = |to: &str, n: u32| Outgoing {
+        pull: some(&format!("acme/app#{n}")),
+        head: some(HEAD),
+        reason: some("checks-red"),
+        ..notice(&steward, to)
+    };
+    let sent = s
+        .send(
+            &bot(),
+            pull("branch:demo/fix/handover-live-gate-229", 236),
+            T0 + 1,
+        )
+        .unwrap();
+    assert_eq!(
+        (handles(&sent), sent.route),
+        (vec![author.as_str()], Some(BranchRoute::Issue))
+    );
+    // No issue in the branch, nobody on it: the coordinator, not the owner.
+    s.leave(&mac(), &author, T0 + 2).unwrap();
+    let sent = s
+        .send(&bot(), pull("branch:demo/fix/other-229", 237), T0 + 3)
+        .unwrap();
+    assert_eq!(
+        (handles(&sent), sent.route),
+        (vec![boss.as_str()], Some(BranchRoute::Coordinator))
+    );
+}
+
+#[test]
 fn an_address_that_is_not_a_branch_says_nothing_about_routing() {
     let s = store();
     let me = on(&s, &mac(), "audio", "demo", None);
@@ -598,6 +651,104 @@ mod decide {
             refusal(decide_route(Kind::Notice, &me(), &f, &facts(vec![]), T0))
                 .contains("there is no project core")
         );
+    }
+
+    fn with_role(mut s: Session, role: &str, issue: Option<&str>) -> Session {
+        s.roles = vec![role.into()];
+        s.issue = issue.map(str::to_string);
+        s
+    }
+
+    fn branch_facts() -> RouteFacts {
+        RouteFacts {
+            project_exists: true,
+            ..facts(vec![])
+        }
+    }
+
+    #[test]
+    fn the_issue_of_a_branch_is_its_last_number() {
+        for (branch, issue) in [
+            ("fix/handover-live-gate-229", Some("229")),
+            ("feat/handover-order-229", Some("229")),
+            ("feat/262-fallback", Some("262")),
+            ("feat/login", None),
+            ("release/v1", None),
+            ("fix/x-1234567890", None),
+        ] {
+            assert_eq!(branch_issue(branch).as_deref(), issue, "{branch}");
+        }
+    }
+
+    #[test]
+    fn a_notice_to_an_empty_branch_goes_to_the_session_of_its_issue() {
+        let f = fields(Kind::Notice, Some("branch:core/fix/live-gate-229"));
+        let facts = RouteFacts {
+            issue_sessions: vec![
+                with_role(session("core-1", "core", T0), "dev", Some("#229")),
+                with_role(session("core-2", "core", T0 - 5), "dev", Some("229")),
+            ],
+            developers: vec![with_role(session("core-3", "core", T0), "dev", None)],
+            coordinators: vec![with_role(
+                session("core-4", "core", T0),
+                "coordinator",
+                None,
+            )],
+            ..branch_facts()
+        };
+        let r = decide_route(Kind::Notice, &me(), &f, &facts, T0).unwrap();
+        assert_eq!(
+            (handles(&r), r.target.as_str(), r.branch_route),
+            (
+                vec!["core-1"],
+                "branch:core/fix/live-gate-229",
+                Some(BranchRoute::Issue)
+            )
+        );
+        assert!(r.note.as_deref().unwrap().contains("issue 229"));
+        // A session on the branch itself comes first.
+        let on = RouteFacts {
+            sessions: vec![session("core-9", "core", T0)],
+            ..facts
+        };
+        let r = decide_route(Kind::Notice, &me(), &f, &on, T0).unwrap();
+        assert_eq!(
+            (handles(&r), r.branch_route),
+            (vec!["core-9"], Some(BranchRoute::Session))
+        );
+    }
+
+    #[test]
+    fn nobody_on_the_branch_or_the_issue_and_no_developers_the_coordinator_gets_it_not_the_owner() {
+        let f = fields(Kind::Notice, Some("branch:core/fix/live-gate-229"));
+        let facts = RouteFacts {
+            coordinators: vec![
+                with_role(session("core-4", "core", T0 - 9), "coordinator", None),
+                with_role(session("core-5", "core", T0), "coordinator", None),
+            ],
+            ..branch_facts()
+        };
+        let r = decide_route(Kind::Notice, &me(), &f, &facts, T0).unwrap();
+        assert_eq!(
+            (handles(&r), r.target.as_str(), r.branch_route),
+            (
+                vec!["core-5"],
+                "branch:core/fix/live-gate-229",
+                Some(BranchRoute::Coordinator)
+            )
+        );
+        assert!(r.note.as_deref().unwrap().contains("nobody works"));
+        // The sender is not its own coordinator.
+        let alone = RouteFacts {
+            coordinators: vec![with_role(
+                session("audio-1", "demo", T0),
+                "coordinator",
+                None,
+            )],
+            ..branch_facts()
+        };
+        let r = decide_route(Kind::Notice, &me(), &f, &alone, T0).unwrap();
+        assert_eq!(r.branch_route, Some(BranchRoute::Owner));
     }
 
     #[test]
