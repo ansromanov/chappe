@@ -17,6 +17,14 @@ pub const GENERAL: &str = "general";
 pub const OWNER: &str = "owner";
 /// The sender of the lines the service writes from the events of the forge.
 pub const FORGE: &str = "forge";
+/// The sender of the follow-ups the service writes under a notice (who took it, the new head).
+pub const CHAPPE: &str = "chappe";
+
+/// Whether `sender` is the service itself: the forge or the follow-ups of a notice. Such a
+/// message opens no thread of its own, and its sender is no participant of one.
+pub fn is_service(sender: &str) -> bool {
+    sender == FORGE || sender == CHAPPE
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {

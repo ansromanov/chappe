@@ -1440,3 +1440,40 @@ fn a_branch_address_says_who_it_reached() {
         "{feed}"
     );
 }
+
+#[test]
+fn a_follow_up_of_the_service_shows_under_its_notice_and_opens_no_thread_of_its_own() {
+    use crate::messaging::{Thread, ThreadState};
+    let root = msg(7, "steward-1", "acme/app#7 at 0123: a check is red", 0);
+    let follow_up = Message {
+        reply_to: Some(7),
+        ..msg(8, "chappe", "dev-2 takes it", 5)
+    };
+    let feed = messages_fragment(&[root.clone(), follow_up.clone()], 10);
+    assert!(feed.contains("dev-2 takes it"), "{feed}");
+    assert!(
+        feed.contains(r#"<span class="who">Chappe</span>"#),
+        "{feed}"
+    );
+    assert!(feed.contains("av-system"), "{feed}");
+    assert!(
+        !feed.contains(r#"Chappe</span> <span class="kind"#),
+        "{feed}"
+    );
+    assert_eq!(
+        feed.matches(r#"<a class="thread-link""#).count(),
+        1,
+        "only the notice links to its thread: {feed}"
+    );
+    let thread = Thread {
+        root,
+        replies: vec![follow_up],
+        state: ThreadState::Open,
+        queued: vec![],
+    };
+    let page = thread_page(&nav(), &thread, None, &Senders::new(), 10);
+    assert!(
+        page.contains("dev-2 takes it") && page.contains("↳ in thread #7"),
+        "{page}"
+    );
+}

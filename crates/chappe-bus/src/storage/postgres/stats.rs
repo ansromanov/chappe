@@ -43,7 +43,8 @@ fn metric_counts(c: &mut Client) -> Result<MetricCounts> {
         messages: grouped(
             c,
             "SELECT project, kind,
-                    CASE sender WHEN 'owner' THEN 'owner' WHEN 'forge' THEN 'forge' ELSE 'agent' END,
+                    CASE sender WHEN 'owner' THEN 'owner' WHEN 'forge' THEN 'forge' WHEN 'chappe' THEN 'chappe'
+                    ELSE 'agent' END,
                     COUNT(*)
              FROM messages GROUP BY 1, 2, 3",
             3,

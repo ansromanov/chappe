@@ -31,6 +31,9 @@ pub use dm::*;
 mod threads;
 pub use threads::*;
 
+mod followups;
+pub use followups::*;
+
 mod approvals;
 pub use approvals::*;
 

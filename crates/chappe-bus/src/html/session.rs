@@ -90,7 +90,7 @@ pub(super) fn session_html(s: &Session, now: i64) -> String {
 /// label, anyone else (a session no longer registered, a bot) by the name it sent with and
 /// its handle.
 pub(super) fn sender_html(m: &Message, senders: &Senders, now: i64) -> String {
-    if m.sender == OWNER || m.sender == FORGE {
+    if m.sender == OWNER || is_service(&m.sender) {
         return sender_label(&m.sender);
     }
     match senders.get(&m.sender) {

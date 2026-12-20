@@ -7,6 +7,7 @@
 //! page); a steward or a session that left is skipped as a receiver.
 
 use super::*;
+use crate::message::is_service;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThreadState {
@@ -53,7 +54,7 @@ impl Thread {
 }
 
 /// The handles of a thread, each once, in the order they joined: the sender of the root, those
-/// the root was queued for, then those who replied. The owner is never one.
+/// the root was queued for, then those who replied. The owner and the service itself are never one.
 pub(super) fn participants(
     root_sender: &str,
     queued: &[String],
@@ -62,7 +63,7 @@ pub(super) fn participants(
     let mut out: Vec<String> = Vec::new();
     let all = std::iter::once(root_sender).chain(queued.iter().chain(repliers).map(String::as_str));
     for handle in all {
-        if handle != OWNER && !out.iter().any(|h| h == handle) {
+        if handle != OWNER && !is_service(handle) && !out.iter().any(|h| h == handle) {
             out.push(handle.to_string());
         }
     }

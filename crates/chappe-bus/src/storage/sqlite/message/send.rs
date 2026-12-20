@@ -149,6 +149,17 @@ pub(super) fn steward_facts(
     Ok(StewardFacts { told_at, in_hour })
 }
 
+pub(super) fn steward_notices_of(
+    conn: &Connection,
+    pull: &str,
+) -> rusqlite::Result<Vec<(i64, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT message_id, head FROM steward_notices WHERE pull = ?1 ORDER BY message_id",
+    )?;
+    stmt.query_map([pull], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect()
+}
+
 pub(super) fn record_steward_notice(
     conn: &Connection,
     n: &StewardNotice<'_>,

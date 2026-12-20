@@ -9,7 +9,8 @@ use std::fmt::Write;
 
 use crate::chat::{AskState, Message, Nav, TopicInfo};
 use crate::message::{
-    FORGE, GENERAL, MAX_TEXT_CHARS, MAX_TOPIC_CHARS, OWNER, day_of, format_date, format_hm, iso_utc,
+    CHAPPE, FORGE, GENERAL, MAX_TEXT_CHARS, MAX_TOPIC_CHARS, OWNER, day_of, format_date, format_hm,
+    is_service, iso_utc,
 };
 use crate::nav_view::{ProjectView, SessionView, nav_view, session_visibility};
 use std::collections::HashMap;
@@ -94,6 +95,8 @@ fn sender_label(sender: &str) -> String {
         "owner".to_string()
     } else if sender == FORGE {
         "Forge".to_string()
+    } else if sender == CHAPPE {
+        "Chappe".to_string()
     } else {
         escape(sender)
     }
@@ -112,7 +115,7 @@ fn avatar_class(sender: &str) -> String {
     if sender == OWNER {
         return "av-owner".into();
     }
-    if sender == FORGE {
+    if is_service(sender) {
         return "av-system".into();
     }
     let sum: u32 = sender.bytes().map(u32::from).sum();
@@ -223,7 +226,7 @@ fn project_html(
 /// What kind of message an agent's message is. The owner's own messages are
 /// just messages and carry no badge.
 fn kind_badge(m: &Message) -> String {
-    if m.sender == OWNER || m.sender == FORGE {
+    if m.sender == OWNER || is_service(&m.sender) {
         return String::new();
     }
     format!(
@@ -300,8 +303,8 @@ fn message_html(
             format!(r#"<a class="quote" href="/t/{root}">↳ in thread #{root}</a>"#)
         }),
     };
-    // A message of a session opens a thread; the owner's own words and the forge's do not.
-    let thread_link = if m.sender == OWNER || m.sender == FORGE {
+    // A message of a session opens a thread; the owner's own words and the service's do not.
+    let thread_link = if m.sender == OWNER || is_service(&m.sender) {
         String::new()
     } else {
         format!(

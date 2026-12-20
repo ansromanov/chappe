@@ -20,6 +20,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::message::{FORGE, Kind, day_of, format_date};
+use crate::messaging::{PullEvent, pull_follow_up_in, pushed_by};
 use crate::storage::{DueDigest, ForgeActivity, ForgeHorizon, NewLease, NewRecord, Tx};
 use crate::store::{Result, Store};
 use crate::tasks::facts::TaskChange;
@@ -111,6 +112,18 @@ pub struct Merged {
     pub branch: Option<String>,
 }
 
+/// A new head commit pushed to the branch of a pull request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pushed {
+    pub repo: String,
+    pub number: i64,
+    pub branch: Option<String>,
+    /// The new head commit.
+    pub head: String,
+    /// Who pushed, as the forge names them.
+    pub author: String,
+}
+
 /// A published release.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
@@ -137,6 +150,9 @@ pub struct Run {
 pub enum ForgeEvent {
     Comment(Comment),
     Merged(Merged),
+    /// A pull request closed without a merge.
+    Closed(Merged),
+    Pushed(Pushed),
     Release(Release),
     Run(Run),
 }
@@ -147,6 +163,8 @@ impl ForgeEvent {
         match self {
             ForgeEvent::Comment(_) => "comment",
             ForgeEvent::Merged(_) => "merged",
+            ForgeEvent::Closed(_) => "closed",
+            ForgeEvent::Pushed(_) => "pushed",
             ForgeEvent::Release(_) => "release",
             ForgeEvent::Run(_) => "run",
         }
@@ -155,7 +173,8 @@ impl ForgeEvent {
     pub fn repo(&self) -> &str {
         match self {
             ForgeEvent::Comment(e) => &e.repo,
-            ForgeEvent::Merged(e) => &e.repo,
+            ForgeEvent::Merged(e) | ForgeEvent::Closed(e) => &e.repo,
+            ForgeEvent::Pushed(e) => &e.repo,
             ForgeEvent::Release(e) => &e.repo,
             ForgeEvent::Run(e) => &e.repo,
         }
@@ -325,6 +344,11 @@ impl Store {
             match event {
                 ForgeEvent::Comment(e) => issue_comment(tx, e, &project, now, &mut out)?,
                 ForgeEvent::Merged(e) => pull_request(tx, e, &project, now, &mut out)?,
+                ForgeEvent::Closed(e) => {
+                    let event = PullEvent::Closed;
+                    pull_follow_up(tx, &e.repo, e.number, &event, now, &mut out)?;
+                }
+                ForgeEvent::Pushed(e) => pushed(tx, e, &project, now, &mut out)?,
                 ForgeEvent::Release(e) => release(tx, e, &project, now, &mut out)?,
                 ForgeEvent::Run(e) => workflow_run(tx, e, &project, now, &mut out)?,
             }
@@ -406,6 +430,8 @@ fn digest_stamp(day: i64) -> i64 {
 #[derive(Default)]
 struct Posted {
     projects: Vec<String>,
+    /// Pages of threads that got a follow-up, as `msg:<project>/<topic>`.
+    pages: Vec<String>,
     board: bool,
 }
 
@@ -422,6 +448,11 @@ impl Posted {
             .iter()
             .map(|p| format!("msg:{p}/{EVENTS}"))
             .collect();
+        for page in self.pages {
+            if !out.contains(&page) {
+                out.push(page);
+            }
+        }
         if self.board {
             out.push("board".into());
         }
@@ -499,11 +530,38 @@ fn pull_request(
             now,
         )?;
     }
+    pull_follow_up(tx, repo, merged.number, &PullEvent::Merged, now, out)?;
     // The work of the branch is done: the board says so next to its issue.
     if let Some(branch) = merged.branch.as_deref() {
         out.board |= tx.mark_branch_merged(repo, branch)? > 0;
     }
     Ok(())
+}
+
+/// Tells under the notice of the pull request what happened to it, when it has one.
+fn pull_follow_up(
+    tx: &dyn Tx,
+    repo: &str,
+    number: Option<i64>,
+    event: &PullEvent,
+    now: i64,
+    out: &mut Posted,
+) -> Result<()> {
+    if let Some(number) = number
+        && let Some(page) = pull_follow_up_in(tx, repo, number, event, now)?
+    {
+        out.pages.push(page);
+    }
+    Ok(())
+}
+
+fn pushed(tx: &dyn Tx, push: &Pushed, project: &str, now: i64, out: &mut Posted) -> Result<()> {
+    let by = pushed_by(tx, project, push.branch.as_deref(), &push.author, now)?;
+    let event = PullEvent::Pushed {
+        head: push.head.clone(),
+        by,
+    };
+    pull_follow_up(tx, &push.repo, Some(push.number), &event, now, out)
 }
 
 /// The line of a published release.

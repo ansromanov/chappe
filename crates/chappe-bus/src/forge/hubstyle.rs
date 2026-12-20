@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use super::{Comment, CommentAction, ForgeEvent, Merged, Release, Run, RunOutcome};
+use super::{Comment, CommentAction, ForgeEvent, Merged, Pushed, Release, Run, RunOutcome};
 use crate::tasks::facts::{
     ForgeState, MAX_TITLE_CHARS, TaskChange, TaskFact, TaskKind, closes, names, short,
 };
@@ -20,7 +20,7 @@ pub(super) fn parse(event: &str, payload: &Value) -> Option<ForgeEvent> {
     let repo = text(payload, &["repository", "full_name"])?.to_string();
     match event {
         "issue_comment" => comment(payload, repo),
-        "pull_request" => merged(payload, repo),
+        "pull_request" => pull_request(payload, repo),
         "release" => release(payload, repo),
         "workflow_run" => run(payload, repo),
         _ => None,
@@ -47,16 +47,31 @@ fn comment(payload: &Value, repo: String) -> Option<ForgeEvent> {
     }))
 }
 
-fn merged(payload: &Value, repo: String) -> Option<ForgeEvent> {
-    let merged = payload["action"].as_str() == Some("closed")
-        && payload["pull_request"]["merged"].as_bool() == Some(true);
-    merged.then(|| {
-        ForgeEvent::Merged(Merged {
+/// A pull request that was merged, closed without a merge, or got a new head commit.
+fn pull_request(payload: &Value, repo: String) -> Option<ForgeEvent> {
+    let pull = &payload["pull_request"];
+    let number = pull["number"].as_i64();
+    let branch = text(payload, &["pull_request", "head", "ref"]).map(str::to_string);
+    let closed = Merged {
+        repo: repo.clone(),
+        number,
+        branch: branch.clone(),
+    };
+    match payload["action"].as_str()? {
+        "closed" if pull["merged"].as_bool() == Some(true) => Some(ForgeEvent::Merged(closed)),
+        "closed" => Some(ForgeEvent::Closed(closed)),
+        // GitHub says `synchronize`, Gitea `synchronized`.
+        "synchronize" | "synchronized" => Some(ForgeEvent::Pushed(Pushed {
             repo,
-            number: payload["pull_request"]["number"].as_i64(),
-            branch: text(payload, &["pull_request", "head", "ref"]).map(str::to_string),
-        })
-    })
+            number: number?,
+            branch,
+            head: text(payload, &["pull_request", "head", "sha"])?.to_string(),
+            author: text(payload, &["sender", "login"])
+                .unwrap_or("?")
+                .to_string(),
+        })),
+        _ => None,
+    }
 }
 
 fn release(payload: &Value, repo: String) -> Option<ForgeEvent> {

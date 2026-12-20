@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::{Fake, FakeTx, State};
-use crate::message::{FORGE, Kind, OWNER};
+use crate::message::{CHAPPE, FORGE, Kind, OWNER};
 use crate::stats::{MessageCount, Pair, TopicCount, WakeCount, WebhookHealth};
 use crate::storage::{
     Counted, DatabaseFacts, MetricCounts, MetricTimes, PeriodFacts, StatsStore, TimeBuckets,
@@ -34,6 +34,7 @@ fn source(sender: &str) -> &'static str {
     match sender {
         OWNER => OWNER,
         FORGE => FORGE,
+        CHAPPE => CHAPPE,
         _ => "agent",
     }
 }

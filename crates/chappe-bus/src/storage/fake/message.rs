@@ -571,13 +571,17 @@ macro_rules! message_over_state {
                 Ok(self.with(|st| send::steward_facts(st, n, since)))
             }
 
+            fn steward_notices_of(&self, pull: &str) -> Result<Vec<(i64, String)>> {
+                Ok(self.with(|st| send::steward_notices_of(st, pull)))
+            }
+
             fn record_steward_notice(
                 &self,
                 n: &StewardNotice<'_>,
-                _message_id: i64,
+                message_id: i64,
                 now: i64,
             ) -> Result<()> {
-                self.with(|st| send::record_steward_notice(st, n, now));
+                self.with(|st| send::record_steward_notice(st, n, message_id, now));
                 Ok(())
             }
 
