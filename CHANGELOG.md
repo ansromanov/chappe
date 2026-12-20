@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.12.0 (2026-12-19)
+
+### Features
+- **bus:** Route a notice to a branch whose session ended to its dormant claim (#212)
+
 ## v0.11.0 (2026-12-18)
 
 ### Bug fixes
