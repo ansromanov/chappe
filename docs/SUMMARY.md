@@ -35,3 +35,4 @@
 - [0003: Observability](adr/0003-observability.md)
 - [0004: A storage interface and a PostgreSQL backend](adr/0004-storage-interface.md)
 - [0005: The Hosts view and the daemon's setup report](adr/0005-hosts-view.md)
+- [0006: Session identity and delivery guarantees](adr/0006-session-identity-and-delivery.md)
