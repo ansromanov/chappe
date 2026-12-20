@@ -676,8 +676,8 @@ mod decide {
         assert!(refused(ask, None).contains("the asker's session has ended"));
     }
 
-    fn query<'a>(kind: Kind, r: &'a Route) -> BudgetQuery<'a> {
-        budget_query(kind, "audio-1", r, "text", T0)
+    fn query<'a>(_kind: Kind, r: &'a Route) -> BudgetQuery<'a> {
+        budget_query("audio-1", r, "text", T0)
     }
 
     fn route_to(peer: Option<&str>) -> Route {
@@ -703,10 +703,8 @@ mod decide {
     }
 
     #[test]
-    fn the_budget_query_names_a_peer_only_for_a_conversation() {
+    fn the_budget_query_carries_the_windows() {
         let r = route_to(Some("kernel-1"));
-        assert_eq!(query(Kind::Ask, &r).peer, Some("kernel-1"));
-        assert_eq!(query(Kind::Announce, &r).peer, None);
         let q = query(Kind::Ask, &r);
         assert_eq!(
             (q.duplicate_since, q.hour_since, q.day_since),
@@ -794,17 +792,6 @@ mod decide {
                 None
             ),
             Some("announce")
-        );
-        assert_eq!(
-            code(
-                Kind::Ask,
-                BudgetFacts {
-                    pair: MAX_PAIR,
-                    ..none
-                },
-                None
-            ),
-            Some("pair")
         );
     }
 

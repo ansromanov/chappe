@@ -60,8 +60,6 @@ pub use steward::{MAX_STEWARD_PER_HOUR, REASONS};
 pub const MAX_PER_HOUR: i64 = 6;
 /// Asks per session per hour.
 pub const MAX_ASKS_PER_HOUR: i64 = 3;
-/// Messages in one topic between two agents, counted from the last message of the owner.
-pub const MAX_PAIR: i64 = 4;
 /// Announcements per sender and topic in a day. The design counts them per
 /// lease in the forge; until leases arrive (stage 4) this is the stand-in.
 pub const MAX_ANNOUNCE_PER_TOPIC: i64 = 2;
@@ -435,7 +433,7 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
         }
         Some(key) => steward::budget_refusal(key, tx.steward_facts(&key.notice(&bot), now - HOUR)?),
         None => {
-            let q = budget_query(kind, &me.handle, &route, &text, now);
+            let q = budget_query(&me.handle, &route, &text, now);
             let approvals = match kind {
                 Kind::Approve => Some(tx.approval_counts(&me.handle, now - HOUR)?),
                 _ => None,

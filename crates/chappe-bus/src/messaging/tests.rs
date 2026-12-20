@@ -971,45 +971,26 @@ fn two_announcements_per_sender_and_topic_a_day() {
 }
 
 #[test]
-fn four_messages_between_two_agents_in_a_topic_without_the_owner() {
+fn agents_talk_without_a_limit_per_pair_when_the_owner_is_silent() {
     let w = world();
-    let a = ask(&w.browser, "@audio", "first");
-    let ask1 = w.s.send(&gm(), a, T0 + 1).unwrap().id.unwrap();
-    w.s.send(&mac(), answer(&w.audio, ask1, "answer"), T0 + 2)
-        .unwrap();
-    let ask2 =
-        w.s.send(&gm(), ask(&w.browser, "@audio", "second"), T0 + 3)
-            .unwrap()
-            .id
-            .unwrap();
-    w.s.send(&mac(), answer(&w.audio, ask2, "reply two"), T0 + 4)
-        .unwrap();
-    let why = refused_text(w.s.send(&gm(), ask(&w.browser, "@audio", "third"), T0 + 5));
-    assert!(
-        why.contains("4 messages between you and") && why.contains("chappe owner"),
-        "{why}"
-    );
-    // Either side is limited, and so is a notice.
-    assert!(
-        refused_text(w.s.send(&mac(), notice(&w.audio, &w.browser, "more"), T0 + 6))
-            .contains("4 messages")
-    );
-    // Another topic is another conversation.
-    w.s.create_topic("demo", "other", None, OWNER, T0).unwrap();
-    let elsewhere = Outgoing {
-        topic: some("other"),
-        ..ask(&w.browser, "@audio", "in another topic")
-    };
-    assert!(w.s.send(&gm(), elsewhere, T0 + 7).is_ok());
-    // The owner speaking in the topic starts the count again.
-    owner_post(&w.s, "demo", "general", "I am here");
-    assert!(
+    // Ten messages in a row between the same two sessions in one topic, no owner message.
+    for i in 0..5_i64 {
         w.s.send(
             &gm(),
-            notice(&w.browser, "@audio", "after the owner"),
-            T0 + 8
+            notice(&w.browser, "@audio", &format!("note {i}")),
+            T0 + 2 * i + 1,
         )
-        .is_ok()
+        .unwrap();
+        w.s.send(
+            &mac(),
+            notice(&w.audio, &w.browser, &format!("reply {i}")),
+            T0 + 2 * i + 2,
+        )
+        .unwrap();
+    }
+    assert!(
+        w.s.send(&gm(), notice(&w.browser, "@audio", "an eleventh"), T0 + 20)
+            .is_ok()
     );
 }
 
