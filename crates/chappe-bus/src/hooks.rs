@@ -90,6 +90,7 @@ async fn receive(
         .as_ref()
         .map(|e| e.repo())
         .or(task.as_ref().map(|t| t.repo()))
+        .or(payload["repository"]["full_name"].as_str())
         .unwrap_or("?");
     match state
         .store
