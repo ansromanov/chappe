@@ -1,6 +1,7 @@
 //! What a session reads: the rendering of delivered messages, the inbox types, and the queue of messages waiting for a checkpoint.
 
 use super::*;
+use crate::message::CHAPPE;
 use crate::registry::owned_in;
 use crate::storage::Tx;
 use crate::wakes::{expire_wakes_in, inbox_items};
@@ -36,6 +37,12 @@ pub fn render(item: &InboxItem) -> String {
         )
     };
     out.push_str(&item.text);
+    if item.from == CHAPPE {
+        out.push_str(&format!(
+            "\n[Reply to the other sessions of this thread: `chappe reply --thread {} --text \"...\"`.]",
+            item.id
+        ));
+    }
     if item.kind == Kind::Ask {
         let by = item.reply_by.map_or(String::new(), |b| {
             format!(" The sender is waiting until {} UTC.", format_hm(b))

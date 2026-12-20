@@ -6,7 +6,7 @@ use super::*;
 use crate::activity::Activity;
 use crate::registry::NewSession;
 use crate::storage::activity::METHODS;
-use crate::storage::{ActivityStore, CollisionKey, RegistryStore, ReportedEdits};
+use crate::storage::{ActivityStore, CollisionKey, RegistryStore, ReportedEdits, ToldCollision};
 use crate::store::Agent;
 
 const REPO: &str = "example.org/acme/app";
@@ -170,6 +170,40 @@ contract_tests! {
                 a.forget_collisions(T0 + 5).unwrap();
                 assert_eq!(a.collision_told(&key("src/b.rs", "audio-1", "kernel-1")).unwrap(), None);
                 assert_eq!(a.collision_told(&key("src/a.rs", "audio-1", "kernel-1")).unwrap(), Some(T0 + 10));
+            },
+        );
+    }
+
+    collisions_of_a_handle_are_listed_by_time_from_a_horizon => |s| {
+        s.activity_ways(
+            |_| {},
+            |_, a| {
+                assert_eq!(a.collisions_of("audio-1", T0).unwrap(), vec![]);
+                a.record_collision(&key("src/b.rs", "audio-1", "kernel-1"), T0 + 2).unwrap();
+                a.record_collision(&key("src/a.rs", "audio-1", "kernel-1"), T0 + 1).unwrap();
+                a.record_collision(&key("src/c.rs", "kernel-1", "ui-1"), T0 + 3).unwrap();
+                let told = |path: &str, a: &str, b: &str, at: i64| ToldCollision {
+                    repo: REPO.into(),
+                    path: path.into(),
+                    a: a.into(),
+                    b: b.into(),
+                    at,
+                };
+                assert_eq!(
+                    a.collisions_of("kernel-1", T0).unwrap(),
+                    vec![
+                        told("src/a.rs", "audio-1", "kernel-1", T0 + 1),
+                        told("src/b.rs", "audio-1", "kernel-1", T0 + 2),
+                        told("src/c.rs", "kernel-1", "ui-1", T0 + 3),
+                    ],
+                    "either side of the pair, oldest first"
+                );
+                assert_eq!(
+                    a.collisions_of("audio-1", T0 + 2).unwrap(),
+                    vec![told("src/b.rs", "audio-1", "kernel-1", T0 + 2)],
+                    "from the horizon on"
+                );
+                assert_eq!(a.collisions_of("other-1", T0).unwrap(), vec![]);
             },
         );
     }

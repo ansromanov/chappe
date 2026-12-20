@@ -2,7 +2,7 @@
 
 use super::{Fake, FakeTx};
 use crate::activity::Activity;
-use crate::storage::{ActivityStore, CollisionKey, ReportedEdits};
+use crate::storage::{ActivityStore, CollisionKey, ReportedEdits, ToldCollision};
 use crate::store::Result;
 
 fn key(k: &CollisionKey<'_>) -> (String, String, String, String) {
@@ -63,6 +63,24 @@ macro_rules! activity_over_state {
             fn record_collision(&self, k: &CollisionKey<'_>, at: i64) -> Result<()> {
                 self.with(|st| st.collisions.insert(key(k), at));
                 Ok(())
+            }
+
+            fn collisions_of(&self, handle: &str, since: i64) -> Result<Vec<ToldCollision>> {
+                let mut found: Vec<ToldCollision> = self.with(|st| {
+                    st.collisions
+                        .iter()
+                        .filter(|((_, _, a, b), at)| (a == handle || b == handle) && **at >= since)
+                        .map(|((repo, path, a, b), at)| ToldCollision {
+                            repo: repo.clone(),
+                            path: path.clone(),
+                            a: a.clone(),
+                            b: b.clone(),
+                            at: *at,
+                        })
+                        .collect()
+                });
+                found.sort_by(|x, y| (x.at, &x.repo, &x.path).cmp(&(y.at, &y.repo, &y.path)));
+                Ok(found)
             }
 
             fn forget_collisions(&self, before: i64) -> Result<()> {

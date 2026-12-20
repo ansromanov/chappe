@@ -45,7 +45,7 @@ pub mod wake;
 )]
 mod contract;
 
-pub use activity::{ActivityStore, CollisionKey, ReportedEdits};
+pub use activity::{ActivityStore, CollisionKey, ReportedEdits, ToldCollision};
 pub use approval::{ApprovalCounts, ApprovalStore, NewApproval};
 pub use engine::Engine;
 pub use error::{Result, StoreError};

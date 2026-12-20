@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::OnConn;
 use crate::activity::Activity;
-use crate::storage::{ActivityStore, CollisionKey, ReportedEdits};
+use crate::storage::{ActivityStore, CollisionKey, ReportedEdits, ToldCollision};
 use crate::store::Result;
 
 fn set_activity(conn: &Connection, handle: &str, record: &Activity) -> rusqlite::Result<()> {
@@ -73,6 +73,27 @@ fn record_collision(conn: &Connection, k: &CollisionKey<'_>, at: i64) -> rusqlit
     Ok(())
 }
 
+fn collisions_of(
+    conn: &Connection,
+    handle: &str,
+    since: i64,
+) -> rusqlite::Result<Vec<ToldCollision>> {
+    let mut stmt = conn.prepare(
+        "SELECT repo, path, a, b, at FROM collisions WHERE (a = ?1 OR b = ?1) AND at >= ?2
+         ORDER BY at, repo, path",
+    )?;
+    stmt.query_map(params![handle, since], |r| {
+        Ok(ToldCollision {
+            repo: r.get(0)?,
+            path: r.get(1)?,
+            a: r.get(2)?,
+            b: r.get(3)?,
+            at: r.get(4)?,
+        })
+    })?
+    .collect()
+}
+
 fn forget_collisions(conn: &Connection, before: i64) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM collisions WHERE at < ?1", [before])?;
     Ok(())
@@ -95,6 +116,9 @@ impl<T: OnConn> ActivityStore for T {
     }
     fn record_collision(&self, key: &CollisionKey<'_>, at: i64) -> Result<()> {
         self.on(|c| record_collision(c, key, at))
+    }
+    fn collisions_of(&self, handle: &str, since: i64) -> Result<Vec<ToldCollision>> {
+        self.on(|c| collisions_of(c, handle, since))
     }
     fn forget_collisions(&self, before: i64) -> Result<()> {
         self.on(|c| forget_collisions(c, before))

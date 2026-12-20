@@ -6,7 +6,7 @@ use postgres::Client;
 
 use super::{OnClient, on_both};
 use crate::activity::Activity;
-use crate::storage::{ActivityStore, CollisionKey, ReportedEdits};
+use crate::storage::{ActivityStore, CollisionKey, ReportedEdits, ToldCollision};
 use crate::store::Result;
 
 fn set_activity(c: &mut Client, handle: &str, record: &Activity) -> Result<()> {
@@ -97,6 +97,25 @@ fn record_collision(c: &mut Client, k: &OwnedKey, at: i64) -> Result<()> {
     Ok(())
 }
 
+fn collisions_of(c: &mut Client, handle: &str, since: i64) -> Result<Vec<ToldCollision>> {
+    c.query(
+        "SELECT repo, path, a, b, at FROM collisions WHERE (a = $1 OR b = $1) AND at >= $2
+         ORDER BY at, repo COLLATE \"C\", path COLLATE \"C\"",
+        &[&handle, &since],
+    )?
+    .iter()
+    .map(|r| {
+        Ok(ToldCollision {
+            repo: r.try_get(0)?,
+            path: r.try_get(1)?,
+            a: r.try_get(2)?,
+            b: r.try_get(3)?,
+            at: r.try_get(4)?,
+        })
+    })
+    .collect()
+}
+
 fn forget_collisions(c: &mut Client, before: i64) -> Result<()> {
     c.execute("DELETE FROM collisions WHERE at < $1", &[&before])?;
     Ok(())
@@ -124,6 +143,10 @@ on_both! {
         fn record_collision(&self, key: &CollisionKey<'_>, at: i64) -> Result<()> {
             let key = OwnedKey::from(key);
             self.on(move |c| record_collision(c, &key, at))
+        }
+        fn collisions_of(&self, handle: &str, since: i64) -> Result<Vec<ToldCollision>> {
+            let handle = handle.to_owned();
+            self.on(move |c| collisions_of(c, &handle, since))
         }
         fn forget_collisions(&self, before: i64) -> Result<()> {
             self.on(move |c| forget_collisions(c, before))

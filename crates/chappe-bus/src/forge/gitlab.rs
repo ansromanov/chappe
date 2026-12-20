@@ -95,6 +95,7 @@ fn merged(payload: &Value) -> Option<ForgeEvent> {
             repo: repo(payload).unwrap_or_default(),
             number: attrs["iid"].as_i64(),
             branch: attrs["source_branch"].as_str().map(str::to_string),
+            head: attrs["last_commit"]["id"].as_str().map(str::to_string),
         })
     })
 }
@@ -245,6 +246,7 @@ mod tests {
                 repo: "acme/demo".into(),
                 number: Some(16),
                 branch: Some("feature/x".into()),
+                head: None,
             }))
         );
         for action in ["open", "close", "update", "approved"] {

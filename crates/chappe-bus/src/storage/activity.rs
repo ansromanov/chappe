@@ -29,6 +29,17 @@ pub struct CollisionKey<'a> {
     pub b: &'a str,
 }
 
+/// A collision told about a path: the repository as the hooks named it, the path, the pair in
+/// order and when it was last told.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToldCollision {
+    pub repo: String,
+    pub path: String,
+    pub a: String,
+    pub b: String,
+    pub at: i64,
+}
+
 /// Activity records and told collisions. A method called outside
 /// [`crate::store::Store::atomic`] is its own transaction.
 pub trait ActivityStore {
@@ -46,6 +57,8 @@ pub trait ActivityStore {
     fn collision_told(&self, key: &CollisionKey<'_>) -> Result<Option<i64>>;
     /// The pair is told about the path at `at`.
     fn record_collision(&self, key: &CollisionKey<'_>, at: i64) -> Result<()>;
+    /// The collisions `handle` is a side of, last told at or after `since`, oldest first.
+    fn collisions_of(&self, handle: &str, since: i64) -> Result<Vec<ToldCollision>>;
     /// Forgets the collisions told before `before`.
     fn forget_collisions(&self, before: i64) -> Result<()>;
 }
@@ -57,5 +70,6 @@ pub(crate) const METHODS: &[&str] = &[
     "reported_edits",
     "collision_told",
     "record_collision",
+    "collisions_of",
     "forget_collisions",
 ];

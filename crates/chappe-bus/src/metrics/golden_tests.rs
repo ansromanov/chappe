@@ -184,6 +184,7 @@ pub(crate) fn fixture(s: Store) -> Store {
         repo: "acme/web".into(),
         number: Some(7),
         branch: Some("feat/x".into()),
+        head: None,
     });
     s.forge_event("d-2", Some(&merged), R + 1410).unwrap();
     s.log_webhook("github", "acme/demo", "release", "accepted", R + 1400)

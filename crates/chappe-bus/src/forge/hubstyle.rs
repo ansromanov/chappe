@@ -56,6 +56,7 @@ fn pull_request(payload: &Value, repo: String) -> Option<ForgeEvent> {
         repo: repo.clone(),
         number,
         branch: branch.clone(),
+        head: text(payload, &["pull_request", "head", "sha"]).map(str::to_string),
     };
     match payload["action"].as_str()? {
         "closed" if pull["merged"].as_bool() == Some(true) => Some(ForgeEvent::Merged(closed)),
