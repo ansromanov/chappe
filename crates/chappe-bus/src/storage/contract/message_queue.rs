@@ -149,7 +149,6 @@ through_atomic! {
     project_exists(project: &str) -> bool;
     ask_record(id: i64) -> Option<crate::storage::AskRecord>;
     budget_facts(q: &crate::storage::BudgetQuery<'_>) -> crate::storage::BudgetFacts;
-    agent_run(project: &str, topic: &str) -> i64;
     add_rejection(r: &crate::storage::Rejection<'_>) -> ();
     steward_facts(notice: &crate::storage::StewardNotice<'_>, since: i64) -> crate::storage::StewardFacts;
     steward_notices_of(pull: &str) -> Vec<(i64, String)>;

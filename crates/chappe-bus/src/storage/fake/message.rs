@@ -558,10 +558,6 @@ macro_rules! message_over_state {
                 Ok(self.with(|st| send::budget_facts(st, q)))
             }
 
-            fn agent_run(&self, project: &str, topic: &str) -> Result<i64> {
-                Ok(self.with(|st| send::agent_run(st, project, topic)))
-            }
-
             fn add_rejection(&self, r: &Rejection<'_>) -> Result<()> {
                 self.with(|st| send::add_rejection(st, r));
                 Ok(())

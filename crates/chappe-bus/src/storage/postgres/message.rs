@@ -650,10 +650,6 @@ on_both! {
             let q = OwnedBudgetQuery::from(q);
             self.in_tx(move |c| send::budget_facts(c, &q))
         }
-        fn agent_run(&self, project: &str, topic: &str) -> Result<i64> {
-            let (project, topic) = (project.to_owned(), topic.to_owned());
-            self.on(move |c| send::agent_run(c, &project, &topic))
-        }
         fn add_rejection(&self, r: &Rejection<'_>) -> Result<()> {
             let r = OwnedRejection::from(r);
             self.on(move |c| send::add_rejection(c, &r))

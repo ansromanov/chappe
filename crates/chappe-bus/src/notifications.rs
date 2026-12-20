@@ -4,10 +4,9 @@
 //!
 //! 1. an agent asked the owner something (`chappe owner`) and the owner has not written in that
 //!    topic since;
-//! 2. a topic is paused by the loop guard;
-//! 3. an ask was closed unanswered in the last day;
-//! 4. the host daemon of a machine with live sessions stopped asking for work;
-//! 5. an agent asks the owner to approve an action and nobody has decided yet.
+//! 2. an ask was closed unanswered in the last day;
+//! 3. the host daemon of a machine with live sessions stopped asking for work;
+//! 4. an agent asks the owner to approve an action and nobody has decided yet.
 //!
 //! An item is "seen" once the owner opened the page while it was listed; the same condition coming
 //! back has a new key, so it is new again.
@@ -17,8 +16,8 @@ use std::collections::HashSet;
 #[cfg(test)]
 use rusqlite::params;
 
-use crate::messaging::{Approval, MAX_AGENT_RUN};
-use crate::storage::{ClosedAsk, OwnerQuestion, SilentHost, TopicMark, Tx};
+use crate::messaging::Approval;
+use crate::storage::{ClosedAsk, OwnerQuestion, SilentHost, Tx};
 use crate::store::{Result, Store};
 
 /// A host that has not asked for work for this long, with sessions on its machine, is a problem.
@@ -41,8 +40,6 @@ pub struct Notification {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Facts {
     pub questions: Vec<OwnerQuestion>,
-    /// Each topic with its run of agents' messages since the owner last wrote in it.
-    pub topics: Vec<(TopicMark, i64)>,
     pub closed: Vec<ClosedAsk>,
     pub silent_hosts: Vec<SilentHost>,
     /// The approval requests that wait for a decision.
@@ -51,14 +48,8 @@ pub(crate) struct Facts {
 
 /// Reads what the conditions at `now` are derived from.
 fn facts(tx: &dyn Tx, now: i64) -> Result<Facts> {
-    let mut topics = Vec::new();
-    for mark in tx.topic_marks()? {
-        let run = tx.agent_run(&mark.project, &mark.topic)?;
-        topics.push((mark, run));
-    }
     Ok(Facts {
         questions: tx.open_owner_questions(now - 7 * DAY)?,
-        topics,
         closed: tx.closed_asks(now - DAY)?,
         silent_hosts: tx.silent_hosts(now - HOST_SILENT_SECS, now - SESSION_LIVE_SECS)?,
         pending: tx.pending_approvals()?,
@@ -101,25 +92,7 @@ pub(crate) fn notifications_of(
         );
     }
 
-    // 2. Topics the loop guard paused.
-    for (mark, run) in facts.topics {
-        if run >= MAX_AGENT_RUN {
-            let TopicMark {
-                project,
-                topic,
-                owner_last,
-                last_at,
-            } = mark;
-            item(
-                format!("paused:{project}/{topic}:{owner_last}"),
-                format!("{project}/{topic} is paused: {run} messages of agents without you"),
-                format!("/p/{project}/{topic}"),
-                last_at.unwrap_or(now),
-            );
-        }
-    }
-
-    // 3. Asks closed unanswered.
+    // 2. Asks closed unanswered.
     for c in facts.closed {
         item(
             format!("closed:{}", c.id),
@@ -132,7 +105,7 @@ pub(crate) fn notifications_of(
         );
     }
 
-    // 4. A host that went quiet while its machine has sessions.
+    // 3. A host that went quiet while its machine has sessions.
     for h in facts.silent_hosts {
         item(
             format!("host:{}:{}", h.machine, h.last_poll),
@@ -146,7 +119,7 @@ pub(crate) fn notifications_of(
         );
     }
 
-    // 5. Approval requests that wait for a decision.
+    // 4. Approval requests that wait for a decision.
     for a in facts.pending.into_iter().filter(|a| a.expires_at > now) {
         item(
             format!("approve:{}", a.id),

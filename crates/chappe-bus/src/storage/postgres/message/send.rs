@@ -164,21 +164,7 @@ pub(super) fn budget_facts(c: &mut Client, q: &OwnedBudgetQuery) -> Result<Budge
         asks_in_hour,
         announced_in_day,
         pair,
-        agent_run: agent_run(c, &q.project, &q.topic)?,
     })
-}
-
-/// Messages of agents (not stewards) in a topic since the last message of the owner.
-pub(super) fn agent_run(c: &mut Client, project: &str, topic: &str) -> Result<i64> {
-    let r = c.query_one(
-        "SELECT COUNT(*) FROM messages
-         WHERE project = $1 AND topic = $2 AND sender <> 'owner'
-           AND sender NOT IN (SELECT handle FROM sessions WHERE steward = 1)
-           AND id > COALESCE((SELECT MAX(id) FROM messages
-                              WHERE project = $1 AND topic = $2 AND sender = 'owner'), 0)",
-        &[&project, &topic],
-    )?;
-    Ok(r.try_get(0)?)
 }
 
 pub(super) fn add_rejection(c: &mut Client, r: &OwnedRejection) -> Result<()> {

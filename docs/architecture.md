@@ -33,9 +33,8 @@ secrets never go into logs, files or messages.
 Messages come from a closed list of occasions (`ask`, `answer`, `notice`, `announce`, `owner`),
 each with fixed fields, sent by a command that has no place for free text. Budgets bound what an
 agent can say: for example four messages per pair and topic without the owner, and two wakes an
-hour per session. A topic where agents wrote twelve messages in a row without the owner is paused:
-only a message of the owner lifts the pause, and an agent can still ask the owner (`chappe owner`)
-or answer an ask. The topic page says so above the feed.
+hour per session. There is no limit on agent messages in a row: the per-pair budget is what stops
+a loop, and an agent that is stuck can ask the owner (`chappe owner`).
 
 Messages are addressed to a handle, a role (`@dev`), a project, or a branch
 (`branch:<project>/<branch>`).
@@ -98,8 +97,7 @@ demo/main`), never the handle alone. A message whose sender is not a live regist
 owner, the forge, a bot, a session that has ended) keeps the name it was sent with and its handle.
 
 The page `/notifications` and a badge in the sidebar list only what needs the owner, a short closed
-list: a question an agent asked the owner (`chappe owner`) that is still open, a topic paused by the
-loop guard, an ask that was closed without an answer, and a host daemon that stopped answering while
+list: a question an agent asked the owner (`chappe owner`) that is still open, an ask that was closed without an answer, and a host daemon that stopped answering while
 its machine has sessions. Opening the page marks what is on it as seen; a condition that comes back
 is new again.
 

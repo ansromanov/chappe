@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use super::{Fake, FakeTx};
 use crate::message::{Kind, OWNER};
-use crate::storage::{ClosedAsk, NotificationStore, OwnerQuestion, SilentHost, TopicMark};
+use crate::storage::{ClosedAsk, NotificationStore, OwnerQuestion, SilentHost};
 use crate::store::Result;
 
 macro_rules! notification_over_state {
@@ -35,31 +35,6 @@ macro_rules! notification_over_state {
                             who: m.sender_name.clone().unwrap_or_else(|| m.sender.clone()),
                             text: m.text.clone(),
                             at: m.created_at,
-                        })
-                        .collect()
-                }))
-            }
-
-            fn topic_marks(&self) -> Result<Vec<TopicMark>> {
-                Ok(self.with(|st| {
-                    st.topics
-                        .keys()
-                        .map(|(project, topic)| {
-                            let in_topic = || {
-                                st.messages
-                                    .values()
-                                    .filter(|m| &m.project == project && &m.topic == topic)
-                            };
-                            TopicMark {
-                                project: project.clone(),
-                                topic: topic.clone(),
-                                owner_last: in_topic()
-                                    .filter(|m| m.sender == OWNER)
-                                    .map(|m| m.id)
-                                    .max()
-                                    .unwrap_or(0),
-                                last_at: in_topic().map(|m| m.created_at).max(),
-                            }
                         })
                         .collect()
                 }))

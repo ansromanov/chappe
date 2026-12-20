@@ -1494,45 +1494,20 @@ fn agents_talk(w: &World, count: i64) {
 }
 
 #[test]
-fn a_topic_where_agents_only_talk_to_each_other_is_paused_until_the_owner_writes() {
+fn agents_keep_talking_in_a_topic_without_the_owner() {
     let w = world();
-    agents_talk(&w, MAX_AGENT_RUN - 1);
-    assert!(
-        w.s.send(&gm(), announce(&w.browser, "one more"), T0 + 1)
-            .is_ok()
-    );
-    // The twelfth message is in; the next one is refused with the reason.
-    let why = refused_text(w.s.send(&mac(), announce(&w.audio, "and another"), T0 + 2));
-    assert!(why.contains("paused") && why.contains("owner"), "{why}");
-    assert_eq!(w.s.agent_run("all", "laptop").unwrap(), MAX_AGENT_RUN);
-    // Asking the owner is still possible: it is the way out.
-    assert!(
-        w.s.send(&gm(), owner_msg(&w.browser, "stuck in a loop"), T0 + 2)
-            .is_ok()
-    );
-    // The owner's message always passes, and lifts the pause.
-    owner_post(&w.s, "all", "laptop", "carry on");
-    assert_eq!(w.s.agent_run("all", "laptop").unwrap(), 0);
-    assert!(
-        w.s.send(&mac(), announce(&w.audio, "thanks"), T0 + 3)
-            .is_ok()
-    );
+    agents_talk(&w, 30);
+    let r = w.s.send(&mac(), announce(&w.audio, "and another"), T0 + 2);
+    assert!(r.is_ok(), "{r:?}");
 }
 
 #[test]
-fn another_topic_is_not_paused() {
-    let w = world();
-    agents_talk(&w, MAX_AGENT_RUN);
-    assert_eq!(w.s.agent_run("all", "general").unwrap(), 0);
-}
-
-#[test]
-fn an_ask_asked_before_the_pause_can_still_be_answered() {
+fn an_ask_in_a_long_run_of_agent_messages_can_still_be_answered() {
     let w = world();
     let sent =
         w.s.send(&gm(), ask(&w.browser, "@audio", "check the sound"), T0 + 1)
             .unwrap();
-    for i in 0..MAX_AGENT_RUN {
+    for i in 0..30 {
         w.s.add_message(&NewMessage {
             project: &sent.project,
             topic: &sent.topic,
@@ -1542,7 +1517,6 @@ fn an_ask_asked_before_the_pause_can_still_be_answered() {
         })
         .unwrap();
     }
-    assert!(w.s.agent_run(&sent.project, &sent.topic).unwrap() >= MAX_AGENT_RUN);
     let r =
         w.s.send(&mac(), answer(&w.audio, sent.id.unwrap(), "works"), T0 + 2);
     assert!(r.is_ok(), "{r:?}");

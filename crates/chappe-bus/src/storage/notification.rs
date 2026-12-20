@@ -18,17 +18,6 @@ pub struct OwnerQuestion {
     pub at: i64,
 }
 
-/// A topic with what the loop guard's pause is keyed and dated by.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TopicMark {
-    pub project: String,
-    pub topic: String,
-    /// The id of the owner's last message in it, 0 when there is none.
-    pub owner_last: i64,
-    /// When its last message was written, if it has any.
-    pub last_at: Option<i64>,
-}
-
 /// An ask that was closed without an answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClosedAsk {
@@ -53,8 +42,6 @@ pub trait NotificationStore {
     /// The questions to the owner written after `since` that are not approval cards and
     /// after which the owner has not written in their topic, by id.
     fn open_owner_questions(&self, since: i64) -> Result<Vec<OwnerQuestion>>;
-    /// Every topic, by project and name.
-    fn topic_marks(&self) -> Result<Vec<TopicMark>>;
     /// The asks closed without an answer after `since`, by id.
     fn closed_asks(&self, since: i64) -> Result<Vec<ClosedAsk>>;
     /// The hosts that last asked for work before `quiet_before` while their machine has a
@@ -72,7 +59,6 @@ pub trait NotificationStore {
 #[cfg(test)]
 pub(crate) const METHODS: &[&str] = &[
     "open_owner_questions",
-    "topic_marks",
     "closed_asks",
     "silent_hosts",
     "seen_keys",

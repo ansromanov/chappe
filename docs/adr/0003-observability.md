@@ -6,7 +6,7 @@ Status: accepted (2026-12). Issue: [#118](https://github.com/ansromanov/chappe/i
 
 chappe answers "who works on what" but not "is it used, is it working, where does it hurt": how many
 messages of each kind, how long a delivery or an answer takes, whether wakes work, whether webhooks
-arrive, which budgets and the loop guard are hit. Whoever runs it wants numbers in the tools they
+arrive, which budgets are hit. Whoever runs it wants numbers in the tools they
 already have (Prometheus and Grafana) and a quick look without them.
 
 ## Rules
@@ -31,7 +31,7 @@ already have (Prometheus and Grafana) and a quick look without them.
   sessions by state and `tool`, pending wakes, the size of the database and its schema version.
 - **Counted in the process**, because nothing stores it: HTTP requests by `route` and `status`,
   webhooks by `forge`, `event` and `outcome` (`accepted`, `ignored`, `bad_signature`, `bad_request`, `error`; a repeated delivery id is not told apart),
-  loop-guard pauses, collision notes, wake outcomes by `outcome` (`woken`, `deferred`, `failed`, `unsupported`; the bus does not know the OS of a host), and the
+  collision notes, wake outcomes by `outcome` (`woken`, `deferred`, `failed`, `unsupported`; the bus does not know the OS of a host), and the
   histograms: request duration, delivery latency (send to delivered), time to answer an ask. They
   start from zero at a restart, as Prometheus expects of a counter; `rate()` and `increase()` cope.
   `build_info` gives the version.
@@ -54,7 +54,7 @@ counters, so it does not reset at a restart. It shows, for today and for seven d
 and project; how long deliveries and answers took (median and 95th percentile); the share of asks
 answered and expired; wakes per machine; the health of webhooks per repository (the last delivery and
 the failures); who talks to whom, aggregated by role or tool, never by handle in a way that names a
-person; hits of budgets and of the loop guard; the busiest topics. For this the service keeps what it
+person; hits of budgets; the busiest topics. For this the service keeps what it
 did not keep before, in small tables with a retention: webhook deliveries with their outcome, and the
 wake outcome with its machine. They are pruned after thirty days.
 
@@ -86,6 +86,6 @@ cannot drift apart.
 1. Registry, text format, the separate listener, HTTP and build series.
 2. The series read from the database (messages, rejections, deliveries, sessions, wakes, approvals,
    database).
-3. Event counters and histograms (webhooks, loop guard, collisions, wakes, latencies).
+3. Event counters and histograms (webhooks, collisions, wakes, latencies).
 4. `/stats`, with the two small tables.
 5. Dashboard and docs.

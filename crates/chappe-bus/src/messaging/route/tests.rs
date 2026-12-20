@@ -806,31 +806,6 @@ mod decide {
             ),
             Some("pair")
         );
-        assert_eq!(
-            code(
-                Kind::Ask,
-                BudgetFacts {
-                    agent_run: MAX_AGENT_RUN,
-                    ..none
-                },
-                None
-            ),
-            Some("paused")
-        );
-        for kind in [Kind::Owner, Kind::Approve, Kind::Answer] {
-            assert_eq!(
-                code(
-                    kind,
-                    BudgetFacts {
-                        agent_run: MAX_AGENT_RUN,
-                        ..none
-                    },
-                    None
-                ),
-                None,
-                "{kind:?} lifts a pause"
-            );
-        }
     }
 
     #[test]

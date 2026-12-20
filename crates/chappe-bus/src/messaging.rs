@@ -62,9 +62,6 @@ pub const MAX_PER_HOUR: i64 = 6;
 pub const MAX_ASKS_PER_HOUR: i64 = 3;
 /// Messages in one topic between two agents, counted from the last message of the owner.
 pub const MAX_PAIR: i64 = 4;
-/// Messages of agents in one topic, counted from the last message of the owner, after which the
-/// topic is paused: only the owner's message lifts it.
-pub const MAX_AGENT_RUN: i64 = 12;
 /// Announcements per sender and topic in a day. The design counts them per
 /// lease in the forge; until leases arrive (stage 4) this is the stand-in.
 pub const MAX_ANNOUNCE_PER_TOPIC: i64 = 2;
@@ -540,11 +537,6 @@ impl Store {
     /// Returns how many deliveries changed.
     pub fn sweep_queue(&self, now: i64) -> crate::store::Result<usize> {
         self.messages().sweep_queue(now)
-    }
-
-    /// How many messages of agents the topic has had since the owner last wrote.
-    pub fn agent_run(&self, project: &str, topic: &str) -> Result<i64> {
-        Ok(self.messages().agent_run(project, topic)?)
     }
 
     /// Runs `f` as one transaction. A database error rolls it back; a refusal commits

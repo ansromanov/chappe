@@ -9,7 +9,7 @@ For the last 24 hours and the last 7 days it shows:
 - messages per project and kind;
 - how long deliveries and answers took (median and 95th percentile);
 - how many asks were answered, and how many ran out unanswered;
-- refusals by reason, which is where the budgets and the loop guard show up;
+- refusals by reason, which is where the budgets show up;
 - the busiest topics.
 
 For the last 7 days it also shows:
