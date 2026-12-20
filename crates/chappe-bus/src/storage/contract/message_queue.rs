@@ -133,6 +133,7 @@ through_atomic! {
     message_place(id: i64) -> Option<(String, String)>;
     recent_messages(project: &str, topic: &str, limit: usize) -> Vec<crate::chat::Message>;
     queue_message(id: i64, handles: &[String]) -> ();
+    queue_role_messages(handle: &str, role: &str, now: i64) -> ();
     delivery_handles(id: i64) -> Vec<String>;
     queued(handle: &str) -> Vec<QueuedMessage>;
     queued_on(machine: &str) -> Vec<(String, QueuedMessage)>;
@@ -345,6 +346,32 @@ contract_tests! {
             assert_eq!(b.state_of(3, "video-1"), "delivered", "a session that has it keeps it");
             let got: Vec<i64> = m.queued("audio-1").unwrap().iter().map(|q| q.id).collect();
             assert_eq!(got, [1, 2, 3]);
+        });
+    }
+
+    queue_role_messages_gives_the_next_holder_what_nobody_was_given => |s| {
+        s.queue_ways(queue, |b, m| {
+            let to = |target: &str, at: i64| {
+                m.add_message(&crate::storage::NewRecord {
+                    target: Some(target),
+                    ..crate::storage::NewRecord::plain("p", "general", "kernel-1", Kind::Notice, "n", at)
+                })
+                .unwrap()
+            };
+            let now = T0 + 2 * DAY;
+            let fresh = to("@coordinator", now - 5);
+            let old = to("@coordinator", now - DAY - 1);
+            let other = to("@dev", now - 5);
+            let given = to("@coordinator", now - 5);
+            m.queue_message(given, &["video-1".to_string()]).unwrap();
+            m.queue_role_messages("audio-1", "coordinator", now).unwrap();
+            assert_eq!(m.delivery_handles(fresh).unwrap(), ["audio-1"]);
+            assert_eq!(b.state_of(fresh, "audio-1"), "queued");
+            assert!(m.delivery_handles(old).unwrap().is_empty(), "past the TTL");
+            assert!(m.delivery_handles(other).unwrap().is_empty(), "another role");
+            assert_eq!(m.delivery_handles(given).unwrap(), ["video-1"], "already given");
+            m.queue_role_messages("kernel-1", "coordinator", now).unwrap();
+            assert_eq!(m.delivery_handles(fresh).unwrap(), ["audio-1"], "only the first holder");
         });
     }
 

@@ -8,11 +8,12 @@ use super::*;
 pub const MAX_STEWARD_PER_HOUR: i64 = 60;
 
 /// Why a steward writes: a closed list, like the kinds.
-pub const REASONS: [(&str, &str); 6] = [
+pub const REASONS: [(&str, &str); 7] = [
     ("checks-red", "a check is red"),
     ("main-red", "the default branch went red after the merge"),
     ("review-threads", "review threads are unresolved"),
     ("not-merging", "green but not merging"),
+    ("awaiting-review", "only the review marker is missing"),
     // Goes to the owner, see [`handover`].
     (
         handover::HANDED_OVER,

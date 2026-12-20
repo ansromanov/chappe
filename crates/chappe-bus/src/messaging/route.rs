@@ -151,6 +151,9 @@ pub(super) struct RouteFacts {
     pub(super) issue_sessions: Vec<Session>,
     /// For a notice to a branch nobody works on: the live coordinators of its project.
     pub(super) coordinators: Vec<Session>,
+    /// The same, when the project has none: the live coordinators of any project (a
+    /// coordinator is registered under one project but serves them all).
+    pub(super) any_coordinators: Vec<Session>,
     /// The session of a handle address, or the asker of the ask an answer is for.
     pub(super) session: Option<Session>,
     /// The ask an answer is for.
@@ -247,6 +250,11 @@ pub(super) fn route_facts(
                     ..project_filter
                 };
                 facts.coordinators = live(tx, filter, now)?;
+                let any = Filter {
+                    role: Some(COORDINATOR),
+                    ..Filter::default()
+                };
+                facts.any_coordinators = live(tx, any, now)?;
             }
         }
         Address::Role(role) => {
@@ -341,12 +349,18 @@ pub(super) fn decide_route(
                 .cloned()
                 .collect();
             same_issue.truncate(1);
-            let mut coordinator: Vec<Session> = facts
-                .coordinators
-                .iter()
-                .filter(|s| s.handle != me.handle)
-                .cloned()
-                .collect();
+            let others_of = |sessions: &[Session]| -> Vec<Session> {
+                sessions
+                    .iter()
+                    .filter(|s| s.handle != me.handle)
+                    .cloned()
+                    .collect()
+            };
+            // The project's coordinators first, then any live one.
+            let mut coordinator = others_of(&facts.coordinators);
+            if coordinator.is_empty() {
+                coordinator = others_of(&facts.any_coordinators);
+            }
             coordinator.sort_by_key(|s| (Reverse(s.last_seen), s.handle.clone()));
             coordinator.truncate(1);
             Ok(match there.first() {
@@ -387,6 +401,16 @@ pub(super) fn decide_route(
                                 nobody_works_on(&address)
                             )),
                             ..to_sessions(address, coordinator)
+                        },
+                        // Nobody is live: a steward's notice waits for the next coordinator,
+                        // never the owner.
+                        _ if f.pull.is_some() => Route {
+                            branch_route: Some(BranchRoute::Queued),
+                            note: Some(format!(
+                                "{}; queued for the coordinator",
+                                nobody_works_on(&address)
+                            )),
+                            ..to_sessions(format!("@{COORDINATOR}"), vec![])
                         },
                         _ => Route {
                             branch_route: Some(BranchRoute::Owner),

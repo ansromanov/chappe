@@ -1,5 +1,5 @@
 //! A steward's notice that nobody would read: its branch has no session. For a red check, a
-//! pull request that does not merge or unresolved review threads, the notice is offered to
+//! pull request that does not merge, unresolved review threads or a missing review marker, the notice is offered to
 //! the project's developers instead of going to the owner at once. The first of them to run
 //! `chappe take` owns it; nobody in [`DEADLINE_SECS`], or a taker that went silent, and the
 //! owner gets it after all, once.
@@ -26,7 +26,10 @@ const DEVELOPER: &str = "dev";
 /// project's developers. Not `main-red` (it has its own address, `@dev`) and not a hand-over
 /// (always the owner's).
 pub(in crate::messaging) fn offered_to_developers(reason: &str) -> bool {
-    matches!(reason, "checks-red" | "not-merging" | "review-threads")
+    matches!(
+        reason,
+        "checks-red" | "not-merging" | "review-threads" | "awaiting-review"
+    )
 }
 
 /// The developers a notice from `sender` is offered to, of the live `sessions` of the
@@ -60,6 +63,9 @@ pub(in crate::messaging) fn developers_note(key: &PullKey, project: &str, addres
     let todo = match key.reason {
         "not-merging" => "merge the default branch into the branch and see why it does not merge",
         "review-threads" => "answer the review threads and resolve them",
+        "awaiting-review" => {
+            "run /code-review on the head, fix the findings, post the review marker naming the full head"
+        }
         _ => "fix the red check named above",
     };
     format!(

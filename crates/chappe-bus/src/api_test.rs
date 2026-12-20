@@ -1328,7 +1328,7 @@ async fn a_stewards_notice_nobody_would_read_is_offered_to_the_developers_who_ta
             r#"{{"handle":"{bot}","kind":"notice","to":"{to}","what":"the required check `tests` failed","why":"nobody works on the branch","pull":"{pull}","head":"0123456789abcdef0123456789abcdef01234567","reason":"checks-red"}}"#
         )
     };
-    // No developer: the owner, as before.
+    // No developer and no coordinator live: queued for one, not the owner.
     let (status, out) = post(
         &app,
         TOKEN_BOT,
@@ -1338,7 +1338,7 @@ async fn a_stewards_notice_nobody_would_read_is_offered_to_the_developers_who_ta
     .await;
     assert_eq!(status, StatusCode::CREATED, "{out}");
     assert!(
-        out.contains(r#""route":"owner""#) && out.contains(r#""receivers":[]"#),
+        out.contains(r#""route":"queued""#) && out.contains(r#""receivers":[]"#),
         "{out}"
     );
 

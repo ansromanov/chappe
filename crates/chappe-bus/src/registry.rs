@@ -392,6 +392,11 @@ impl Store {
             if steward {
                 tx.end_other_stewards(agent, &handle, now)?;
             }
+            // What waited for a role this session holds (a steward's notice nobody was live
+            // to take) is queued for it now.
+            for role in &new.roles {
+                tx.queue_role_messages(&handle, role, now)?;
+            }
             tx.session(&handle)
         })?;
         session.ok_or(SessionError::NotFound)

@@ -170,8 +170,12 @@ pub enum BranchRoute {
     Developers,
     /// Nobody works on the branch, but a session of the project works on the same issue.
     Issue,
-    /// Nobody works on the branch, its issue or as a developer: the project's coordinator.
+    /// Nobody works on the branch, its issue or as a developer: a live coordinator, of the
+    /// project or else of any project.
     Coordinator,
+    /// No coordinator is live either: queued for the role `coordinator`, delivered to the next
+    /// one that registers within [`QUEUE_TTL`]. Never the owner.
+    Queued,
     /// The branch's session ended less than a day ago (a dormant claim, see `dormant.rs`): the
     /// message waits in its queue and the host of its machine is asked to resume it.
     Dormant,
@@ -185,6 +189,7 @@ impl BranchRoute {
             BranchRoute::Developers => "developers",
             BranchRoute::Issue => "issue",
             BranchRoute::Coordinator => "coordinator",
+            BranchRoute::Queued => "queued",
             BranchRoute::Dormant => "dormant",
         }
     }
