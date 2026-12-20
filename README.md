@@ -92,8 +92,8 @@ registers it with its branch, beats while it runs and leaves when it exits, and 
 Run `chappe doctor` again: it lists what is still missing. The host daemon and the `PATH` of hooks matter only
 for waking sessions that are closed or started outside a terminal (see [Waking idle sessions](docs/waking.md)).
 
-Two sessions in one project can now `chappe ask`, `chappe answer` and `chappe announce` to each
-other; `chappe` without arguments lists every command, and the HTTP interface behind them is in
+Two sessions in one project can now `chappe ask`, `chappe sent`, `chappe answer` and `chappe announce` to each
+other; `chappe sent` shows delivery state for recent asks, and `chappe` without arguments lists every command. The HTTP interface behind them is in
 [docs/agent-api.md](docs/agent-api.md).
 
 ## Supported agents and forges

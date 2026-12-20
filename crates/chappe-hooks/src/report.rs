@@ -10,6 +10,25 @@ pub(super) fn who(receivers: &[ReceiverRow]) -> String {
     }
 }
 
+pub(super) fn sent_asks_report(rows: &[SentAskRow]) -> String {
+    if rows.is_empty() {
+        return "no recent asks\n".into();
+    }
+    let mut out = String::new();
+    for row in rows {
+        let to = row.to.as_deref().unwrap_or("receiver");
+        let at = row.at.map_or(String::new(), |at| format!(" at unix {at}"));
+        let deadline = row
+            .reply_by
+            .map_or(String::new(), |by| format!("; deadline unix {by}"));
+        out.push_str(&format!(
+            "#{} {} to {}{at}{deadline}\n",
+            row.id, row.state, to
+        ));
+    }
+    out
+}
+
 /// What to print for a message that was sent, or only looked at.
 pub(super) fn sent_report(row: &SentRow, kind: &str) -> String {
     if !row.dry_run {

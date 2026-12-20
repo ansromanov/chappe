@@ -51,6 +51,22 @@ fn the_report_of_a_take_names_the_pull_request_and_the_commit() {
 }
 
 #[test]
+fn the_sent_report_shows_ask_state_and_deadline() {
+    let row = SentAskRow {
+        id: 429,
+        to: Some("audio-1a2b".into()),
+        state: "delivered".into(),
+        at: Some(1_800_000_123),
+        reply_by: Some(1_800_001_800),
+    };
+    assert_eq!(
+        sent_asks_report(&[row]),
+        "#429 delivered to audio-1a2b at unix 1800000123; deadline unix 1800001800\n"
+    );
+    assert_eq!(sent_asks_report(&[]), "no recent asks\n");
+}
+
+#[test]
 fn the_report_of_a_reply_says_who_got_it_and_that_nobody_was_woken() {
     let row = |receivers: &[&str]| RepliedRow {
         id: 31,

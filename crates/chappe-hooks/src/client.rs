@@ -97,6 +97,15 @@ pub(super) struct TopicRow {
     pub(super) messages: i64,
 }
 
+#[derive(Deserialize)]
+pub(super) struct SentAskRow {
+    pub(super) id: i64,
+    pub(super) to: Option<String>,
+    pub(super) state: String,
+    pub(super) at: Option<i64>,
+    pub(super) reply_by: Option<i64>,
+}
+
 #[derive(Serialize)]
 pub(super) struct TopicBody<'a> {
     pub(super) handle: &'a str,

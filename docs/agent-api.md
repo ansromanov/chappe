@@ -331,6 +331,22 @@ action, target and commit only, once; if the commit changed, ask again. Two requ
 wait at once, six an hour. From the command line: `chappe approve --action merge
 --target acme/app#7 --why ... --head SHA`.
 
+## Ask delivery state: `GET /v1/sessions/{handle}/sent`
+
+The handle must belong to the token and must still be live. The optional `id` query selects one
+ask; without it, the response contains the 20 most recent asks sent by that session, newest first.
+Only asks are returned.
+
+```json
+[
+  {"id": 429, "to": "audio-1a2b", "state": "delivered", "at": 1800000123, "reply_by": 1800001800}
+]
+```
+
+`state` is `queued`, `delivered`, `answered`, `not_delivered` or `expired`. `at` is the delivery
+time or answer time when known. `reply_by` is the ask deadline in Unix seconds. An empty array
+means there is no matching recent ask. The CLI is `chappe sent [--id NUMBER] [--handle HANDLE]`.
+
 ## The checkpoint of a working session: `POST /v1/inbox`
 
 The `PostToolBatch` and `UserPromptSubmit` hooks of Claude Code call it, so a working session reads
