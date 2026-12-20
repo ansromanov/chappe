@@ -35,7 +35,7 @@ pub trait RegistryStore {
     fn find_registered(
         &self,
         agent: &Agent,
-        session_id: &str,
+        new: &NewSession,
         seen_after: i64,
     ) -> Result<Option<String>>;
     /// Adds a session under `handle`, which must be free.

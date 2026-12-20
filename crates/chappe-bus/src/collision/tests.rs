@@ -114,6 +114,7 @@ fn session(store: &Store, worktree: &str) -> String {
     let new = NewSession {
         roles: vec!["dev".into()],
         project: "demo".into(),
+        name: Some(worktree.into()),
         worktree: Some(worktree.into()),
         ..NewSession::default()
     };

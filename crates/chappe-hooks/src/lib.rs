@@ -671,10 +671,7 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                     }
                     Err(_) => return unexpected(err),
                 },
-                other => {
-                    if let (Some("leave"), Some(id)) = (other, env.tool_session_id()) {
-                        env.forget_handle(id);
-                    }
+                _ => {
                     let _ = writeln!(out, "ok");
                 }
             }

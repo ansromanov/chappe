@@ -209,12 +209,36 @@ contract_tests! {
             r.end_session("left-1", T0).unwrap();
             r.insert_session("old-1", &a, &with_id("audio", "s-3"), false, T0 - DAY).unwrap();
             r.insert_session("steward-1", &a, &with_id("steward", "s-4"), true, T0 - DAY).unwrap();
-            let find = |id: &str| r.find_registered(&a, id, T0 - DAY).unwrap();
+            let manual = NewSession { name: Some("worker".into()), ..new("audio", "p") };
+            r.insert_session("manual-1", &a, &manual, false, T0).unwrap();
+            r.insert_session("manual-left-old", &a, &manual, false, T0 + 5).unwrap();
+            r.end_session("manual-left-old", T0 + 6).unwrap();
+            r.insert_session("manual-left-new", &a, &manual, false, T0 + 10).unwrap();
+            r.end_session("manual-left-new", T0 + 11).unwrap();
+            let find = |id: &str| r.find_registered(&a, &with_id("audio", id), T0 - DAY).unwrap();
             assert_eq!(find("s-1").as_deref(), Some("audio-1"));
-            assert_eq!(find("s-2"), None, "left");
+            assert_eq!(find("s-2").as_deref(), Some("left-1"), "recently left");
             assert_eq!(find("s-3"), None, "silent");
             assert_eq!(find("s-4").as_deref(), Some("steward-1"), "a steward whenever");
-            assert_eq!(r.find_registered(&agent("codex"), "s-1", T0 - DAY).unwrap(), None);
+            assert_eq!(r.find_registered(&agent("codex"), &with_id("audio", "s-1"), T0 - DAY).unwrap(), None);
+            assert_eq!(r.find_registered(&a, &manual, T0 - DAY).unwrap().as_deref(), Some("manual-1"));
+            r.end_session("manual-1", T0 + 12).unwrap();
+            assert_eq!(
+                r.find_registered(&a, &manual, T0 - DAY).unwrap().as_deref(),
+                Some("manual-left-new"),
+                "newest recently ended row wins after no live match"
+            );
+            let tie = NewSession { name: Some("same-time".into()), ..new("audio", "p") };
+            r.insert_session("tie-z", &a, &tie, false, T0 + 20).unwrap();
+            r.insert_session("tie-a", &a, &tie, false, T0 + 20).unwrap();
+            assert_eq!(
+                r.find_registered(&a, &tie, T0 - DAY).unwrap().as_deref(),
+                Some("tie-a"),
+                "handle breaks equal-time ties"
+            );
+            let different_name = NewSession { name: Some("other".into()), ..manual };
+            assert_eq!(r.find_registered(&a, &different_name, T0 - DAY).unwrap(), None);
+            assert_eq!(r.find_registered(&a, &NewSession::default(), T0 - DAY).unwrap(), None);
         });
     }
 
@@ -228,6 +252,7 @@ contract_tests! {
                 ..with_id("audio", "s-1")
             };
             r.insert_session("audio-1", &a, &first, false, T0).unwrap();
+            r.end_session("audio-1", T0 + 1).unwrap();
             let again = NewSession {
                 roles: vec!["kernel".into()],
                 project: "q".into(),
@@ -237,6 +262,7 @@ contract_tests! {
             };
             r.update_registered("audio-1", &again, true, T0 + 5).unwrap();
             let got = get(r, "audio-1");
+            assert_eq!(got.left_at, None, "registration revives the row");
             assert_eq!(got.roles, ["kernel"]);
             assert_eq!(got.project, "q");
             assert_eq!((got.issue, got.branch.as_deref()), (None, Some("b")));

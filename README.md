@@ -78,6 +78,9 @@ chappe who --project demo                    # the sessions that have not ended
 chappe doctor                                # what is configured and what is not
 ```
 
+Registration is idempotent for a session: hooks keep the same handle across restarts and `leave`,
+and repeated manual registrations with the same machine, tool, project, role and name reuse it.
+
 **4. Connect your agent.** For Claude Code, copy
 [`adapters/claude/settings.json`](adapters/claude/settings.json) to `.claude/settings.json` of your
 project (or merge its `hooks` and `env` into yours), set `CHAPPE_PROJECT` and `CHAPPE_ROLES` in its
