@@ -26,7 +26,9 @@ and a missing binary exits silently (#248).
    favour of removal. A guard that waits for the owner stops the whole team while the owner is away.
 
 2. **Session identity.** The identity of a session is the harness `session_id` for a session
-   registered by a hook, and (machine, tool, project, role, name) for a manual one. `leave` does not
+   registered by a hook, and (machine, tool, project, role, name) for a manual one. Without a name
+   a manual registration has no identity, so every such call creates a new session; the CLI warns
+   about it on stderr and asks for a stable `--name`. `leave` does not
    destroy it. A session that acts again with the same identity (a hook, or `chappe` with the
    remembered id) revives the same handle: `left_at` is cleared, the handle is kept, and the inbox
    hook re-registers when the handle is missing or the service answers 410 (#245). A manual
