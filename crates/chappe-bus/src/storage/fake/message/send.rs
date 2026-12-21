@@ -41,7 +41,7 @@ pub(super) fn budget_facts(st: &State, q: &BudgetQuery<'_>) -> BudgetFacts {
         .collect();
     let in_hour: Vec<&&FakeMessage> = mine
         .iter()
-        .filter(|m| m.created_at > q.hour_since)
+        .filter(|m| !stored_as(m, Kind::Answer) && m.created_at > q.hour_since)
         .collect();
     BudgetFacts {
         duplicate: mine.iter().any(|m| {

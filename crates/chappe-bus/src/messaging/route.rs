@@ -592,7 +592,8 @@ pub(super) fn budget_refusal(
             "the same text was already sent to the same receiver in the last 30 minutes".into(),
         ));
     }
-    if facts.sent_in_hour >= MAX_PER_HOUR {
+    // An answer is exempt from the hour and ask limits: refusing one loses it.
+    if kind != Kind::Answer && facts.sent_in_hour >= MAX_PER_HOUR {
         let oldest = facts.oldest_in_hour.unwrap_or(q.hour_since);
         return Some((
             "hour",

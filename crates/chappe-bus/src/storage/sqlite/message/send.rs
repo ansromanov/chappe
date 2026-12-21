@@ -73,7 +73,7 @@ pub(super) fn budget_facts(
         params![q.sender, q.target, q.text, q.duplicate_since],
     )? > 0;
     let (sent_in_hour, oldest_in_hour) = conn.query_row(
-        "SELECT COUNT(*), MIN(created_at) FROM messages WHERE sender = ?1 AND created_at > ?2",
+        "SELECT COUNT(*), MIN(created_at) FROM messages WHERE sender = ?1 AND kind != 'answer' AND created_at > ?2",
         params![q.sender, q.hour_since],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
