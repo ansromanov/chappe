@@ -385,6 +385,40 @@ fn an_answer_wakes_the_asker_whose_wake_budget_is_used_but_a_third_ask_waits() {
 }
 
 #[test]
+fn an_unread_answer_does_not_exempt_a_new_ask_from_the_wake_budget() {
+    let w = world();
+    let asked = send(&w, &gm(), ask(&w.browser, "@audio", "x"), T0 + 1);
+    // The answer reaches the asker while it is working: it is queued, no wake.
+    let reply = Outgoing {
+        ask: asked.id,
+        result: Some("done".into()),
+        ..out("answer", &w.audio)
+    };
+    let answered = send(&w, &mac(), reply, T0 + 2);
+    assert_eq!(answered.wake, Some(WakeOutcome::NotNeeded));
+    let gm_host = agent("host-a", "host");
+    let mut now = IDLE;
+    // Two asks use the wakes of the hour; the answer stays unread.
+    for text in ["one", "two"] {
+        let sent = send(&w, &mac(), ask(&w.audio, "@browser", text), now);
+        assert_eq!(sent.wake, Some(WakeOutcome::Requested), "{text}");
+        let job = w.s.claim_wakes(&gm_host, now + 1).unwrap();
+        let finish = Finish::Delivered {
+            message_ids: vec![sent.id.unwrap()],
+        };
+        w.s.finish_wake(&gm_host, job[0].id, finish, now + 2)
+            .unwrap();
+        now += 60;
+    }
+    let third = send(&w, &mac(), ask(&w.audio, "@browser", "three"), now);
+    assert_eq!(
+        third.wake,
+        Some(WakeOutcome::Limit),
+        "the answer waiting is not the message under decision"
+    );
+}
+
+#[test]
 fn an_answer_for_an_asker_that_ended_wakes_the_session_that_took_its_place() {
     let w = world();
     let asked = send(&w, &gm(), ask(&w.browser, "@audio", "x"), T0 + 1);
