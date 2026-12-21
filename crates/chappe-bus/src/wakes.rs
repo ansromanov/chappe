@@ -24,7 +24,7 @@ use crate::store::{Agent, Store};
 
 mod decide;
 use decide::*;
-pub(crate) use decide::{inbox_items, rendered};
+pub(crate) use decide::{host_down, inbox_items, rendered};
 
 /// Wakes of one session in an hour.
 pub const MAX_WAKES_PER_HOUR: i64 = 2;
@@ -34,6 +34,8 @@ const WAKES_WINDOW: i64 = 3600;
 const WAKE_EXPIRY: i64 = 2 * 3600;
 /// A host that has not asked for work for this long is taken to be down.
 const HOST_ALIVE: i64 = 120;
+/// A host that has not asked for work for this long is shown as down in `who`.
+const HOST_DOWN_AFTER: i64 = 10 * 60;
 /// A host that claimed a wake has this long to report.
 const LEASE: i64 = 10 * 60;
 /// Failed attempts before the wake is given up.

@@ -175,6 +175,7 @@ fn who_keeps_only_the_branch_asked_for_even_from_an_old_server() {
         branch: branch.map(str::to_string),
         state: "active".into(),
         last_seen_secs_ago: 0,
+        host_down: false,
         activity: None,
     };
     let rows = vec![
@@ -191,6 +192,25 @@ fn who_keeps_only_the_branch_asked_for_even_from_an_old_server() {
 }
 
 #[test]
+fn who_says_when_the_host_of_a_session_is_down() {
+    let row = |host_down| Row {
+        handle: "a-1".into(),
+        name: None,
+        roles: vec!["dev".into()],
+        agent: "claude@host-a".into(),
+        project: "demo".into(),
+        issue: None,
+        branch: None,
+        state: "idle".into(),
+        last_seen_secs_ago: 5,
+        host_down,
+        activity: None,
+    };
+    assert!(!who_table(&[row(false)]).contains("host down"));
+    assert!(who_table(&[row(true)]).contains("idle (host down)"));
+}
+
+#[test]
 fn who_output_is_aligned() {
     let rows = vec![
         Row {
@@ -203,6 +223,7 @@ fn who_output_is_aligned() {
             branch: None,
             state: "active".into(),
             last_seen_secs_ago: 5,
+            host_down: false,
             activity: None,
         },
         Row {
@@ -215,6 +236,7 @@ fn who_output_is_aligned() {
             branch: Some("fix/x".into()),
             state: "idle".into(),
             last_seen_secs_ago: 7300,
+            host_down: false,
             activity: None,
         },
     ];
@@ -416,6 +438,7 @@ fn plain_row(handle: &str) -> Row {
         branch: None,
         state: "active".into(),
         last_seen_secs_ago: 0,
+        host_down: false,
         activity: None,
     }
 }

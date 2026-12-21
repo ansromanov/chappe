@@ -364,9 +364,12 @@ Only asks are returned.
 ]
 ```
 
-`state` is `queued`, `delivered`, `answered`, `not_delivered` or `expired`. `expired` means the
+`state` is `queued`, `handed` (given to the session's waiter hook, not yet shown to the model; `delivered` means the hook showed it), `delivered`, `answered`, `not_delivered` or `expired`. `expired` means the
 delivery queue TTL elapsed before delivery, or a delivered ask passed its deadline without an
-answer. `not_delivered` means the ask deadline passed before delivery.
+answer. `not_delivered` means the ask deadline passed before delivery. An ask the hook never showed is
+handed again once after two minutes; after the second lapse it is given up (`expired`) and its sender gets a note
+that it was not seen. `GET /v1/sessions` adds `"host_down": true` for a session whose machine's host daemon has
+not polled for ten minutes (`chappe who` shows `(host down)`).
 `at` is the delivery time or answer time when known. `reply_by` is the ask deadline in Unix seconds.
 An empty array means there is no matching recent ask. The CLI is `chappe sent [--id NUMBER]
 [--handle HANDLE]`.

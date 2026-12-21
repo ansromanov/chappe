@@ -15,11 +15,13 @@ mod sent;
 mod threads;
 mod waiter;
 
+use std::collections::HashMap;
+
 use crate::auth;
 use crate::messaging::{InboxItem, Outgoing, SendError};
 use crate::registry::{Filter, NewSession, Session, SessionError, State as SessionState};
 use crate::store::{Agent, StoreError, now};
-use crate::wakes::{Finish, WakeJob};
+use crate::wakes::{Finish, WakeJob, host_down};
 use crate::web::{Shared, server_error};
 use sent::{SentView, sent_view};
 
@@ -166,6 +168,9 @@ struct SessionView {
     branch: Option<String>,
     state: &'static str,
     last_seen_secs_ago: i64,
+    /// The host daemon of its machine stopped polling: nothing can wake it there.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    host_down: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     activity: Option<ActivityView>,
     /// At registration: who else works in the project and which shared
@@ -260,6 +265,7 @@ fn view(s: &Session, now: i64) -> SessionView {
             files: a.files.clone(),
             secs_ago: (now - a.at).max(0),
         }),
+        host_down: false,
         briefing: None,
     }
 }
@@ -369,12 +375,18 @@ async fn list_sessions(
         sessions.extend(claim.filter(|c| q.role.as_ref().is_none_or(|r| c.roles.contains(r))));
     }
     let claims = state.store.claims().map_err(SessionError::Store)?;
+    let polls = state.store.host_area().host_polls()?;
+    let polls: HashMap<&str, i64> = polls
+        .iter()
+        .map(|p| (p.machine.as_str(), p.last_poll))
+        .collect();
     Ok(Json(
         sessions
             .iter()
             .enumerate()
             .map(|(i, s)| {
                 let mut v = view(s, now);
+                v.host_down = host_down(polls.get(s.machine.as_str()).copied(), now);
                 if i >= live {
                     v.state = "dormant";
                 }

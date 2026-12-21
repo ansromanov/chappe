@@ -325,7 +325,11 @@ fn who_table(rows: &[Row]) -> String {
             r.project.clone(),
             r.branch.clone().unwrap_or_else(|| "-".into()),
             r.issue.clone().unwrap_or_else(|| "-".into()),
-            r.state.clone(),
+            if r.host_down {
+                format!("{} (host down)", r.state)
+            } else {
+                r.state.clone()
+            },
             ago(r.last_seen_secs_ago),
         ];
         if doing {

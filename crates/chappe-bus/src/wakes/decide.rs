@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use super::waiter::WAITER_ALIVE;
-use super::{Finish, HOST_ALIVE, MAX_FAILURES, MAX_WAKES_PER_HOUR, WakeOutcome};
+use super::{Finish, HOST_ALIVE, HOST_DOWN_AFTER, MAX_FAILURES, MAX_WAKES_PER_HOUR, WakeOutcome};
 use crate::message::{Kind, OWNER};
 use crate::messaging::{InboxItem, render};
 use crate::storage::{ProcessRecord, QueuedMessage, StoredWake, WaiterSeen, WakeState};
@@ -76,6 +76,12 @@ pub(crate) fn wake_decision(f: &WakeFacts, now: i64) -> WakeOutcome {
         _ if limit || f.claim_woken => WakeOutcome::Limit,
         _ => WakeOutcome::Requested,
     }
+}
+
+/// Whether the host daemon of a machine, last seen polling at `last_poll`, is reported as
+/// down in `who`. A machine that never polled has no daemon to miss.
+pub(crate) fn host_down(last_poll: Option<i64>, now: i64) -> bool {
+    last_poll.is_some_and(|t| now - t >= HOST_DOWN_AFTER)
 }
 
 /// The senders of the agents' asks waiting in a queue, each once in order, and the asks.

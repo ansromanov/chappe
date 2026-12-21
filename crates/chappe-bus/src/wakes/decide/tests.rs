@@ -364,3 +364,13 @@ fn a_dormant_claim_is_woken_once() {
     };
     assert_eq!(wake_decision(&no_host, T0), WakeOutcome::NoHost);
 }
+
+#[test]
+fn a_host_that_stopped_polling_is_down_one_that_never_polled_is_unknown() {
+    assert!(!host_down(Some(T0), T0 + HOST_DOWN_AFTER - 1));
+    assert!(host_down(Some(T0), T0 + HOST_DOWN_AFTER));
+    assert!(
+        !host_down(None, T0 + HOST_DOWN_AFTER),
+        "no daemon expected: not reported"
+    );
+}

@@ -4,7 +4,7 @@
 use super::wake::{Delivery, T0, message};
 use super::*;
 use crate::message::Kind;
-use crate::messaging::{HAND_LEASE, closed_ask_note};
+use crate::messaging::{HAND_LEASE, closed_ask_note, unseen_ask_note};
 use crate::storage::{MessageStore, QueuedMessage};
 
 const DAY: i64 = 86_400;
@@ -269,6 +269,35 @@ contract_tests! {
             w.expire_queue("audio-1", T0 + 1 + DAY + 1).unwrap();
             assert_eq!(b.state_of(2, "audio-1"), "expired", "older than a day");
             assert_eq!(b.state_of(3, "video-1"), "queued", "another session's queue");
+        });
+    }
+
+    an_ask_the_hook_never_shows_is_woken_again_once_then_reported_not_seen => |s| {
+        s.queue_ways(queue, |b, w| {
+            w.hand_over("audio-1", &[1, 2], T0 + 10).unwrap();
+            w.expire_queue("audio-1", T0 + 10 + HAND_LEASE).unwrap();
+            assert_eq!(b.state_of(1, "audio-1"), "queued", "the first lapse: handed again");
+            assert!(b.notes("kernel-1").is_empty());
+            w.hand_over("audio-1", &[1, 2], T0 + 200).unwrap();
+            w.expire_queue("audio-1", T0 + 200 + HAND_LEASE).unwrap();
+            assert_eq!(b.state_of(1, "audio-1"), "expired", "the second lapse: given up");
+            assert_eq!(b.state_of(2, "audio-1"), "queued", "only an ask is given up");
+            assert_eq!(
+                b.notes("kernel-1"),
+                [(unseen_ask_note(1, "audio-1"), false)],
+                "the sender is told it was not seen"
+            );
+        });
+    }
+
+    sweep_queue_reports_an_ask_nobody_saw => |s| {
+        s.queue_ways(queue, |b, m| {
+            m.hand_over("audio-1", &[1], T0 + 10).unwrap();
+            m.sweep_queue(T0 + 10 + HAND_LEASE).unwrap();
+            m.hand_over("audio-1", &[1], T0 + 200).unwrap();
+            m.sweep_queue(T0 + 200 + HAND_LEASE).unwrap();
+            assert_eq!(b.state_of(1, "audio-1"), "expired");
+            assert_eq!(b.notes("kernel-1"), [(unseen_ask_note(1, "audio-1"), false)]);
         });
     }
 

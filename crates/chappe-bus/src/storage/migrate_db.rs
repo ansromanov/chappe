@@ -61,7 +61,7 @@ pub(crate) const TABLES: &[Table] = &[
         "name_by_hand", "roles_by_hand", "project_by_hand", "ephemeral",
     ]),
     table("topics", &["project", "name", "about", "created_by", "created_at"]),
-    table("deliveries", &["message_id", "handle", "state", "delivered_at", "handed_at"]),
+    table("deliveries", &["message_id", "handle", "state", "delivered_at", "handed_at", "hands"]),
     with_id("rejections", &["id", "at", "sender", "project", "kind", "reason"]),
     with_id("wakes", &["id", "handle", "created_at", "not_before", "state", "attempts", "note"]),
     with_id("notes", &["id", "handle", "text", "created_at", "delivered_at"]),
