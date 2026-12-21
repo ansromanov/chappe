@@ -67,6 +67,8 @@ fi
 
 cp "$root/Cargo.toml" "$root/Cargo.lock" "$root/clippy.toml" "$work/"
 cp -R "$root/crates" "$work/crates"
+# `include_str!` in the hooks crate reads files from outside `crates/`.
+cp -R "$root/adapters" "$work/adapters"
 for crate in bus hooks; do
     cp "$root/scripts/clippy-guard-canary/$crate.rs" "$work/crates/chappe-$crate/src/clippy_guard_canary.rs"
     printf '\nmod clippy_guard_canary;\n' >>"$work/crates/chappe-$crate/src/lib.rs"
