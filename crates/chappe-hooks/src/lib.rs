@@ -229,6 +229,12 @@ impl Env {
 
 /// The handle: `--handle`, `CHAPPE_HANDLE`, or the one `register` remembered
 /// for this tool session.
+/// Whether `leave` must leave the session alone: the caller is a subagent, by the flag or by
+/// `CHAPPE_SUBAGENT` in its environment (ADR 0006, decision 5).
+fn leave_is_ignored(flag: bool, env: &Env) -> bool {
+    flag || env.get("CHAPPE_SUBAGENT").is_some_and(|v| v != "0")
+}
+
 fn handle_of(given: Option<String>, env: &Env) -> Result<String, String> {
     given
         .or_else(|| env.get("CHAPPE_HANDLE").map(str::to_string))
@@ -505,7 +511,12 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
         Command::Beat { handle } => {
             handle_of(handle, env).map(|h| client.post_empty(&format!("/v1/sessions/{h}/beat")))
         }
-        Command::Leave { handle } => {
+        Command::Leave { handle, subagent } => {
+            if leave_is_ignored(subagent, env) {
+                // The subagent acts as its parent; ending the session would end the parent's.
+                let _ = writeln!(out, "ok");
+                return 0;
+            }
             handle_of(handle, env).map(|h| client.delete(&format!("/v1/sessions/{h}")))
         }
         Command::Who {
@@ -743,3 +754,27 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
 #[cfg(test)]
 #[path = "lib_test.rs"]
 mod tests;
+
+#[cfg(test)]
+mod subagent_tests {
+    use super::*;
+
+    fn env(vars: &[(&str, &str)]) -> Env {
+        Env {
+            vars: vars
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            cwd: None,
+        }
+    }
+
+    #[test]
+    fn leave_is_ignored_for_a_subagent_only() {
+        assert!(!leave_is_ignored(false, &env(&[])));
+        assert!(leave_is_ignored(true, &env(&[])));
+        assert!(leave_is_ignored(false, &env(&[("CHAPPE_SUBAGENT", "1")])));
+        assert!(!leave_is_ignored(false, &env(&[("CHAPPE_SUBAGENT", "0")])));
+        assert!(!leave_is_ignored(false, &env(&[("CHAPPE_SUBAGENT", "")])));
+    }
+}

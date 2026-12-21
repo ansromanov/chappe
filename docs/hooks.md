@@ -53,6 +53,15 @@ There is no hook for the end of a session on purpose: a closed terminal is an id
 finished one, and a request for it may wake it. A session ends with `chappe leave`, which the
 project's `AGENTS.md` asks for, or after a day of silence.
 
+### Subagents
+
+A Claude Code subagent inherits the session id of its parent, so by hand it acts as the parent: it
+may register, beat and send. Only the inbox is withheld from it by the hooks (the `agent_id` of the
+payload). `chappe leave --subagent`, or `leave` with `CHAPPE_SUBAGENT=1` in its environment, does
+nothing, so a subagent cannot end the parent's session; a subagent's brief should say to pass the
+flag. A top-level `leave` still ends the session, and ADR 0006 decision 2 revives it under the same
+handle on the next act.
+
 ### The branch follows the worktree
 
 A session often starts in a parent directory or on `main` and then works in a git worktree of
