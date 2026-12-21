@@ -68,7 +68,7 @@ fn a_waiter_is_live_for_a_while_after_it_asked() {
 }
 
 #[test]
-fn only_a_recent_ask_or_an_awaited_answer_is_wake_worthy() {
+fn only_a_recent_ask_or_answer_is_wake_worthy() {
     let now = T0 + 100;
     let ask = queued(1, Kind::Ask, "a", T0);
     assert!(is_wake_worthy(&ask, now));
@@ -85,12 +85,17 @@ fn only_a_recent_ask_or_an_awaited_answer_is_wake_worthy() {
     let old = queued(2, Kind::Ask, "a", now - WORTHY_WITHIN);
     assert!(!is_wake_worthy(&old, now), "older than a day");
     let answer = queued(3, Kind::Answer, "a", T0);
-    assert!(!is_wake_worthy(&answer, now));
+    assert!(
+        is_wake_worthy(&answer, now),
+        "an answer wakes without --wait"
+    );
     let awaited = QueuedMessage {
         answers_waiting_ask: true,
         ..answer
     };
     assert!(is_wake_worthy(&awaited, now));
+    let old_answer = queued(5, Kind::Answer, "a", now - WORTHY_WITHIN);
+    assert!(!is_wake_worthy(&old_answer, now), "older than a day");
     assert!(!is_wake_worthy(&queued(4, Kind::Announce, "a", T0), now));
     assert!(wake_worthy(&[queued(4, Kind::Announce, "a", T0), ask], now));
     assert!(!wake_worthy(&[], now));
