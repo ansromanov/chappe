@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.16.1 (2026-12-21)
+
+### Bug fixes
+- Answers skip the wake budget; an ask queued for an ended handle stays addressed to it (#298)
+- **bus:** Exempt only the answer under decision from the wake budget (#299)
+
 ## v0.16.0 (2026-12-21)
 
 ### Bug fixes
