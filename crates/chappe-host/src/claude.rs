@@ -44,8 +44,8 @@ pub enum Held {
     Unknown,
 }
 
-/// Asks the system once and returns the question "is this process alive": a
-/// listing of all processes is one call, not one per record.
+/// Asks the system once and returns the question "is this process alive": where
+/// the system lists all processes (Windows), that is one call, not one per record.
 type Life = Box<dyn Fn(u64, &str) -> Alive>;
 type Probe = fn() -> Life;
 
@@ -118,8 +118,7 @@ fn tasklist_pids(output: &str) -> std::collections::HashSet<u64> {
 /// The records in `dir` with the life of their process; `None` when the directory
 /// cannot be read (then nothing is known, which is not "no process").
 fn records(dir: &Path, probe: Probe) -> Option<Vec<(String, Holder, Alive)>> {
-    let alive = probe();
-    let mut out = Vec::new();
+    let mut found = Vec::new();
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
         if entry.path().extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
@@ -137,13 +136,27 @@ fn records(dir: &Path, probe: Probe) -> Option<Vec<(String, Holder, Alive)>> {
         // Only Linux compares it; where it is missing, a live pid counts.
         let start = record["procStart"].as_str().unwrap_or("");
         let status = record["status"].as_str().unwrap_or("unknown").to_string();
-        out.push((
+        found.push((
             session.to_string(),
             Holder { pid, status },
-            alive(pid, start),
+            start.to_string(),
         ));
     }
-    Some(out)
+    // Asked after the records are read, so a process that wrote its record is in the
+    // listing; and not at all when there is no record.
+    if found.is_empty() {
+        return Some(Vec::new());
+    }
+    let alive = probe();
+    Some(
+        found
+            .into_iter()
+            .map(|(session, holder, start)| {
+                let life = alive(holder.pid, &start);
+                (session, holder, life)
+            })
+            .collect(),
+    )
 }
 
 fn holder_with(dir: &Path, session_id: &str, probe: Probe) -> Held {
@@ -571,10 +584,13 @@ mod tests {
         })
     }
 
-    static PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    // Per thread: the tests run in parallel, each on its own thread.
+    thread_local! {
+        static PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
 
     fn counted_liveness() -> Life {
-        PROBES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        PROBES.with(|n| n.set(n.get() + 1));
         liveness()
     }
 
@@ -585,9 +601,9 @@ mod tests {
         for (pid, id) in [(1, "a"), (2, "b"), (3, "c")] {
             plain_record(&dir, pid, id, "idle");
         }
-        let before = PROBES.load(std::sync::atomic::Ordering::SeqCst);
+        let before = PROBES.with(std::cell::Cell::get);
         let _ = running_with(&dir, counted_liveness);
-        assert_eq!(PROBES.load(std::sync::atomic::Ordering::SeqCst), before + 1);
+        assert_eq!(PROBES.with(std::cell::Cell::get), before + 1);
     }
 
     /// Where it cannot be told whether a process lives (no `tasklist` or `ps` to ask),
@@ -624,6 +640,14 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(seen.lock().unwrap().is_empty(), "nothing was run");
+    }
+
+    #[test]
+    fn the_system_is_not_asked_when_there_are_no_records() {
+        let dir = empty_dir("none");
+        let before = PROBES.with(std::cell::Cell::get);
+        assert_eq!(running_with(&dir, counted_liveness), Some(vec![]));
+        assert_eq!(PROBES.with(std::cell::Cell::get), before);
     }
 
     #[test]
