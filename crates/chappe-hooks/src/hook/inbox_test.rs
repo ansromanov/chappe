@@ -177,8 +177,14 @@ fn inbox_registers_again_when_the_service_says_handle_is_gone() {
 fn the_binary_hint_names_an_absolute_path_and_is_empty_without_one() {
     assert_eq!(binary_hint(None), "");
     assert_eq!(binary_hint(Some(std::path::Path::new("chappe"))), "");
-    let hint = binary_hint(Some(std::path::Path::new("/opt/chappe/bin/chappe")));
-    assert!(hint.contains("/opt/chappe/bin/chappe"), "{hint}");
+    // A path with no drive letter is not absolute on Windows, so the fixture follows the OS.
+    let absolute = if cfg!(windows) {
+        r"C:\opt\chappe\bin\chappe.exe"
+    } else {
+        "/opt/chappe/bin/chappe"
+    };
+    let hint = binary_hint(Some(std::path::Path::new(absolute)));
+    assert!(hint.contains(absolute), "{hint}");
 }
 
 #[test]
