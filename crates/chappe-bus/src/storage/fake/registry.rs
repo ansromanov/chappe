@@ -149,6 +149,8 @@ macro_rules! registry_over_state {
                         FakeSession {
                             session,
                             name_by_hand,
+                            roles_by_hand: new.roles_by_hand,
+                            project_by_hand: new.project_by_hand,
                             idle_since: None,
                             waiter_seen: None,
                         },
@@ -169,8 +171,12 @@ macro_rules! registry_over_state {
                         return;
                     };
                     let s = &mut f.session;
-                    s.roles = new.roles.clone();
-                    s.project = new.project.clone();
+                    if new.roles_by_hand || !f.roles_by_hand {
+                        s.roles = new.roles.clone();
+                    }
+                    if new.project_by_hand || !f.project_by_hand {
+                        s.project = new.project.clone();
+                    }
                     s.issue = new.issue.clone();
                     s.branch = new.branch.clone();
                     s.worktree = new.worktree.clone();
@@ -180,6 +186,8 @@ macro_rules! registry_over_state {
                         s.name = new.name.clone().or(s.name.take());
                     }
                     f.name_by_hand = (new.name_by_hand && new.name.is_some()) || f.name_by_hand;
+                    f.roles_by_hand |= new.roles_by_hand;
+                    f.project_by_hand |= new.project_by_hand;
                     s.process_gone_at = None;
                     s.left_at = None;
                     s.steward = steward;

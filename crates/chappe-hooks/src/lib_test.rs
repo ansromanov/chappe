@@ -450,21 +450,58 @@ fn an_old_activity_is_not_shown_as_what_the_session_does() {
 }
 
 #[test]
-fn an_older_service_that_does_not_know_name_by_hand_is_told_again_without_it() {
+fn an_older_service_that_does_not_know_manual_registration_flags_is_told_again_without_them() {
     let refused = |status, reason: &str| Reply::Refused {
         status,
         reason: reason.into(),
     };
-    assert!(refuses_name_by_hand(&refused(
+    assert!(refuses_manual_flags(&refused(
         422,
         "unknown field `name_by_hand`, expected one of `roles`"
     )));
-    assert!(!refuses_name_by_hand(&refused(
+    assert!(refuses_manual_flags(&refused(
+        422,
+        "unknown field `roles_by_hand`, expected one of `roles`"
+    )));
+    assert!(refuses_manual_flags(&refused(
+        422,
+        "unknown field `project_by_hand`, expected one of `roles`"
+    )));
+    assert!(!refuses_manual_flags(&refused(
         422,
         "role: Bad is not valid"
     )));
-    assert!(!refuses_name_by_hand(&refused(403, "name_by_hand")));
-    assert!(!refuses_name_by_hand(&Reply::Ok("{}".into())));
+    assert!(!refuses_manual_flags(&refused(403, "name_by_hand")));
+    assert!(!refuses_manual_flags(&Reply::Ok("{}".into())));
+}
+
+#[test]
+fn manual_register_marks_roles_and_project_as_given_by_hand() {
+    use std::sync::Arc;
+
+    use crate::http::FakeHttp;
+
+    let fake = Arc::new(FakeHttp::default().answer(201, r#"{"handle":"h-1"}"#));
+    let client = Client::with_http("http://bus.invalid", "tok".into(), Box::new(fake.clone()));
+    let reply = register(
+        &client,
+        Register {
+            roles: vec!["dev".into()],
+            project: Some("demo".into()),
+            session_id: Some("sid-1".into()),
+            ..Register::default()
+        },
+        &Env {
+            vars: HashMap::new(),
+            cwd: None,
+        },
+    )
+    .unwrap();
+    assert!(matches!(reply, Reply::Ok(_)));
+    let body: serde_json::Value =
+        serde_json::from_str(fake.sent()[0].body.as_deref().unwrap()).unwrap();
+    assert_eq!(body["roles_by_hand"], true);
+    assert_eq!(body["project_by_hand"], true);
 }
 
 #[test]

@@ -52,6 +52,12 @@ pub(crate) struct RegisterBody<'a> {
     /// The name was given by hand: the service keeps it over the title of the tool.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) name_by_hand: bool,
+    /// Roles were given by hand: hooks do not replace them later.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) roles_by_hand: bool,
+    /// Project was given by hand: hooks do not replace it later.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) project_by_hand: bool,
 }
 
 #[derive(Deserialize)]

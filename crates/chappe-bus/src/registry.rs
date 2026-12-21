@@ -93,6 +93,12 @@ pub struct NewSession {
     /// session does not replace it later.
     #[serde(default)]
     pub name_by_hand: bool,
+    /// The roles were set by hand and hook registration does not replace them later.
+    #[serde(default)]
+    pub roles_by_hand: bool,
+    /// The project was set by hand and hook registration does not replace it later.
+    #[serde(default)]
+    pub project_by_hand: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -270,6 +276,8 @@ impl NewSession {
             transcript: clean_field("transcript", self.transcript, 300)?,
             name: clean_field("name", self.name, MAX_NAME)?,
             name_by_hand: self.name_by_hand,
+            roles_by_hand: self.roles_by_hand,
+            project_by_hand: self.project_by_hand,
         })
     }
 }

@@ -237,6 +237,8 @@ fn start(
         transcript: payload["transcript_path"].as_str(),
         name: name.as_deref(),
         name_by_hand: false,
+        roles_by_hand: false,
+        project_by_hand: false,
     };
     match client.post_json("/v1/sessions", &body) {
         Reply::Ok(reply) => {
@@ -318,7 +320,6 @@ fn git_branch(dir: &str) -> Option<String> {
 fn git_toplevel(dir: &str) -> Option<String> {
     git_output(dir, &["rev-parse", "--show-toplevel"])
 }
-
 /// The repository named by the `origin` remote of the checkout that holds `cwd`, when that
 /// checkout lies below `root` (a root that is itself a checkout names no project). Only the
 /// name leaves this function, never the address.

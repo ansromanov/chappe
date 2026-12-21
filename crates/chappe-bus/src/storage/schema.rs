@@ -612,6 +612,17 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     );
 ",
     },
+    Migration {
+        sqlite: "
+    -- Roles and project set by hand survive hook registration.
+    ALTER TABLE sessions ADD COLUMN roles_by_hand INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE sessions ADD COLUMN project_by_hand INTEGER NOT NULL DEFAULT 0;
+",
+        postgres: "
+    ALTER TABLE sessions ADD COLUMN roles_by_hand BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE sessions ADD COLUMN project_by_hand BIGINT NOT NULL DEFAULT 0;
+",
+    },
 ];
 
 /// The index of the first step whose PostgreSQL side is not [`BEFORE_POSTGRES`].
