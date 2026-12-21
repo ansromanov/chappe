@@ -516,7 +516,8 @@ fn no_project(project: &str, facts: &RouteFacts) -> Result<()> {
     )))
 }
 
-/// An answer goes to the session that asked, in the topic of the ask.
+/// An answer goes to the session that asked, in the topic of the ask. One that comes after
+/// the deadline is not dropped: it is marked late, the deadline being a hint for the asker.
 fn answer_route(me: &Session, id: i64, facts: &RouteFacts, now: i64) -> Result<Route> {
     let Some(ask) = &facts.ask else {
         return Err(SendError::Unavailable(format!("there is no message #{id}")));
@@ -536,12 +537,6 @@ fn answer_route(me: &Session, id: i64, facts: &RouteFacts, now: i64) -> Result<R
             "that ask is already answered; one answer, final".into(),
         ));
     }
-    if let Some(by) = ask.reply_by.filter(|by| *by < now) {
-        return Err(SendError::Unavailable(format!(
-            "the asker stopped waiting at {} UTC",
-            format_hm(by)
-        )));
-    }
     let Some(asker) = facts.session.as_ref().filter(|s| !s.ended(now)) else {
         return Err(SendError::Unavailable(
             "the asker's session has ended".into(),
@@ -555,7 +550,10 @@ fn answer_route(me: &Session, id: i64, facts: &RouteFacts, now: i64) -> Result<R
         answers: Some(id),
         receivers: vec![asker.clone()],
         branch_route: None,
-        note: None,
+        note: ask
+            .reply_by
+            .filter(|by| *by < now)
+            .map(|by| format!("Late: the deadline was {} UTC", format_hm(by))),
     })
 }
 
