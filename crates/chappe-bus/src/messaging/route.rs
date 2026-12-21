@@ -290,6 +290,13 @@ pub(super) fn route_facts(
             if let Some(ask) = &facts.ask {
                 facts.session = tx.session(&ask.sender)?;
             }
+            if let Some(ended) = facts.session.as_ref().filter(|s| s.ended(now)) {
+                let filter = Filter {
+                    project: Some(&ended.project),
+                    ..Filter::default()
+                };
+                facts.successors = live(tx, filter, now)?;
+            }
         }
     }
     Ok(facts)
@@ -589,23 +596,34 @@ fn answer_route(me: &Session, id: i64, facts: &RouteFacts, now: i64) -> Result<R
             "that ask is already answered; one answer, final".into(),
         ));
     }
-    let Some(asker) = facts.session.as_ref().filter(|s| !s.ended(now)) else {
-        return Err(SendError::Unavailable(
-            "the asker's session has ended".into(),
-        ));
+    // An asker that ended is followed to the session that took its place (#284), if any.
+    let ended = || SendError::Unavailable("the asker's session has ended".into());
+    let (asker, forwarded) = match facts.session.as_ref() {
+        Some(s) if !s.ended(now) => (s, None),
+        Some(s) => {
+            let next = successor(s, &me.handle, &facts.successors).ok_or_else(ended)?;
+            let note = format!("{} has ended; forwarded to {}", s.handle, next.handle);
+            (next, Some(note))
+        }
+        None => return Err(ended()),
     };
+    let late = ask
+        .reply_by
+        .filter(|by| *by < now)
+        .map(|by| format!("Late: the deadline was {} UTC", format_hm(by)));
     Ok(Route {
         project: ask.project.clone(),
         topic: ask.topic.clone(),
-        target: ask.sender.clone(),
+        target: asker.handle.clone(),
         to_handle: Some(asker.handle.clone()),
         answers: Some(id),
         receivers: vec![asker.clone()],
         branch_route: None,
-        note: ask
-            .reply_by
-            .filter(|by| *by < now)
-            .map(|by| format!("Late: the deadline was {} UTC", format_hm(by))),
+        note: match (late, forwarded) {
+            // The late line stays the last line, as documented.
+            (Some(late), Some(fwd)) => Some(format!("{fwd}\n{late}")),
+            (late, fwd) => late.or(fwd),
+        },
     })
 }
 

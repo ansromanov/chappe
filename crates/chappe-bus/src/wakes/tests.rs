@@ -351,6 +351,37 @@ fn an_answer_wakes_the_idle_asker_with_or_without_wait() {
 }
 
 #[test]
+fn an_answer_for_an_asker_that_ended_wakes_the_session_that_took_its_place() {
+    let w = world();
+    let asked = send(&w, &gm(), ask(&w.browser, "@audio", "x"), T0 + 1);
+    w.s.leave(&gm(), &w.browser, T0 + 2).unwrap();
+    // The asker resumed on another machine: the same session id, a new handle.
+    let next = NewSession {
+        roles: vec!["browser".into()],
+        project: "demo".into(),
+        session_id: Some("sid-browser".into()),
+        ..NewSession::default()
+    };
+    let successor = w.s.register(&mac(), next, T0 + 3).unwrap().handle;
+    assert_ne!(successor, w.browser);
+    let reply = Outgoing {
+        ask: asked.id,
+        result: Some("done".into()),
+        ..out("answer", &w.audio)
+    };
+    let sent = send(&w, &mac(), reply, IDLE + 1);
+    assert_eq!(
+        sent.receivers
+            .iter()
+            .map(|r| r.handle.as_str())
+            .collect::<Vec<_>>(),
+        [successor.as_str()]
+    );
+    assert!(sent.wake.is_some());
+    assert!(wakes(&w.s).contains(&(successor, "pending".to_string())));
+}
+
+#[test]
 fn wait_belongs_to_the_ask_only() {
     let w = world();
     let o = Outgoing {
