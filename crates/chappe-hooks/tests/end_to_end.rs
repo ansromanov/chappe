@@ -700,6 +700,12 @@ fn a_session_is_found_by_the_id_its_tool_gives_it_so_no_flags_are_needed() {
     // Registering again from the same tool session is the same session.
     assert_eq!(register(&env, "audio", "demo"), handle);
     assert_eq!(chappe(&env, "who").out.matches("audio-").count(), 1);
+    // A subagent shares the session: its leave, by flag or by environment, ends nothing.
+    assert_eq!(chappe(&env, "leave --subagent").out, "ok\n");
+    let mut sub = env.clone();
+    sub.vars.insert("CHAPPE_SUBAGENT".into(), "1".into());
+    assert_eq!(chappe(&sub, "leave").out, "ok\n");
+    assert!(chappe(&env, "who").out.contains(&handle), "still live");
     // Leave keeps the session identity. Registering it again revives the same handle.
     assert_eq!(chappe(&env, "leave").out, "ok\n");
     let after = chappe(&env, "beat");

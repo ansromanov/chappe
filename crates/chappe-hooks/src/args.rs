@@ -15,8 +15,9 @@ usage: chappe <command> [flags]
       A sign of life. Send one at each checkpoint of your project's AGENTS.md.
   who [--project PROJECT] [--role ROLE] [--branch NAME]
       The sessions that have not ended; --branch matches the branch exactly.
-  leave [--handle HANDLE]
-      End of work.
+  leave [--handle HANDLE] [--subagent]
+      End of work. A subagent shares its parent's session: with --subagent (or CHAPPE_SUBAGENT=1
+      in its environment) leave does nothing, so it cannot end the parent's session.
   topic create NAME [--about TEXT] [--handle HANDLE]
       A topic in your project for a part of the system a group of agents works
       on. Every project has `general`, open to everyone. A few new topics a day.
@@ -163,6 +164,7 @@ pub enum Command {
     },
     Leave {
         handle: Option<String>,
+        subagent: bool,
     },
     Who {
         project: Option<String>,
@@ -191,7 +193,7 @@ fn flags(args: &[String]) -> Result<Vec<(String, String)>, String> {
         let Some(flag) = arg.strip_prefix("--") else {
             return Err(format!("unexpected argument {arg:?}"));
         };
-        if matches!(flag, "send" | "wait" | "all") {
+        if matches!(flag, "send" | "wait" | "all" | "subagent") {
             out.push((flag.to_string(), "true".to_string()));
             continue;
         }
@@ -331,6 +333,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         },
         "leave" => Command::Leave {
             handle: take(&mut pairs, "handle")?,
+            subagent: take(&mut pairs, "subagent")?.is_some(),
         },
         "topic" => Command::TopicCreate {
             name: name.unwrap_or_default(),
@@ -452,7 +455,20 @@ mod tests {
                 handle: Some("audio-1a2b".into())
             })
         );
-        assert_eq!(parse_str("leave"), Ok(Command::Leave { handle: None }));
+        assert_eq!(
+            parse_str("leave"),
+            Ok(Command::Leave {
+                handle: None,
+                subagent: false
+            })
+        );
+        assert_eq!(
+            parse_str("leave --subagent"),
+            Ok(Command::Leave {
+                handle: None,
+                subagent: true
+            })
+        );
         assert_eq!(
             parse_str("who --project p --role r"),
             Ok(Command::Who {
