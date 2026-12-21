@@ -31,7 +31,14 @@ of that directory, not `~/.claude/settings.json`, so it needs the hooks there to
 and `env` of `adapters/claude/settings.json` into `$CLAUDE_CONFIG_DIR/settings.json`. `chappe doctor`
 lists the other config directories it finds (`CLAUDE_CONFIG_DIR` and the `~/.claude*` directories
 that hold a `settings.json`, `.claude.json` or `projects`) and warns about each one without the
-hooks. The installer does not write hooks.
+hooks.
+
+`chappe install-hooks [--config-dir DIR]` adds the hooks to `DIR/settings.json`, or to each config
+directory found (`~/.claude`, `CLAUDE_CONFIG_DIR`, the `~/.claude*` ones). It only adds: a file that
+has the hooks is left alone, your other settings and hooks stay, and a changed file is first copied
+to `settings.json.bak` (`.bak.1`, ... if that exists). The `env` block is not copied; set
+`CHAPPE_PROJECT` and `CHAPPE_ROLES` yourself. The installer runs it only when asked:
+`CHAPPE_INSTALL_HOOKS=1` (and `CHAPPE_CONFIG_DIR=DIR` for one directory).
 
 What the hooks do:
 

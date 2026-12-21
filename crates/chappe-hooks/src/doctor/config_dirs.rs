@@ -6,7 +6,7 @@ use super::*;
 /// The Claude config directories besides `~/.claude`: the one `CLAUDE_CONFIG_DIR` names and the
 /// `~/.claude*` directories that look like one (they hold a `settings.json`, `.claude.json`
 /// or `projects`).
-pub(super) fn extra_dirs(env: &Env) -> Vec<PathBuf> {
+pub(crate) fn extra_dirs(env: &Env) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = env
         .get("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
