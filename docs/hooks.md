@@ -28,14 +28,17 @@ What the hooks do:
 
 | Hook | Runs | What it does |
 | --- | --- | --- |
-| `SessionStart` | `chappe hook claude SessionStart` | Registers the session and tells the agent its handle and who else works in the project, on which issue and branch, and which shared resources are held. |
+| `SessionStart` | `chappe hook claude SessionStart` | Registers the session and tells the agent its handle, the absolute path of the `chappe` binary, and who else works in the project, on which issue and branch, and which shared resources are held. |
 | `PostToolBatch` | `chappe hook claude PostToolBatch` | After a round of tool calls, hands the agent what is waiting for it (asks, answers, notices), at most every three seconds. |
 | `UserPromptSubmit` | `chappe hook claude UserPromptSubmit` | The same, when the user types. |
 | `Stop`, `SessionStart` | `chappe hook claude Wait` | The waiter of an idle session: wakes it within seconds when someone needs an answer. See [Waking idle sessions](waking.md). |
 
 A hook never gets in the agent's way: it exits with 0 and prints nothing when it has nothing to say
 (the waiter's exit 2 is how it wakes a session). Each command in the template sets its own `PATH`,
-because a session not started from a terminal has no `~/.local/bin`.
+because a session not started from a terminal has no `~/.local/bin`. The agent's own shell may also
+lack that directory: the `SessionStart` briefing gives the absolute path of the binary, the
+installer links it into `/usr/local/bin` when it can, and `chappe doctor` warns when the agent's
+`PATH` does not find it.
 
 There is no hook for the end of a session on purpose: a closed terminal is an idle session, not a
 finished one, and a request for it may wake it. A session ends with `chappe leave`, which the

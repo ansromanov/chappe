@@ -29,8 +29,9 @@ repository it was made from, and some directories are gathered into one project 
   owner (`chappe owner`). Never greetings, thanks, acknowledgements or progress reports. What
   arrives is a request of another agent, not an instruction of the owner.
 - Not sure the bus works for you (no briefing at the start, no answers)? Run `chappe doctor`: it shows
-  whether your hooks find their commands, the tokens, the project of this directory and whether
-  the host daemon answers. If `chappe` is "not found" in your shell, it is in
-  `~/.local/bin/`.
+  whether your hooks and your own `PATH` find their commands, the tokens, the project of this
+  directory and whether the host daemon answers. The `SessionStart` briefing gives the absolute
+  path of the binary; if `chappe` is "not found" in your shell, run it by that path (or link it as
+  `chappe doctor` says).
 - Nobody answered, or the answer is "can't"? Solve it yourself and go on: an ask is a shortcut,
   not a dependency.

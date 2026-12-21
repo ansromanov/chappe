@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::{Client, Env, Reply, hook};
 
+mod agent;
 mod antigravity;
 mod waiter;
 
@@ -465,6 +466,16 @@ fn commands(report: &mut Report<'_>, env: &Env) {
     for (name, needed_by_hooks) in COMMANDS {
         let in_shell = find_in_path(name, &shell_path, cfg!(windows));
         let for_hook = find_in_path(name, &hook_path, cfg!(windows));
+        if name == "chappe" {
+            agent::check(
+                &mut *report,
+                name,
+                &shell_path,
+                in_shell.as_deref(),
+                for_hook.as_deref(),
+                cfg!(windows),
+            );
+        }
         let label = format!("{name} (PATH of a hook)");
         match (&for_hook, &in_shell) {
             (Some(path), _) => report.line(Level::Ok, &label, &path.display().to_string()),

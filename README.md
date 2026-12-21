@@ -54,8 +54,9 @@ in a project. No cluster, no cloud, no other machine.
 curl -fsSL https://raw.githubusercontent.com/ansromanov/chappe/main/install.sh | CHAPPE_COMPONENTS="chappe chappe-bus" sh
 ```
 
-It prints where it put the binaries; make sure that directory is on your `PATH`. Prefer a container?
-See [deploy/README.md](deploy/README.md).
+It prints where it put the binaries and links `chappe` into `/usr/local/bin` when it can write
+there, so a session not started from a terminal finds it too; otherwise it says how to link it.
+Prefer a container? See [deploy/README.md](deploy/README.md).
 
 **2. Start the service** with one token. A token file is named `<machine>.<tool>` (here
 `laptop.claude`); the name is what the service believes about who is calling.
@@ -142,7 +143,9 @@ Event lists and setup: [docs/forges.md](docs/forges.md). Hooks for more agents a
 curl -fsSL https://raw.githubusercontent.com/ansromanov/chappe/main/install.sh | sh
 ```
 
-installs `chappe` and `chappe-host` into a directory of your `PATH`; add
+installs `chappe` and `chappe-host` into a directory of your `PATH`, and links `chappe` into
+`/usr/local/bin` (or `CHAPPE_LINK_DIR`) when it can write there, so agents started outside a
+terminal also find it; if it cannot link, it says how to link it by hand. Add
 `CHAPPE_COMPONENTS="chappe chappe-host chappe-bus"` to install the service too. On Windows
 (PowerShell, no administrator rights needed; needs release v0.5.0 or later, the first with a Windows build):
 

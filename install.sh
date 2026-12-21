@@ -15,6 +15,8 @@
 #   CHAPPE_VERSION       release tag to install (default: latest), e.g. v0.1.0
 #   CHAPPE_COMPONENTS    binaries to install, space separated (default: "chappe chappe-host")
 #   CHAPPE_INSTALL_DIR   directory to install into (default: auto-detected PATH dir)
+#   CHAPPE_LINK_DIR      directory on the default PATH to link chappe into
+#                        (default: /usr/local/bin; set empty to skip the link)
 #   CHAPPE_DOWNLOAD_BASE address to download from instead of GitHub (a mirror, a test)
 
 set -eu
@@ -144,6 +146,31 @@ for c in $COMPONENTS; do
   $as_root cp "${tmp}/${asset}/${c}" "${INSTALL_DIR}/${c}"
   info "${GREEN}Installed${RESET} ${BOLD}${INSTALL_DIR}/${c}${RESET}"
 done
+
+# --- link into a directory on the default PATH ---------------------------
+# An agent started outside a terminal has only the default PATH (without
+# ~/.local/bin), so link chappe into it when this user can write there.
+if [ -z "${CHAPPE_LINK_DIR+x}" ]; then
+  link_dir="/usr/local/bin"
+else
+  link_dir="${CHAPPE_LINK_DIR}"
+fi
+case " ${COMPONENTS} " in
+  *" chappe "*)
+    if [ -n "$link_dir" ] && [ "$INSTALL_DIR" != "$link_dir" ]; then
+      src="${INSTALL_DIR}/chappe"
+      if [ -d "$link_dir" ] && [ -w "$link_dir" ] && ln -sf "$src" "${link_dir}/chappe" 2>/dev/null; then
+        info "${GREEN}Linked${RESET} ${BOLD}${link_dir}/chappe${RESET} -> ${src} (on the default PATH)"
+      elif [ -d "$link_dir" ] && command -v sudo >/dev/null 2>&1 && sudo ln -sf "$src" "${link_dir}/chappe" 2>/dev/null; then
+        info "${GREEN}Linked${RESET} ${BOLD}${link_dir}/chappe${RESET} -> ${src} (on the default PATH)"
+      else
+        warn "could not link ${src} into ${link_dir}: an agent started outside a terminal may not find chappe on its PATH.
+    Link it by hand: ln -s \"${src}\" \"${link_dir}/chappe\"
+    or set CHAPPE_LINK_DIR to a writable directory on the default PATH"
+      fi
+    fi
+    ;;
+esac
 
 # --- PATH hint ------------------------------------------------------------
 case ":${PATH}:" in

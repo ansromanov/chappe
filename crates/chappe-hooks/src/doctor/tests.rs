@@ -187,6 +187,69 @@ fn the_doctor_says_that_a_hook_cannot_find_the_command_and_which_hook_can() {
     assert!(!text.contains("FAIL  hook in"), "{text}");
 }
 
+#[cfg(unix)]
+#[test]
+fn the_doctor_warns_when_the_agent_path_lacks_the_install_dir() {
+    let home = temp_dir("agent-path-home");
+    let bin = temp_dir("agent-path-bin");
+    let installed = executable(&bin, "chappe");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(
+        home.join(".claude/settings.json"),
+        format!(
+            r#"{{"hooks": {{"SessionStart": [{{"hooks": [{{"type": "command", "command": "PATH={}:$PATH chappe hook claude SessionStart"}}]}}]}}}}"#,
+            bin.display()
+        ),
+    )
+    .unwrap();
+    let env = |path: &str| Env {
+        vars: [
+            ("HOME".to_string(), home.display().to_string()),
+            ("PATH".into(), path.to_string()),
+            ("CHAPPE_DOCTOR_HOOK_PATH".into(), "/usr/bin:/bin".into()),
+            ("CHAPPE_TOKEN".into(), "x".repeat(40)),
+            ("CHAPPE_URL".into(), "http://127.0.0.1:1".into()),
+        ]
+        .into(),
+        cwd: Some(home.display().to_string()),
+    };
+    let doctor = |env: &Env| {
+        let mut out = Vec::new();
+        run(env, &mut out);
+        String::from_utf8(out).unwrap()
+    };
+
+    // The hooks find chappe through their own PATH, but the agent's shell does not.
+    let text = doctor(&env("/usr/local/bin:/usr/bin"));
+    assert!(text.contains("ok    chappe (PATH of a hook)"), "{text}");
+    assert!(text.contains("warn  chappe (PATH of an agent)"), "{text}");
+    assert!(
+        text.contains("not found with PATH=/usr/local/bin:/usr/bin"),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "ln -s {} /usr/local/bin/chappe",
+            installed.display()
+        )),
+        "{text}"
+    );
+
+    // With its directory on the agent's PATH there is nothing to warn about.
+    let text = doctor(&env(&bin.display().to_string()));
+    let line = text
+        .lines()
+        .find(|l| l.contains("chappe (PATH of an agent)"))
+        .unwrap_or_default();
+    assert!(
+        line.starts_with("ok") && line.contains(&installed.display().to_string()),
+        "{text}"
+    );
+    assert!(!text.contains("warn  chappe (PATH of an agent)"), "{text}");
+    std::fs::remove_dir_all(home).unwrap();
+    std::fs::remove_dir_all(bin).unwrap();
+}
+
 #[test]
 fn a_windows_path_is_split_on_semicolons_and_on_the_colons_git_bash_adds() {
     assert_eq!(
