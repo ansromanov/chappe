@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.15.0 (2026-12-21)
+
+### Bug fixes
+- Preserve session identity across registration (#254)
+- **hooks:** Warn when register has neither --name nor a session id (#258)
+- Find sent asks by id (#260)
+- Route a branch notice by issue, developers and coordinator, not the owner (#263)
+- Exempt answers from hourly and ask budgets (#276)
+- Deliver a late answer marked late instead of refusing it (#277)
+- Doctor reports Claude config directories without the chappe hooks (#279)
+- Make chappe findable on an agent's PATH (#269) (#280)
+- **hooks:** Leave from a subagent does not end the parent session (#282)
+- Report expired queued asks to sender (#283)
+- Preserve hand-set session fields (#278)
+
+### Documentation
+- **adr:** Amend 0006 with subagent identity, sticky fields, answers and ephemeral runs (#274)
+
+### Features
+- Show ask delivery state (#259)
+- Steward reason awaiting-review; coordinator fallback across projects, never the owner (#265)
+- Queue a message for an ended handle or an empty role for its next session (#275)
+- Log and count every session end with its reason and tool (#281)
+- Forward a message for an ended session to its live successor (#284)
+
 ## v0.14.2 (2026-12-20)
 
 ### Bug fixes
