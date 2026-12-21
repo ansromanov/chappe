@@ -155,6 +155,11 @@ pub const SERIES: &[Series] = &[
         &["outcome"],
     ),
     counter(
+        "chappe_session_ends_total",
+        "Sessions that ended, by reason (leave, steward_replace, steward_removed) and tool.",
+        &["reason", "tool"],
+    ),
+    counter(
         "chappe_collision_notes_total",
         "Collisions told to a pair of sessions (two notes each).",
         &[],

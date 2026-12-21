@@ -117,12 +117,27 @@ impl Store {
     /// Sets the tools that may register a steward. Steward sessions of a tool that
     /// is no longer listed end now.
     pub fn set_steward_tools(&mut self, tools: &[String], now: i64) -> Result<()> {
-        self.atomic(|tx| {
+        let ended = self.atomic(|tx| {
+            let mut ended = Vec::new();
             for tool in dropped_steward_tools(tx.live_steward_tools()?, tools) {
+                ended.extend(
+                    tx.live_sessions(
+                        crate::registry::Filter {
+                            include_stewards: true,
+                            ..Default::default()
+                        },
+                        now,
+                    )?
+                    .into_iter()
+                    .filter(|s| s.steward && s.left_at.is_none() && s.tool == tool),
+                );
                 tx.end_stewards_of_tool(&tool, now)?;
             }
-            Ok(())
+            Ok(ended)
         })?;
+        for session in &ended {
+            self.session_ended(session, "steward_removed");
+        }
         self.steward_tools = tools.to_vec();
         Ok(())
     }

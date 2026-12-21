@@ -350,6 +350,24 @@ pub(crate) fn sort_sessions(sessions: &mut [Session], now: i64) {
     });
 }
 
+/// Whether registering the steward `keep` of `agent` ends `s`: another live steward of the
+/// same machine and tool.
+fn replaces(s: &Session, agent: &Agent, keep: &str) -> bool {
+    s.steward
+        && s.left_at.is_none()
+        && s.machine == agent.machine
+        && s.tool == agent.tool
+        && s.handle != keep
+}
+
+/// The log line of a session end.
+fn end_line(s: &Session, reason: &str) -> String {
+    format!(
+        "chappe-bus: session ended: handle={} reason={reason} machine={} tool={} project={}",
+        s.handle, s.machine, s.tool, s.project
+    )
+}
+
 /// The session in `tx`, if it belongs to `agent`.
 pub(crate) fn owned_in(tx: &dyn Tx, agent: &Agent, handle: &str) -> StoreResult<Result<Session>> {
     Ok(check_owner(tx.session(handle)?, agent))
@@ -372,6 +390,7 @@ impl Store {
     pub fn register(&self, agent: &Agent, new: NewSession, now: i64) -> Result<Session> {
         let new = new.clean()?;
         let steward = steward_role(&new.roles, &agent.tool, self.is_steward_tool(&agent.tool))?;
+        let mut replaced = Vec::new();
         let session = self.atomic(|tx| {
             tx.purge_sessions(now - KEEP_GONE_SECS, now - GONE_AFTER_SECS)?;
             tx.ensure_project(&new.project)?;
@@ -390,6 +409,17 @@ impl Store {
                 }
             };
             if steward {
+                replaced = tx
+                    .live_sessions(
+                        Filter {
+                            include_stewards: true,
+                            ..Filter::default()
+                        },
+                        now,
+                    )?
+                    .into_iter()
+                    .filter(|s| replaces(s, agent, &handle))
+                    .collect();
                 tx.end_other_stewards(agent, &handle, now)?;
             }
             // What waited for a role this session holds (a steward's notice nobody was live
@@ -401,6 +431,9 @@ impl Store {
             }
             tx.session(&handle)
         })?;
+        for ended in &replaced {
+            self.session_ended(ended, "steward_replace");
+        }
         session.ok_or(SessionError::NotFound)
     }
 
@@ -492,13 +525,28 @@ impl Store {
 
     /// Ends the session. Leaving twice is not an error.
     pub fn leave(&self, agent: &Agent, handle: &str, now: i64) -> Result<()> {
-        self.atomically(|tx| {
-            if let Err(e) = owned_in(tx, agent, handle)? {
-                return Ok(Err(e));
-            }
+        let left = self.atomically(|tx| {
+            let session = match owned_in(tx, agent, handle)? {
+                Ok(s) => s,
+                Err(e) => return Ok(Err(e)),
+            };
             tx.end_session(handle, now)?;
-            Ok(Ok(()))
-        })
+            Ok(Ok(session))
+        })?;
+        if left.left_at.is_none() {
+            self.session_ended(&left, "leave");
+        }
+        Ok(())
+    }
+
+    /// Logs and counts the end of a session. The handle and the machine are in the log line
+    /// only: a label is never a handle (docs/adr/0003-observability.md).
+    pub(crate) fn session_ended(&self, session: &Session, reason: &str) {
+        eprintln!("{}", end_line(session, reason));
+        self.metrics().inc(
+            "chappe_session_ends_total",
+            &[("reason", reason), ("tool", &session.tool)],
+        );
     }
 
     /// The session, if it belongs to `agent` and has not ended.
