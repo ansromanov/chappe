@@ -251,6 +251,7 @@ fn ask_state_line(m: &Message, now: i64) -> String {
     };
     let (class, text) = match info.state(now) {
         AskState::Queued => ("wait", "waiting for delivery".to_string()),
+        AskState::Handed => ("wait", "handed to the session, not yet seen".to_string()),
         AskState::Delivered(secs) => ("sent", at("delivered at", secs)),
         AskState::Answered(secs) => ("ok", at("answered at", secs)),
         AskState::NotDelivered => ("bad", "not delivered, deadline passed".to_string()),

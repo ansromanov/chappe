@@ -84,6 +84,9 @@ pub(super) struct Row {
     pub(super) branch: Option<String>,
     pub(super) state: String,
     pub(super) last_seen_secs_ago: i64,
+    /// The host daemon of its machine stopped polling.
+    #[serde(default)]
+    pub(super) host_down: bool,
     /// What the session did last, when its hook reported it.
     #[serde(default)]
     pub(super) activity: Option<ActivityRow>,

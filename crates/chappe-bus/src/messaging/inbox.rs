@@ -198,5 +198,22 @@ pub(crate) fn closed_ask_note(id: i64, to: &str, reply_by: i64, delivered: bool)
     }
 }
 
+/// How often an ask is handed to a waiter's hook before it is given up as not seen: the
+/// first lapse hands it again (one more wake), the second reports it to the sender.
+pub(crate) const MAX_HANDS: i64 = 2;
+
+/// Whether a handover that lapsed unacknowledged is given up: an ask handed `hands`
+/// times already. Anything else returns to the queue, an answer is never dropped.
+pub(crate) fn gives_up_unseen(kind: Kind, hands: i64) -> bool {
+    kind == Kind::Ask && hands >= MAX_HANDS
+}
+
+/// The note to the sender of ask `id` that the session `to` never saw.
+pub(crate) fn unseen_ask_note(id: i64, to: &str) -> String {
+    format!(
+        "Request #{id} to {to} was handed to its session twice but not seen: the session may be stuck or its hooks not working. Write to another addressee."
+    )
+}
+
 #[cfg(test)]
 mod tests;

@@ -632,6 +632,16 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     ALTER TABLE sessions ADD COLUMN ephemeral BIGINT NOT NULL DEFAULT 0;
 ",
     },
+    Migration {
+        sqlite: "
+    -- How often the waiter handed the delivery to its hook: an ask handed twice and
+    -- never shown is given up and reported to its sender (#287).
+    ALTER TABLE deliveries ADD COLUMN hands INTEGER NOT NULL DEFAULT 0;
+",
+        postgres: "
+    ALTER TABLE deliveries ADD COLUMN hands BIGINT NOT NULL DEFAULT 0;
+",
+    },
 ];
 
 /// The index of the first step whose PostgreSQL side is not [`BEFORE_POSTGRES`].

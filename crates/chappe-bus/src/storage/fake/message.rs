@@ -3,7 +3,10 @@
 use super::{Fake, FakeNote, FakeTopic, FakeTx, State};
 use crate::chat::{AskInfo, Message, TopicInfo};
 use crate::message::{GENERAL, Kind, OWNER};
-use crate::messaging::{CLOSE_ASKS_WITHIN, HAND_LEASE, QUEUE_TTL, ThreadState, closed_ask_note};
+use crate::messaging::{
+    CLOSE_ASKS_WITHIN, HAND_LEASE, QUEUE_TTL, ThreadState, closed_ask_note, gives_up_unseen,
+    unseen_ask_note,
+};
 use crate::storage::{
     AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord, QueuedMessage,
     Rejection, SentCounts, StewardFacts, StewardNotice, TopicFacts,
@@ -43,6 +46,8 @@ pub struct FakeDelivery {
     /// `queued`, `handed`, `delivered` or `expired`.
     pub state: &'static str,
     pub handed_at: Option<i64>,
+    /// How often it was handed to a waiter's hook.
+    pub hands: i64,
     pub delivered_at: Option<i64>,
 }
 
@@ -140,7 +145,10 @@ fn move_deliveries(
             if d.message_id == *id && d.handle == handle && from.is_none_or(|f| d.state == f) {
                 d.state = to;
                 match to {
-                    "handed" => d.handed_at = Some(now),
+                    "handed" => {
+                        d.handed_at = Some(now);
+                        d.hands += 1;
+                    }
                     _ => d.delivered_at = Some(now),
                 }
                 moved += 1;
@@ -225,11 +233,32 @@ fn too_late(st: &State, d: &FakeDelivery, now: i64) -> bool {
 /// messages out. Says how many deliveries changed.
 fn expire(st: &mut State, which: impl Fn(&str) -> bool, now: i64) -> usize {
     let mut changed = 0;
-    for d in st.deliveries.iter_mut().filter(|d| which(&d.handle)) {
-        if d.state == "handed" && d.handed_at.is_some_and(|h| h <= now - HAND_LEASE) {
-            d.state = "queued";
-            d.handed_at = None;
-            changed += 1;
+    for i in 0..st.deliveries.len() {
+        let d = &st.deliveries[i];
+        if !(which(&d.handle)
+            && d.state == "handed"
+            && d.handed_at.is_some_and(|h| h <= now - HAND_LEASE))
+        {
+            continue;
+        }
+        let (id, hands) = (d.message_id, d.hands);
+        let ask = st
+            .messages
+            .get(&id)
+            .filter(|m| gives_up_unseen(m.kind, hands));
+        let note = ask.map(|m| {
+            let to = m.to_handle.clone().or(m.target.clone());
+            (
+                m.sender.clone(),
+                unseen_ask_note(id, &to.unwrap_or_else(|| d.handle.clone())),
+            )
+        });
+        let d = &mut st.deliveries[i];
+        d.state = if note.is_some() { "expired" } else { "queued" };
+        d.handed_at = None;
+        changed += 1;
+        if let Some((sender, text)) = note {
+            add_note(st, &sender, text);
         }
     }
     let late: Vec<usize> = (0..st.deliveries.len())
@@ -435,6 +464,7 @@ macro_rules! message_over_state {
                                 handle: handle.clone(),
                                 state: "queued",
                                 handed_at: None,
+                                hands: 0,
                                 delivered_at: None,
                             });
                         }
@@ -470,6 +500,7 @@ macro_rules! message_over_state {
                             handle: handle.to_string(),
                             state: "queued",
                             handed_at: None,
+                            hands: 0,
                             delivered_at: None,
                         });
                     }
@@ -687,6 +718,7 @@ impl Fake {
                 handle: handle.to_string(),
                 state: "queued",
                 handed_at: None,
+                hands: 0,
                 delivered_at: None,
             })
         });

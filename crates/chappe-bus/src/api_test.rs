@@ -1879,3 +1879,28 @@ async fn who_lists_the_dormant_claim_of_a_branch_with_its_state() {
     let (_, _, out) = call(&app, get()).await;
     assert_eq!(out, "[]");
 }
+
+#[tokio::test]
+async fn who_marks_a_session_whose_host_daemon_went_silent() {
+    let (app, state) = app();
+    register(&app, TOKEN_MAC, r#"{"roles":["kernel"],"project":"demo"}"#).await;
+    let who = |app: &Router| {
+        let app = app.clone();
+        async move {
+            let (_, _, out) = call(
+                &app,
+                api("GET", "/v1/sessions?project=demo", Some(TOKEN), None),
+            )
+            .await;
+            out
+        }
+    };
+    let out = who(&app).await;
+    assert!(!out.contains("host_down"), "no daemon ever polled: {out}");
+    state.store.host_is_up("mac", crate::store::now() - 3600);
+    let out = who(&app).await;
+    assert!(out.contains(r#""host_down":true"#), "{out}");
+    state.store.host_is_up("mac", crate::store::now());
+    let out = who(&app).await;
+    assert!(!out.contains("host_down"), "{out}");
+}

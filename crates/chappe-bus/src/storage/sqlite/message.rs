@@ -7,7 +7,10 @@ use rusqlite::{Connection, OptionalExtension, Row, ToSql, params};
 use super::OnConn;
 use crate::chat::{AskInfo, Message, TopicInfo};
 use crate::message::{GENERAL, Kind};
-use crate::messaging::{CLOSE_ASKS_WITHIN, HAND_LEASE, QUEUE_TTL, ThreadState, closed_ask_note};
+use crate::messaging::{
+    CLOSE_ASKS_WITHIN, HAND_LEASE, QUEUE_TTL, ThreadState, closed_ask_note, gives_up_unseen,
+    unseen_ask_note,
+};
 use crate::storage::{
     AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord, QueuedMessage,
     Rejection, SentCounts, StewardFacts, StewardNotice, TopicFacts,
@@ -371,7 +374,7 @@ fn mark_delivered(conn: &Connection, handle: &str, ids: &[i64], now: i64) -> rus
 fn hand_over(conn: &Connection, handle: &str, ids: &[i64], now: i64) -> rusqlite::Result<()> {
     for id in ids {
         conn.execute(
-            "UPDATE deliveries SET state = 'handed', handed_at = ?3 WHERE message_id = ?1 AND handle = ?2",
+            "UPDATE deliveries SET state = 'handed', handed_at = ?3, hands = hands + 1 WHERE message_id = ?1 AND handle = ?2",
             params![id, handle, now],
         )?;
     }
@@ -403,15 +406,48 @@ fn last_delivered(conn: &Connection, handle: &str) -> rusqlite::Result<Option<i6
     )
 }
 
+/// A handover the hook never acknowledged was lost with it: back to the queue, unless it is
+/// an ask handed twice already ([`gives_up_unseen`]): that one is given up and its sender
+/// told. Says how many deliveries changed; `only` limits it to one session's.
+fn lapse_handed(conn: &Connection, only: Option<&str>, now: i64) -> rusqlite::Result<usize> {
+    let mut stmt = conn.prepare(
+        "SELECT d.message_id, d.handle, d.hands, m.kind, m.sender, COALESCE(m.to_handle, m.target, d.handle)
+         FROM deliveries d JOIN messages m ON m.id = d.message_id
+         WHERE d.state = 'handed' AND d.handed_at <= ?1 AND (?2 IS NULL OR d.handle = ?2)",
+    )?;
+    let lapsed = stmt
+        .query_map(params![now - HAND_LEASE, only], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, handle, hands, kind, sender, to) in &lapsed {
+        let unseen = Kind::ALL
+            .into_iter()
+            .find(|k| k.stored() == kind)
+            .is_some_and(|k| gives_up_unseen(k, *hands));
+        let state = if unseen { "expired" } else { "queued" };
+        conn.execute(
+            "UPDATE deliveries SET state = ?3, handed_at = NULL WHERE message_id = ?1 AND handle = ?2",
+            params![id, handle, state],
+        )?;
+        if unseen {
+            leave_note(conn, sender, &unseen_ask_note(*id, to), now)?;
+        }
+    }
+    Ok(lapsed.len())
+}
+
 /// Drops what nobody read in time: an ask the sender stopped waiting for, and
 /// anything older than a day.
 fn expire_queue(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<()> {
-    // A handover the hook never acknowledged was lost with it: back to the queue.
-    conn.execute(
-        "UPDATE deliveries SET state = 'queued', handed_at = NULL
-         WHERE handle = ?1 AND state = 'handed' AND handed_at <= ?2",
-        params![handle, now - HAND_LEASE],
-    )?;
+    lapse_handed(conn, Some(handle), now)?;
     conn.execute(
         "UPDATE deliveries SET state = 'expired'
          WHERE handle = ?1 AND state = 'queued' AND message_id IN (
@@ -422,11 +458,7 @@ fn expire_queue(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<(
 }
 
 fn sweep_queue(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
-    let back = conn.execute(
-        "UPDATE deliveries SET state = 'queued', handed_at = NULL
-         WHERE state = 'handed' AND handed_at <= ?1",
-        [now - HAND_LEASE],
-    )?;
+    let back = lapse_handed(conn, None, now)?;
     let expired = conn.execute(
         "UPDATE deliveries SET state = 'expired'
          WHERE state = 'queued' AND message_id IN (

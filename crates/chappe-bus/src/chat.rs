@@ -110,6 +110,8 @@ pub struct AskInfo {
 pub enum AskState {
     /// Waiting for the receiver to read its inbox.
     Queued,
+    /// Handed to the waiter's hook, not yet shown to the model.
+    Handed,
     Delivered(i64),
     Answered(i64),
     /// The time ran out before it was delivered.
@@ -128,6 +130,7 @@ impl AskInfo {
             (Some("delivered"), Some(_)) if late => AskState::Expired,
             (Some("delivered"), Some(at)) => AskState::Delivered(at),
             (Some("expired"), _) => AskState::NotDelivered,
+            (Some("handed"), _) if !late => AskState::Handed,
             _ if late => AskState::NotDelivered,
             _ => AskState::Queued,
         }
@@ -340,6 +343,18 @@ mod tests {
             kind: Kind::Announce,
             text,
         })
+    }
+
+    #[test]
+    fn an_ask_handed_to_a_hook_is_not_yet_seen() {
+        let ask = |delivery: &str| AskInfo {
+            delivery: Some(delivery.into()),
+            delivered_at: None,
+            answered_at: None,
+            reply_by: Some(T0 + 60),
+        };
+        assert_eq!(ask("handed").state(T0), AskState::Handed);
+        assert_eq!(ask("handed").state(T0 + 61), AskState::NotDelivered);
     }
 
     #[test]

@@ -15,7 +15,10 @@ use postgres::{Client, Row};
 use super::{OnClient, on_both};
 use crate::chat::{AskInfo, Message, TopicInfo};
 use crate::message::{GENERAL, Kind};
-use crate::messaging::{CLOSE_ASKS_WITHIN, HAND_LEASE, QUEUE_TTL, ThreadState, closed_ask_note};
+use crate::messaging::{
+    CLOSE_ASKS_WITHIN, HAND_LEASE, QUEUE_TTL, ThreadState, closed_ask_note, gives_up_unseen,
+    unseen_ask_note,
+};
 use crate::storage::{
     AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord, QueuedMessage,
     Rejection, SentCounts, StewardFacts, StewardNotice, TopicFacts,
@@ -438,7 +441,7 @@ fn mark_delivered(c: &mut Client, handle: &str, ids: &[i64], now: i64) -> Result
 fn hand_over(c: &mut Client, handle: &str, ids: &[i64], now: i64) -> Result<()> {
     for id in ids {
         c.execute(
-            "UPDATE deliveries SET state = 'handed', handed_at = $3 WHERE message_id = $1 AND handle = $2",
+            "UPDATE deliveries SET state = 'handed', handed_at = $3, hands = hands + 1 WHERE message_id = $1 AND handle = $2",
             &[id, &handle, &now],
         )?;
     }
@@ -465,15 +468,40 @@ fn last_delivered(c: &mut Client, handle: &str) -> Result<Option<i64>> {
     Ok(r.try_get(0)?)
 }
 
+/// A handover the hook never acknowledged was lost with it: back to the queue, unless it is
+/// an ask handed twice already ([`gives_up_unseen`]): that one is given up and its sender
+/// told. Says how many deliveries changed; `only` limits it to one session's.
+fn lapse_handed(c: &mut Client, only: Option<&str>, now: i64) -> Result<usize> {
+    let lapsed = c.query(
+        "SELECT d.message_id, d.handle, d.hands, m.kind, m.sender, COALESCE(m.to_handle, m.target, d.handle)
+         FROM deliveries d JOIN messages m ON m.id = d.message_id
+         WHERE d.state = 'handed' AND d.handed_at <= $1 AND ($2::TEXT IS NULL OR d.handle = $2)",
+        &[&(now - HAND_LEASE), &only],
+    )?;
+    for r in &lapsed {
+        let (id, handle, hands): (i64, String, i64) = (r.try_get(0)?, r.try_get(1)?, r.try_get(2)?);
+        let (kind, sender, to): (String, String, String) =
+            (r.try_get(3)?, r.try_get(4)?, r.try_get(5)?);
+        let unseen = Kind::ALL
+            .into_iter()
+            .find(|k| k.stored() == kind)
+            .is_some_and(|k| gives_up_unseen(k, hands));
+        let state = if unseen { "expired" } else { "queued" };
+        c.execute(
+            "UPDATE deliveries SET state = $3, handed_at = NULL WHERE message_id = $1 AND handle = $2",
+            &[&id, &handle, &state],
+        )?;
+        if unseen {
+            leave_note(c, &sender, &unseen_ask_note(id, &to), now)?;
+        }
+    }
+    Ok(lapsed.len())
+}
+
 /// Drops what nobody read in time: an ask the sender stopped waiting for, and
 /// anything older than a day.
 fn expire_queue(c: &mut Client, handle: &str, now: i64) -> Result<()> {
-    // A handover the hook never acknowledged was lost with it: back to the queue.
-    c.execute(
-        "UPDATE deliveries SET state = 'queued', handed_at = NULL
-         WHERE handle = $1 AND state = 'handed' AND handed_at <= $2",
-        &[&handle, &(now - HAND_LEASE)],
-    )?;
+    lapse_handed(c, Some(handle), now)?;
     c.execute(
         "UPDATE deliveries SET state = 'expired'
          WHERE handle = $1 AND state = 'queued' AND message_id IN (
@@ -484,18 +512,14 @@ fn expire_queue(c: &mut Client, handle: &str, now: i64) -> Result<()> {
 }
 
 fn sweep_queue(c: &mut Client, now: i64) -> Result<usize> {
-    let back = c.execute(
-        "UPDATE deliveries SET state = 'queued', handed_at = NULL
-         WHERE state = 'handed' AND handed_at <= $1",
-        &[&(now - HAND_LEASE)],
-    )?;
+    let back = lapse_handed(c, None, now)?;
     let expired = c.execute(
         "UPDATE deliveries SET state = 'expired'
          WHERE state = 'queued' AND message_id IN (
              SELECT id FROM messages WHERE (reply_by IS NOT NULL AND reply_by < $1) OR created_at < $2)",
         &[&now, &(now - QUEUE_TTL)],
     )?;
-    Ok((back + expired) as usize)
+    Ok(back + expired as usize)
 }
 
 /// Asks of `handle` whose time ran out without an answer are closed, once, and

@@ -105,6 +105,7 @@ fn sent_ask_view(message: &Message, now: i64) -> Option<SentAskView> {
     }
     let (state, at) = match ask.state(now) {
         AskState::Queued => ("queued", None),
+        AskState::Handed => ("handed", None),
         AskState::Delivered(at) => ("delivered", Some(at)),
         AskState::Answered(at) => ("answered", Some(at)),
         AskState::NotDelivered if ask.delivery.as_deref() == Some("expired") => ("expired", None),
