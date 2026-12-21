@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.16.0 (2026-12-21)
+
+### Bug fixes
+- **hooks:** Use an OS-correct absolute path in the binary hint test (#289)
+- An answer wakes the idle asker, with or without --wait (#290)
+- An answer for an asker that ended goes to its successor (#291)
+- Tell handed from seen, hand an unseen ask again once, and report a silent host (#293)
+
+### Features
+- Headless runs register as ephemeral sessions that drop out after a TTL (#292)
+
 ## v0.15.0 (2026-12-21)
 
 ### Bug fixes
