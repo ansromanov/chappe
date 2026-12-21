@@ -107,7 +107,7 @@ pub(crate) fn decide_wake_in(
         open_wake: tx.open_wake(handle)?.is_some(),
         wakes_lately: tx.wakes_since(handle, now - WAKES_WINDOW)?,
         max_wakes: max_wakes_per_hour(),
-        answer_waiting: answer || answer_waiting(&tx.queued(handle)?, now),
+        answer_waiting: answer,
         // A session that ended is woken only as a dormant claim, once since it ended.
         claim_woken: receiver.ended(now) && tx.wakes_since(handle, ended_at_of(receiver))? > 0,
     };
@@ -130,7 +130,8 @@ fn request_missed_wakes(tx: &dyn Tx, machine: &str, now: i64) -> crate::store::R
     let queued = tx.queued_on(machine)?;
     for handle in missed_wakes(&queued, now) {
         if let Some(session) = tx.session(handle)? {
-            decide_wake_in(tx, &session, now, false, false)?;
+            let answer = answer_waiting(&tx.queued(handle)?, now);
+            decide_wake_in(tx, &session, now, false, answer)?;
         }
     }
     Ok(())
