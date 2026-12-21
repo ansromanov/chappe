@@ -154,6 +154,9 @@ pub(super) struct RouteFacts {
     /// The same, when the project has none: the live coordinators of any project (a
     /// coordinator is registered under one project but serves them all).
     pub(super) any_coordinators: Vec<Session>,
+    /// For a handle address that has ended: the live sessions of its project, to find the one
+    /// that took its place ([`successor`]).
+    pub(super) successors: Vec<Session>,
     /// The session of a handle address, or the asker of the ask an answer is for.
     pub(super) session: Option<Session>,
     /// The ask an answer is for.
@@ -272,7 +275,16 @@ pub(super) fn route_facts(
             };
             facts.sessions = live(tx, filter, now)?;
         }
-        Address::Handle(handle) => facts.session = tx.session(handle)?,
+        Address::Handle(handle) => {
+            facts.session = tx.session(handle)?;
+            if let Some(ended) = facts.session.as_ref().filter(|s| s.ended(now)) {
+                let filter = Filter {
+                    project: Some(&ended.project),
+                    ..Filter::default()
+                };
+                facts.successors = live(tx, filter, now)?;
+            }
+        }
         Address::Answer(id) => {
             facts.ask = tx.ask_record(id)?;
             if let Some(ask) = &facts.ask {
@@ -455,6 +467,18 @@ pub(super) fn decide_route(
             ))),
             // Its successor is the next session of its first specific role (not the generic
             // "dev") in the sender's project; with only "dev", any developer of it.
+            Some(s)
+                if s.ended(now)
+                    && s.project == me.project
+                    && successor(s, &me.handle, &facts.successors).is_some() =>
+            {
+                let next =
+                    successor(s, &me.handle, &facts.successors).expect("checked in the guard");
+                Ok(Route {
+                    note: Some(format!("{to} has ended; forwarded to {}", next.handle)),
+                    ..to_sessions(next.handle.clone(), vec![next.clone()])
+                })
+            }
             Some(s) if s.ended(now) && s.project == me.project && !s.roles.is_empty() => {
                 let role = s.roles.iter().find(|r| *r != "dev").unwrap_or(&s.roles[0]);
                 Ok(queued_for_role(me, f, role))
@@ -466,6 +490,34 @@ pub(super) fn decide_route(
         },
         Address::Answer(id) => answer_route(me, id, facts, now),
     }
+}
+
+/// The live session that took the place of `ended`: the one with its session id, else the one
+/// with its name and a role of it (the same project is the caller's to ensure); the latest
+/// signal first. A session without either has no identity to follow.
+pub(super) fn successor<'a>(
+    ended: &Session,
+    sender: &str,
+    live: &'a [Session],
+) -> Option<&'a Session> {
+    let same = |s: &&Session| {
+        s.handle != ended.handle
+            && s.handle != sender
+            && !s.steward
+            && match (&ended.session_id, &ended.name) {
+                (Some(id), _) if s.session_id.is_some() => s.session_id.as_ref() == Some(id),
+                (_, Some(name)) => {
+                    s.name.as_ref() == Some(name) && s.roles.iter().any(|r| ended.roles.contains(r))
+                }
+                _ => false,
+            }
+    };
+    live.iter().filter(same).max_by_key(|s| {
+        (
+            s.session_id == ended.session_id && s.session_id.is_some(),
+            s.last_seen,
+        )
+    })
 }
 
 /// A message nobody can take now: kept for the next session that registers with `role` in the

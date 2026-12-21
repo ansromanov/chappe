@@ -632,6 +632,120 @@ mod decide {
         );
     }
 
+    fn ended_with(session_id: Option<&str>, name: Option<&str>) -> Session {
+        Session {
+            left_at: Some(T0),
+            session_id: session_id.map(Into::into),
+            name: name.map(Into::into),
+            ..session("audio-old", "demo", T0)
+        }
+    }
+
+    fn forwarded(ended: Session, successors: Vec<Session>) -> RouteFacts {
+        RouteFacts {
+            session: Some(ended),
+            successors,
+            ..facts(vec![])
+        }
+    }
+
+    #[test]
+    fn a_message_to_an_ended_session_goes_to_its_live_successor() {
+        let f = fields(Kind::Notice, Some("audio-old"));
+        let new = Session {
+            session_id: Some("sid-1".into()),
+            ..session("audio-new", "demo", T0 + 5)
+        };
+        let with = forwarded(ended_with(Some("sid-1"), None), vec![new]);
+        let r = decide_route(Kind::Notice, &me(), &f, &with, T0 + 6).unwrap();
+        assert_eq!(
+            (r.to_handle.as_deref(), r.branch_route, r.target.as_str()),
+            (Some("audio-new"), None, "audio-new")
+        );
+        assert!(r.note.unwrap().contains("audio-old"));
+    }
+
+    #[test]
+    fn a_message_to_an_ended_session_of_another_project_is_not_forwarded() {
+        let f = fields(Kind::Notice, Some("audio-old"));
+        let ended = Session {
+            project: "other".into(),
+            ..ended_with(Some("sid-1"), None)
+        };
+        let new = Session {
+            session_id: Some("sid-1".into()),
+            ..session("audio-new", "other", T0 + 5)
+        };
+        let with = forwarded(ended, vec![new]);
+        let r = decide_route(Kind::Notice, &me(), &f, &with, T0 + 6);
+        assert!(matches!(r, Err(SendError::Unavailable(_))));
+    }
+
+    #[test]
+    fn the_sender_is_never_its_own_successor() {
+        let f = fields(Kind::Notice, Some("audio-old"));
+        let own = Session {
+            session_id: Some("sid-1".into()),
+            ..me()
+        };
+        let with = forwarded(ended_with(Some("sid-1"), None), vec![own]);
+        let r = decide_route(Kind::Notice, &me(), &f, &with, T0 + 6).unwrap();
+        assert_ne!(r.to_handle.as_deref(), Some("audio-1"));
+        assert!(r.receivers.is_empty());
+    }
+
+    #[test]
+    fn the_successor_is_found_by_session_id_else_by_role_and_name() {
+        let live = |id: Option<&str>, name: Option<&str>, handle: &str, seen: i64| Session {
+            session_id: id.map(Into::into),
+            name: name.map(Into::into),
+            ..session(handle, "demo", seen)
+        };
+        let pick = |ended: Session, live: Vec<Session>| {
+            successor(&ended, "audio-1", &live).map(|s| s.handle.clone())
+        };
+        // The session id wins over a newer session of the same name.
+        let both = vec![
+            live(None, Some("music"), "by-name", T0 + 9),
+            live(Some("sid"), None, "by-id", T0 + 1),
+        ];
+        assert_eq!(
+            pick(ended_with(Some("sid"), Some("music")), both),
+            Some("by-id".into())
+        );
+        // Without a session id: same name and a shared role, the latest signal first.
+        let named = vec![
+            live(None, Some("music"), "old", T0 + 1),
+            live(None, Some("music"), "new", T0 + 3),
+            live(None, Some("other"), "else", T0 + 9),
+        ];
+        assert_eq!(
+            pick(ended_with(None, Some("music")), named),
+            Some("new".into())
+        );
+        // No identity at all: no successor, however alike the role.
+        assert_eq!(
+            pick(ended_with(None, None), vec![live(None, None, "x", T0)]),
+            None
+        );
+        // A different session id is another session.
+        assert_eq!(
+            pick(
+                ended_with(Some("a"), None),
+                vec![live(Some("b"), None, "x", T0)]
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn without_a_successor_the_ended_session_still_waits_in_the_role_queue() {
+        let f = fields(Kind::Notice, Some("audio-old"));
+        let with = forwarded(ended_with(Some("sid-1"), None), vec![]);
+        let r = decide_route(Kind::Notice, &me(), &f, &with, T0 + 6).unwrap();
+        assert_eq!(r.branch_route, Some(crate::messaging::BranchRoute::Queued));
+    }
+
     #[test]
     fn an_ended_session_is_queued_for_its_specific_role_whatever_the_order() {
         let target = |roles: &[&str]| {
