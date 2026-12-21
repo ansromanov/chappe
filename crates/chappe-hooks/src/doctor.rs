@@ -18,7 +18,7 @@ use crate::{Client, Env, Reply, hook};
 
 mod agent;
 mod antigravity;
-mod config_dirs;
+pub(crate) mod config_dirs;
 mod waiter;
 
 /// The commands of the bus that a session or a machine needs; only the first is
@@ -257,7 +257,7 @@ fn is_chappe_hook_of(command: &str, tool: &str) -> bool {
 
 /// The commands of the hooks of Claude Code that run `chappe hook claude`, in the
 /// settings text of one file.
-fn hook_commands_in(settings: &str) -> Vec<String> {
+pub(crate) fn hook_commands_in(settings: &str) -> Vec<String> {
     let Ok(json) = serde_json::from_str::<Value>(settings) else {
         return vec![];
     };

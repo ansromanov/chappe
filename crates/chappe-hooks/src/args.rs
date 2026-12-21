@@ -30,6 +30,10 @@ usage: chappe <command> [flags]
   doctor
       Why this session or machine is not on the bus: the commands as a hook sees
       them, the tokens, the project of this directory, the host daemon. Prints no token.
+  install-hooks [--config-dir DIR]
+      Adds the chappe hooks of Claude Code to the settings.json of DIR, or of every Claude
+      config directory found (~/.claude, CLAUDE_CONFIG_DIR, ~/.claude*). Only adds: a file that
+      has the hooks is left alone, and a changed one is copied to settings.json.bak first.
 
 Messages, only for a real need. Each is built from fields; there is no free text,
 and no way to greet, thank, acknowledge or report progress. Add --handle HANDLE
@@ -191,6 +195,9 @@ pub enum Command {
         all: bool,
     },
     Doctor,
+    InstallHooks {
+        config_dir: Option<String>,
+    },
     Help,
 }
 
@@ -361,6 +368,9 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             all: take(&mut pairs, "all")?.is_some(),
         },
         "doctor" => Command::Doctor,
+        "install-hooks" => Command::InstallHooks {
+            config_dir: take(&mut pairs, "config-dir")?,
+        },
         "who" => Command::Who {
             project: take(&mut pairs, "project")?,
             role: take(&mut pairs, "role")?,
@@ -406,6 +416,20 @@ mod tests {
                 .map(str::to_string)
                 .collect::<Vec<_>>(),
         )
+    }
+
+    #[test]
+    fn install_hooks_takes_an_optional_config_dir() {
+        assert_eq!(
+            parse_str("install-hooks"),
+            Ok(Command::InstallHooks { config_dir: None })
+        );
+        assert_eq!(
+            parse_str("install-hooks --config-dir /x/y"),
+            Ok(Command::InstallHooks {
+                config_dir: Some("/x/y".into())
+            })
+        );
     }
 
     #[test]

@@ -88,4 +88,12 @@ if ($env:CHAPPE_HOST_TASK -eq '1' -and ($Components -contains 'chappe-host')) {
     Info 'Registered the scheduled task "chappe-host" (starts at logon; start it now with: Start-ScheduledTask chappe-host)'
 }
 
+if ($env:CHAPPE_INSTALL_HOOKS -eq '1' -and ($Components -contains 'chappe')) {
+    Info 'Installing the Claude Code hooks'
+    $hookArgs = @('install-hooks')
+    if ($env:CHAPPE_CONFIG_DIR) { $hookArgs += @('--config-dir', $env:CHAPPE_CONFIG_DIR) }
+    & (Join-Path $InstallDir 'chappe.exe') @hookArgs
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'could not install the hooks; see docs/hooks.md' }
+}
+
 Info 'Set CHAPPE_URL and a token (%APPDATA%\chappe\token), then run: chappe doctor'

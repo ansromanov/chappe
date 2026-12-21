@@ -17,6 +17,10 @@
 #   CHAPPE_INSTALL_DIR   directory to install into (default: auto-detected PATH dir)
 #   CHAPPE_LINK_DIR      directory on the default PATH to link chappe into
 #                        (default: /usr/local/bin; set empty to skip the link)
+#   CHAPPE_INSTALL_HOOKS set to 1 to also add the Claude Code hooks to the settings.json of each
+#                        Claude config directory found (~/.claude, ~/.claude*); existing
+#                        settings stay and a changed file is copied to settings.json.bak
+#   CHAPPE_CONFIG_DIR    with CHAPPE_INSTALL_HOOKS=1, install into this directory only
 #   CHAPPE_DOWNLOAD_BASE address to download from instead of GitHub (a mirror, a test)
 
 set -eu
@@ -168,6 +172,17 @@ case " ${COMPONENTS} " in
     Link it by hand: ln -s \"${src}\" \"${link_dir}/chappe\"
     or set CHAPPE_LINK_DIR to a writable directory on the default PATH"
       fi
+    fi
+    ;;
+esac
+
+# --- Claude Code hooks (opt-in) -------------------------------------------
+case " ${COMPONENTS} " in
+  *" chappe "*)
+    if [ "${CHAPPE_INSTALL_HOOKS:-}" = "1" ]; then
+      info "Installing the Claude Code hooks"
+      "${INSTALL_DIR}/chappe" install-hooks ${CHAPPE_CONFIG_DIR:+--config-dir "$CHAPPE_CONFIG_DIR"} \
+        || warn "could not install the hooks; see docs/hooks.md"
     fi
     ;;
 esac

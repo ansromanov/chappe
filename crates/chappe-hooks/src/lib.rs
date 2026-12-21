@@ -21,6 +21,7 @@ mod activity;
 mod client;
 mod headless;
 mod http;
+mod install_hooks;
 mod project;
 mod report;
 mod workdir;
@@ -489,6 +490,9 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
     if command == Command::Doctor {
         return doctor::run(env, out);
     }
+    if let Command::InstallHooks { config_dir } = &command {
+        return install_hooks::run(config_dir.as_deref(), env, out);
+    }
     if let Command::Run(r) = &command {
         return wrap::run(r, env, err);
     }
@@ -612,7 +616,9 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
             }),
             _ => Err("reply needs --thread NUMBER and --text TEXT".to_string()),
         },
-        Command::Help | Command::Doctor | Command::Run(_) => unreachable!("handled above"),
+        Command::Help | Command::Doctor | Command::InstallHooks { .. } | Command::Run(_) => {
+            unreachable!("handled above")
+        }
     };
     let reply = match reply {
         Ok(r) => r,
