@@ -1110,7 +1110,51 @@ mod decide {
         assert_eq!(handles(&late), vec!["kernel-1"]);
         assert!(late.note.unwrap().starts_with("Late:"));
         assert_eq!(r.note, None);
-        assert!(refused(ask, None).contains("the asker's session has ended"));
+        assert!(refused(ask.clone(), None).contains("the asker's session has ended"));
+        // An asker that ended without a successor: refused as before.
+        let ended = Session {
+            left_at: Some(T0 - 1),
+            session_id: Some("sid-k".into()),
+            ..session("kernel-1", "core", T0 - 2)
+        };
+        assert!(
+            refused(ask.clone(), Some(ended.clone())).contains("the asker's session has ended")
+        );
+        // With a successor (the same session id, a new handle): the answer goes to it.
+        let next = Session {
+            session_id: Some("sid-k".into()),
+            ..session("kernel-2", "core", T0)
+        };
+        let forwarded = RouteFacts {
+            successors: vec![next],
+            ..with(ask, Some(ended))
+        };
+        let r = decide_route(Kind::Answer, &me(), &f, &forwarded, T0).unwrap();
+        assert_eq!(
+            (
+                r.answers,
+                r.target.as_str(),
+                r.to_handle.as_deref(),
+                handles(&r)
+            ),
+            (Some(7), "kernel-2", Some("kernel-2"), vec!["kernel-2"])
+        );
+        assert!(
+            r.note
+                .unwrap()
+                .contains("kernel-1 has ended; forwarded to kernel-2")
+        );
+        // Late and forwarded: the late line stays the last line.
+        let late_fwd = RouteFacts {
+            ask: Some(AskRecord {
+                reply_by: Some(T0 - 1),
+                ..forwarded.ask.clone().unwrap()
+            }),
+            ..forwarded.clone()
+        };
+        let r = decide_route(Kind::Answer, &me(), &f, &late_fwd, T0).unwrap();
+        let note = r.note.unwrap();
+        assert!(note.lines().last().unwrap().starts_with("Late:"), "{note}");
     }
 
     fn query<'a>(_kind: Kind, r: &'a Route) -> BudgetQuery<'a> {
