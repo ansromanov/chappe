@@ -413,7 +413,7 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
     // only collect the message in a queue nobody reads: the owner gets it, as without a claim.
     if let (Some(BranchRoute::Dormant), [claim]) = (route.branch_route, route.receivers.as_slice())
         && !matches!(
-            decide_wake_in(tx, claim, now, true)?,
+            decide_wake_in(tx, claim, now, true, false)?,
             WakeOutcome::Requested | WakeOutcome::Pending
         )
     {
@@ -466,11 +466,17 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
         // An offer to the developers: each idle one is woken by the usual rules.
         (true, Some(BranchRoute::Developers), sessions) => {
             for (r, s) in receivers.iter_mut().zip(sessions) {
-                r.wake = Some(decide_wake_in(tx, s, now, o.dry_run)?);
+                r.wake = Some(decide_wake_in(tx, s, now, o.dry_run, kind == Kind::Answer)?);
             }
             None
         }
-        (true, _, [one]) => Some(decide_wake_in(tx, one, now, o.dry_run)?),
+        (true, _, [one]) => Some(decide_wake_in(
+            tx,
+            one,
+            now,
+            o.dry_run,
+            kind == Kind::Answer,
+        )?),
         _ => None,
     };
     if o.dry_run {

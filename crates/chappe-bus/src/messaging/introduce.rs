@@ -234,7 +234,7 @@ pub(crate) fn introduce_in(
         tx.queue_message(id, &intro.to)?;
         for handle in &intro.to {
             if let Some(receiver) = tx.session(handle)?.filter(|s| !s.ended(now)) {
-                decide_wake_in(tx, &receiver, now, false)?;
+                decide_wake_in(tx, &receiver, now, false, false)?;
             }
         }
         let page = format!("msg:{project}/{GENERAL}");

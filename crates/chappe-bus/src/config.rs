@@ -41,6 +41,9 @@ pub struct Config {
     /// How long an ephemeral session (a headless run) stays after its last signal
     /// (`CHAPPE_EPHEMERAL_TTL`: `30m`, `2h`), in seconds. Unset: 30 minutes.
     pub ephemeral_ttl_secs: i64,
+    /// Wakes of one session in an hour (`CHAPPE_WAKES_PER_HOUR`). Answers are exempt.
+    /// Unset: two.
+    pub wakes_per_hour: i64,
 }
 
 impl Config {
@@ -76,8 +79,19 @@ impl Config {
             )?,
             retention_secs: retention_secs(get("CHAPPE_RETENTION").as_deref())?,
             ephemeral_ttl_secs: ephemeral_ttl_secs(get("CHAPPE_EPHEMERAL_TTL").as_deref())?,
+            wakes_per_hour: wakes_per_hour(get("CHAPPE_WAKES_PER_HOUR").as_deref())?,
         })
     }
+}
+
+/// `CHAPPE_WAKES_PER_HOUR`: a whole number, at least 1. Unset or empty: the default.
+fn wakes_per_hour(value: Option<&str>) -> Result<i64, String> {
+    let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(crate::wakes::DEFAULT_WAKES_PER_HOUR);
+    };
+    v.parse::<i64>().ok().filter(|n| *n > 0).ok_or_else(|| {
+        format!("CHAPPE_WAKES_PER_HOUR {v:?}: expected a whole number of at least 1")
+    })
 }
 
 /// `CHAPPE_EPHEMERAL_TTL` in seconds: a whole number of minutes (`30m`) or hours (`2h`).
@@ -384,6 +398,18 @@ mod tests {
         assert_eq!(c.steward_tools, ["lineworker", "other"]);
         for bad in ["Line Worker", "a.b", "host"] {
             let c = Config::from_lookup(|k| (k == "CHAPPE_STEWARD_TOOLS").then(|| bad.to_string()));
+            assert!(c.is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_wake_budget_comes_from_config() {
+        assert_eq!(config(&[]).unwrap().wakes_per_hour, 2);
+        let c = config(&[("CHAPPE_WAKES_PER_HOUR", " 5 ")]).unwrap();
+        assert_eq!(c.wakes_per_hour, 5);
+        for bad in ["0", "-1", "two", "1.5"] {
+            let c =
+                Config::from_lookup(|k| (k == "CHAPPE_WAKES_PER_HOUR").then(|| bad.to_string()));
             assert!(c.is_err(), "{bad}");
         }
     }

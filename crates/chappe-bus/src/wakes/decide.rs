@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use super::waiter::WAITER_ALIVE;
-use super::{Finish, HOST_ALIVE, HOST_DOWN_AFTER, MAX_FAILURES, MAX_WAKES_PER_HOUR, WakeOutcome};
+use super::{Finish, HOST_ALIVE, HOST_DOWN_AFTER, MAX_FAILURES, WakeOutcome};
 use crate::message::{Kind, OWNER};
 use crate::messaging::{InboxItem, render};
 use crate::storage::{ProcessRecord, QueuedMessage, StoredWake, WaiterSeen, WakeState};
@@ -43,6 +43,14 @@ pub(crate) fn wake_worthy(queue: &[QueuedMessage], now: i64) -> bool {
     queue.iter().any(|m| is_wake_worthy(m, now))
 }
 
+/// Whether an answer waits in the queue. An answer ends an exchange the asker started, so
+/// it is not held back by the wake budget.
+pub(crate) fn answer_waiting(queue: &[QueuedMessage], now: i64) -> bool {
+    queue
+        .iter()
+        .any(|m| m.kind == Kind::Answer && is_wake_worthy(m, now))
+}
+
 /// What [`wake_decision`] decides on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WakeFacts {
@@ -56,6 +64,10 @@ pub(crate) struct WakeFacts {
     pub open_wake: bool,
     /// Its wakes in the last hour, done or on their way.
     pub wakes_lately: i64,
+    /// Wakes allowed in an hour (`CHAPPE_WAKES_PER_HOUR`).
+    pub max_wakes: i64,
+    /// The message is, or the queue holds, an answer: the budget does not apply.
+    pub answer_waiting: bool,
     /// The receiver ended and its dormant claim was woken already: a claim is resumed once.
     pub claim_woken: bool,
 }
@@ -63,7 +75,7 @@ pub(crate) struct WakeFacts {
 /// What becomes of the wish to wake a receiver. `Requested` means a pending wake is to be
 /// added.
 pub(crate) fn wake_decision(f: &WakeFacts, now: i64) -> WakeOutcome {
-    let limit = f.wakes_lately >= MAX_WAKES_PER_HOUR;
+    let limit = f.wakes_lately >= f.max_wakes && !f.answer_waiting;
     match f.waiter {
         // Working: it reads the message at its next checkpoint. One that has been quiet
         // for long is handed to the host daemon as before.
@@ -194,12 +206,17 @@ pub(crate) enum WaiterStep {
     Limit,
 }
 
-/// See [`WaiterStep`].
-pub(crate) fn waiter_step(open: Option<&StoredWake>, wakes_lately: i64) -> WaiterStep {
+/// See [`WaiterStep`]; `max_wakes` is the budget an hour, which an answer is exempt from.
+pub(crate) fn waiter_step(
+    open: Option<&StoredWake>,
+    wakes_lately: i64,
+    max_wakes: i64,
+    answer_waiting: bool,
+) -> WaiterStep {
     match open {
         Some(w) if w.state == WakeState::Claimed => WaiterStep::LeaveToHost,
         Some(w) => WaiterStep::TakeOver(w.id),
-        None if wakes_lately >= MAX_WAKES_PER_HOUR => WaiterStep::Limit,
+        None if wakes_lately >= max_wakes && !answer_waiting => WaiterStep::Limit,
         None => WaiterStep::Record,
     }
 }

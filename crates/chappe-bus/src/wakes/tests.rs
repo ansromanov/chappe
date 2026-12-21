@@ -351,6 +351,40 @@ fn an_answer_wakes_the_idle_asker_with_or_without_wait() {
 }
 
 #[test]
+fn an_answer_wakes_the_asker_whose_wake_budget_is_used_but_a_third_ask_waits() {
+    let w = world();
+    let asked = send(&w, &gm(), ask(&w.browser, "@audio", "x"), T0 + 1);
+    let gm_host = agent("host-a", "host");
+    let mut now = IDLE;
+    // Two asks to the browser use its two wakes of the hour.
+    for text in ["one", "two"] {
+        let sent = send(&w, &mac(), ask(&w.audio, "@browser", text), now);
+        assert_eq!(sent.wake, Some(WakeOutcome::Requested), "{text}");
+        let job = w.s.claim_wakes(&gm_host, now + 1).unwrap();
+        let finish = Finish::Delivered {
+            message_ids: job[0].message_ids.clone(),
+        };
+        w.s.finish_wake(&gm_host, job[0].id, finish, now + 2)
+            .unwrap();
+        now += 60;
+    }
+    let third = send(&w, &mac(), ask(&w.audio, "@browser", "three"), now);
+    assert_eq!(third.wake, Some(WakeOutcome::Limit), "an ask waits");
+    now += 60;
+    let reply = Outgoing {
+        ask: asked.id,
+        result: Some("done".into()),
+        ..out("answer", &w.audio)
+    };
+    let sent = send(&w, &mac(), reply, now);
+    assert_eq!(
+        sent.wake,
+        Some(WakeOutcome::Requested),
+        "an answer is woken now"
+    );
+}
+
+#[test]
 fn an_answer_for_an_asker_that_ended_wakes_the_session_that_took_its_place() {
     let w = world();
     let asked = send(&w, &gm(), ask(&w.browser, "@audio", "x"), T0 + 1);

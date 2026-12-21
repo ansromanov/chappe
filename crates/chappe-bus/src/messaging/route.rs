@@ -488,7 +488,11 @@ pub(super) fn decide_route(
             }
             Some(s) if s.ended(now) && s.project == me.project && !s.roles.is_empty() => {
                 let role = s.roles.iter().find(|r| *r != "dev").unwrap_or(&s.roles[0]);
-                Ok(queued_for_role(me, f, role))
+                // The ask stays addressed to that handle, so whoever comes back under it can answer.
+                Ok(Route {
+                    to_handle: Some(s.handle.clone()),
+                    ..queued_for_role(me, f, role)
+                })
             }
             Some(s) if s.ended(now) => Err(SendError::Unavailable(format!(
                 "{to} has ended; nothing was posted"

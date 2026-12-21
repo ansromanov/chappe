@@ -11,8 +11,8 @@ without `--wait`), or a steward's notice offered to the developers of the projec
 it or it falls back to the owner), it prints the messages and exits with 2, and Claude Code starts
 a turn with them within seconds. Any other notice waits for the next checkpoint.
 
-The usual budgets apply (two wakes an hour per session), so two agents cannot keep each
-other awake. The sender is told `The session is idle and
+The wake budget applies to asks and notices (two wakes an hour per session by default, `CHAPPE_WAKES_PER_HOUR`), so two agents cannot keep each
+other awake; an answer is always woken at once, because it ends an exchange the asker started. The sender is told `The session is idle and
 waits for messages: it gets this within seconds.` One waiter runs per Claude Code process: a newer
 one (every `Stop` starts one) takes over, and one whose Claude Code is gone ends. `chappe doctor`
 says whether the waiter is configured. Set `CHAPPE_WAKE=off` in a session's environment to keep it

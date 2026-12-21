@@ -1,7 +1,7 @@
 //! Waking idle sessions.
 //!
 //! Only an `ask` wakes a session (an `answer` too, if the ask said `--wait`),
-//! and a session is woken at most twice an hour: more asks wait in its queue and
+//! and a session is woken at most twice an hour (answers excepted): more asks wait in its queue and
 //! the sender is told. The service never reaches a machine: a daemon on the
 //! machine (`chappe-host`) asks for wakes over HTTP, does the waking with
 //! the tool's own command, and reports the outcome. A wake that is not done in
@@ -11,6 +11,7 @@
 //! of Claude Code) is woken through it instead, by the same rules.
 
 use std::collections::HashSet;
+use std::sync::OnceLock;
 
 #[cfg(test)]
 use rusqlite::params;
@@ -26,9 +27,23 @@ mod decide;
 use decide::*;
 pub(crate) use decide::{host_down, inbox_items, rendered};
 
+/// Wakes of one session in an hour, by default. `CHAPPE_WAKES_PER_HOUR` changes it
+/// ([`set_max_wakes_per_hour`]); an answer is not counted against it.
+pub const DEFAULT_WAKES_PER_HOUR: i64 = 2;
+
+static MAX_WAKES: OnceLock<i64> = OnceLock::new();
+
+/// Sets the wakes of one session in an hour, once, at start. Later calls are ignored.
+pub fn set_max_wakes_per_hour(n: i64) {
+    let _ = MAX_WAKES.set(n);
+}
+
 /// Wakes of one session in an hour.
-pub const MAX_WAKES_PER_HOUR: i64 = 2;
-/// The window [`MAX_WAKES_PER_HOUR`] counts in.
+pub fn max_wakes_per_hour() -> i64 {
+    MAX_WAKES.get().copied().unwrap_or(DEFAULT_WAKES_PER_HOUR)
+}
+
+/// The window the wake budget counts in.
 const WAKES_WINDOW: i64 = 3600;
 /// A wake nobody carried out for this long expires.
 const WAKE_EXPIRY: i64 = 2 * 3600;
@@ -82,6 +97,7 @@ pub(crate) fn decide_wake_in(
     receiver: &Session,
     now: i64,
     dry_run: bool,
+    answer: bool,
 ) -> crate::store::Result<WakeOutcome> {
     let handle = receiver.handle.as_str();
     let facts = WakeFacts {
@@ -90,6 +106,8 @@ pub(crate) fn decide_wake_in(
         host_last_poll: tx.host_last_poll(&receiver.machine)?,
         open_wake: tx.open_wake(handle)?.is_some(),
         wakes_lately: tx.wakes_since(handle, now - WAKES_WINDOW)?,
+        max_wakes: max_wakes_per_hour(),
+        answer_waiting: answer || answer_waiting(&tx.queued(handle)?, now),
         // A session that ended is woken only as a dormant claim, once since it ended.
         claim_woken: receiver.ended(now) && tx.wakes_since(handle, ended_at_of(receiver))? > 0,
     };
@@ -106,13 +124,13 @@ pub(crate) fn decide_wake_in(
 /// woken: its ask would wait in the queue until the time ran out. The host of
 /// the machine asks every few seconds, so the question is put again here for the
 /// sessions of its machine that have an ask waiting (or an answer to an ask sent
-/// with `--wait`); the rules of [`decide_wake_in`] (idle only, two an hour, one
+/// with `--wait`); the rules of [`decide_wake_in`] (idle only, the wake budget, one
 /// wake at a time) are the same.
 fn request_missed_wakes(tx: &dyn Tx, machine: &str, now: i64) -> crate::store::Result<()> {
     let queued = tx.queued_on(machine)?;
     for handle in missed_wakes(&queued, now) {
         if let Some(session) = tx.session(handle)? {
-            decide_wake_in(tx, &session, now, false)?;
+            decide_wake_in(tx, &session, now, false, false)?;
         }
     }
     Ok(())

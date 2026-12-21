@@ -70,6 +70,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     store.set_steward_tools(&config.steward_tools, chappe_bus::store::now())?;
     store.set_quiet_after(config.quiet_after_secs);
     chappe_bus::registry::set_ephemeral_ttl(config.ephemeral_ttl_secs);
+    chappe_bus::wakes::set_max_wakes_per_hour(config.wakes_per_hour);
     store.set_expected_machines(&config.expected_machines);
     store.ensure_projects(&config.projects)?;
     let tokens = match &config.tokens_dir {
