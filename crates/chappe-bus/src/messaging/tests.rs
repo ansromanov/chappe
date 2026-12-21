@@ -813,13 +813,17 @@ fn only_the_addressed_session_answers_before_the_asker_stops_waiting() {
             .contains("no message")
     );
     // The asker waited 30 minutes.
+    // A late answer is accepted and marked late; the asker reads the mark in its inbox.
+    let late =
+        w.s.send(&mac(), answer(&second, id, "late"), T0 + 200 + 1801)
+            .unwrap();
+    assert!(late.text.contains("\nLate: "), "{}", late.text);
+    let inbox = w.s.inbox(&gm(), &w.browser, T0 + 200 + 1802).unwrap();
+    assert!(inbox.messages.iter().any(|m| m.rendered.contains("Late: ")));
+    // One answer, final: a second one is refused, late or not.
     assert!(
-        unavailable_text(w.s.send(&mac(), answer(&second, id, "late"), T0 + 200 + 1801))
-            .contains("stopped waiting")
-    );
-    assert!(
-        w.s.send(&mac(), answer(&second, id, "on time"), T0 + 200 + 1799)
-            .is_ok()
+        unavailable_text(w.s.send(&mac(), answer(&second, id, "again"), T0 + 200 + 1799))
+            .contains("already answered")
     );
 }
 

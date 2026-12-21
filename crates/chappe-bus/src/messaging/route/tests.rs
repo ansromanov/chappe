@@ -978,16 +978,24 @@ mod decide {
             )
             .contains("already answered")
         );
-        assert!(
-            refused(
+        // A late answer is not dropped: it goes to the asker, marked late.
+        let late = decide_route(
+            Kind::Answer,
+            &me(),
+            &f,
+            &with(
                 AskRecord {
                     reply_by: Some(T0 - 1),
                     ..ask.clone()
                 },
-                asker.clone()
-            )
-            .contains("stopped waiting")
-        );
+                asker.clone(),
+            ),
+            T0,
+        )
+        .unwrap();
+        assert_eq!(handles(&late), vec!["kernel-1"]);
+        assert!(late.note.unwrap().starts_with("Late:"));
+        assert_eq!(r.note, None);
         assert!(refused(ask, None).contains("the asker's session has ended"));
     }
 
