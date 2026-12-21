@@ -4,7 +4,7 @@
 //! session open in a terminal, where the host daemon must not resume it.
 //!
 //! The same rules as for the host daemon apply: only an ask (or the answer to an
-//! ask sent with `--wait`) wakes, at most [`MAX_WAKES_PER_HOUR`] times an hour,
+//! ask sent with `--wait`) wakes, at most the wake budget an hour (an answer is exempt),
 //! and only a session that is idle. The first call of a waiter marks the session
 //! idle (its turn has just ended); a checkpoint of the session (the inbox read by
 //! its hooks) moves `last_seen` past that, and the session is working again.
@@ -86,13 +86,20 @@ impl Store {
             }
             expire_wakes_in(tx, now)?;
             tx.expire_queue(handle, now)?;
-            if !wake_worthy(&tx.queued(handle)?, now) {
+            let queue = tx.queued(handle)?;
+            if !wake_worthy(&queue, now) {
                 return Ok(Ok(None));
             }
             // A wake the host is carrying out right now is left to it; one it was
             // asked for and has not taken yet, the waiter does.
             let open = tx.open_wake(handle)?;
-            match waiter_step(open.as_ref(), tx.wakes_since(handle, now - WAKES_WINDOW)?) {
+            let step = waiter_step(
+                open.as_ref(),
+                tx.wakes_since(handle, now - WAKES_WINDOW)?,
+                max_wakes_per_hour(),
+                answer_waiting(&queue, now),
+            );
+            match step {
                 WaiterStep::LeaveToHost | WaiterStep::Limit => return Ok(Ok(None)),
                 WaiterStep::TakeOver(id) => {
                     tx.update_wake(id, to_state(WakeState::Done, "by its waiter"))?;

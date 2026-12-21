@@ -63,7 +63,7 @@ impl Store {
             tx.queue_message(id, handles)?;
             let mut first = None;
             for session in &sessions {
-                let wake = decide_wake_in(tx, session, now, false)?;
+                let wake = decide_wake_in(tx, session, now, false, false)?;
                 first.get_or_insert(wake);
             }
             Ok((id, first.expect("at least one receiver")))

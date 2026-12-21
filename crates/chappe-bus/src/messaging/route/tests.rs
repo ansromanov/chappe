@@ -633,6 +633,23 @@ mod decide {
         );
     }
 
+    #[test]
+    fn an_ask_queued_for_an_ended_handle_keeps_that_handle_as_its_addressee() {
+        let f = fields(Kind::Ask, Some("kernel-1"));
+        let ended = Session {
+            left_at: Some(T0),
+            roles: vec!["kernel".into()],
+            ..session("kernel-1", "demo", T0)
+        };
+        let with = RouteFacts {
+            session: Some(ended),
+            ..facts(vec![])
+        };
+        let r = decide_route(Kind::Ask, &me(), &f, &with, T0 + 1).unwrap();
+        assert_eq!(r.to_handle.as_deref(), Some("kernel-1"));
+        assert_eq!(r.target, "@kernel");
+    }
+
     fn ended_with(session_id: Option<&str>, name: Option<&str>) -> Session {
         Session {
             left_at: Some(T0),

@@ -37,6 +37,27 @@ fn the_report_of_a_notice_to_a_branch_says_whether_a_session_or_the_owner_got_it
 }
 
 #[test]
+fn a_queued_message_is_never_reported_as_sent_to_the_owner() {
+    let row = SentRow {
+        id: Some(9),
+        project: "demo".into(),
+        topic: "general".into(),
+        text: "x".into(),
+        receivers: vec![],
+        wake: None,
+        dry_run: false,
+        similar: vec![],
+        route: Some("queued".into()),
+    };
+    let report = sent_report(&row, "ask");
+    assert!(
+        report.starts_with("sent #9 to the next session of that role in demo/general\n")
+            && !report.contains("owner"),
+        "{report}"
+    );
+}
+
+#[test]
 fn the_report_of_a_take_names_the_pull_request_and_the_commit() {
     let t = TakenRow {
         id: 12,

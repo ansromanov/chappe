@@ -1,4 +1,5 @@
 use super::*;
+use crate::wakes::DEFAULT_WAKES_PER_HOUR;
 
 const T0: i64 = 1_800_000_000;
 
@@ -26,6 +27,8 @@ fn facts() -> WakeFacts {
         host_last_poll: Some(T0),
         open_wake: false,
         wakes_lately: 0,
+        max_wakes: DEFAULT_WAKES_PER_HOUR,
+        answer_waiting: false,
         claim_woken: false,
     }
 }
@@ -141,7 +144,7 @@ fn an_idle_session_with_a_live_waiter_gets_it_through_the_waiter() {
     };
     assert_eq!(wake_decision(&idle, T0), WakeOutcome::Waiter);
     let limit = WakeFacts {
-        wakes_lately: MAX_WAKES_PER_HOUR,
+        wakes_lately: DEFAULT_WAKES_PER_HOUR,
         ..idle
     };
     assert_eq!(wake_decision(&limit, T0), WakeOutcome::Limit);
@@ -180,12 +183,12 @@ fn without_a_waiter_the_host_is_asked() {
     );
     let pending = WakeFacts {
         open_wake: true,
-        wakes_lately: MAX_WAKES_PER_HOUR,
+        wakes_lately: DEFAULT_WAKES_PER_HOUR,
         ..facts()
     };
     assert_eq!(wake_decision(&pending, T0), WakeOutcome::Pending);
     let limit = WakeFacts {
-        wakes_lately: MAX_WAKES_PER_HOUR,
+        wakes_lately: DEFAULT_WAKES_PER_HOUR,
         ..facts()
     };
     assert_eq!(wake_decision(&limit, T0), WakeOutcome::Limit);
@@ -305,18 +308,46 @@ fn the_waiter_takes_a_wake_the_host_has_not_taken() {
         attempts: 0,
     };
     assert_eq!(
-        waiter_step(Some(&wake(WakeState::Claimed)), 0),
+        waiter_step(
+            Some(&wake(WakeState::Claimed)),
+            0,
+            DEFAULT_WAKES_PER_HOUR,
+            false
+        ),
         WaiterStep::LeaveToHost
     );
     assert_eq!(
-        waiter_step(Some(&wake(WakeState::Pending)), MAX_WAKES_PER_HOUR),
+        waiter_step(
+            Some(&wake(WakeState::Pending)),
+            DEFAULT_WAKES_PER_HOUR,
+            DEFAULT_WAKES_PER_HOUR,
+            false
+        ),
         WaiterStep::TakeOver(7)
     );
     assert_eq!(
-        waiter_step(None, MAX_WAKES_PER_HOUR - 1),
+        waiter_step(
+            None,
+            DEFAULT_WAKES_PER_HOUR - 1,
+            DEFAULT_WAKES_PER_HOUR,
+            false
+        ),
         WaiterStep::Record
     );
-    assert_eq!(waiter_step(None, MAX_WAKES_PER_HOUR), WaiterStep::Limit);
+    assert_eq!(
+        waiter_step(None, DEFAULT_WAKES_PER_HOUR, DEFAULT_WAKES_PER_HOUR, false),
+        WaiterStep::Limit
+    );
+    assert_eq!(
+        waiter_step(None, DEFAULT_WAKES_PER_HOUR, DEFAULT_WAKES_PER_HOUR, true),
+        WaiterStep::Record,
+        "an answer is not held back by the budget"
+    );
+    assert_eq!(
+        waiter_step(None, 3, 4, false),
+        WaiterStep::Record,
+        "the budget is the configured one"
+    );
 }
 
 #[test]
@@ -372,5 +403,62 @@ fn a_host_that_stopped_polling_is_down_one_that_never_polled_is_unknown() {
     assert!(
         !host_down(None, T0 + HOST_DOWN_AFTER),
         "no daemon expected: not reported"
+    );
+}
+
+#[test]
+fn an_answer_is_woken_even_when_the_wake_budget_is_used() {
+    let used = WakeFacts {
+        wakes_lately: DEFAULT_WAKES_PER_HOUR,
+        ..facts()
+    };
+    assert_eq!(
+        wake_decision(&used, T0 + 1),
+        WakeOutcome::Limit,
+        "an ask waits"
+    );
+    let answer = WakeFacts {
+        answer_waiting: true,
+        ..used
+    };
+    assert_eq!(wake_decision(&answer, T0 + 1), WakeOutcome::Requested);
+    let waiter = WakeFacts {
+        waiter: Some(true),
+        ..answer
+    };
+    assert_eq!(wake_decision(&waiter, T0 + 1), WakeOutcome::Waiter);
+    let ended_claim = WakeFacts {
+        claim_woken: true,
+        ..answer
+    };
+    assert_eq!(
+        wake_decision(&ended_claim, T0 + 1),
+        WakeOutcome::Limit,
+        "a dormant claim is still resumed once"
+    );
+}
+
+#[test]
+fn the_wake_budget_is_the_configured_one() {
+    let lately = |max_wakes| WakeFacts {
+        wakes_lately: 2,
+        max_wakes,
+        ..facts()
+    };
+    assert_eq!(wake_decision(&lately(2), T0 + 1), WakeOutcome::Limit);
+    assert_eq!(wake_decision(&lately(3), T0 + 1), WakeOutcome::Requested);
+}
+
+#[test]
+fn only_a_live_answer_in_the_queue_is_an_answer_waiting() {
+    let q = |k, at| queued(1, k, "a", at);
+    assert!(answer_waiting(
+        &[q(Kind::Ask, T0), q(Kind::Answer, T0)],
+        T0 + 1
+    ));
+    assert!(!answer_waiting(&[q(Kind::Ask, T0)], T0 + 1));
+    assert!(
+        !answer_waiting(&[q(Kind::Answer, T0 - 90_000)], T0 + 1),
+        "too old"
     );
 }

@@ -714,6 +714,39 @@ fn a_session_that_comes_back_under_its_handle_gets_what_was_queued_while_it_was_
 }
 
 #[test]
+fn an_ask_queued_for_an_ended_handle_is_answered_by_the_session_that_comes_back() {
+    let s = store();
+    let named = |name: &str| NewSession {
+        roles: vec!["audio".into()],
+        project: "demo".into(),
+        name: Some(name.into()),
+        ..NewSession::default()
+    };
+    let sender = session(&s, &gm(), &["browser"], "demo", T0);
+    let audio = s.register(&mac(), named("music"), T0).unwrap().handle;
+    s.leave(&mac(), &audio, T0 + 1).unwrap();
+    let sent = s
+        .send(&gm(), ask(&sender, &audio, "still there?"), T0 + 2)
+        .unwrap();
+    assert_eq!(sent.route, Some(BranchRoute::Queued));
+    let id = sent.id.unwrap();
+    let again = s.register(&mac(), named("music"), T0 + 3).unwrap();
+    assert_eq!(again.handle, audio);
+    assert_eq!(s.inbox(&mac(), &audio, T0 + 4).unwrap().messages.len(), 1);
+    let replied = s
+        .send(&mac(), answer(&audio, id, "yes"), T0 + 5)
+        .unwrap_or_else(|e| panic!("the answer is refused: {e:?}"));
+    assert_eq!(
+        replied
+            .receivers
+            .iter()
+            .map(|r| r.handle.as_str())
+            .collect::<Vec<_>>(),
+        [sender.as_str()]
+    );
+}
+
+#[test]
 fn an_ended_session_of_another_project_and_an_unknown_one_are_still_refused() {
     let w = world();
     w.s.leave(&mac(), &w.ci, T0 + 1).unwrap();

@@ -34,6 +34,8 @@ pub(super) fn sent_report(row: &SentRow, kind: &str) -> String {
     if !row.dry_run {
         let to = if matches!(kind, "owner" | "approve") || row.route.as_deref() == Some("owner") {
             "the owner".to_string()
+        } else if row.route.as_deref() == Some("queued") {
+            "the next session of that role".to_string()
         } else {
             who(&row.receivers)
         };
