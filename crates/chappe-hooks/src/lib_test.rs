@@ -489,6 +489,8 @@ fn manual_register_marks_roles_and_project_as_given_by_hand() {
             roles: vec!["dev".into()],
             project: Some("demo".into()),
             session_id: Some("sid-1".into()),
+            roles_by_hand: true,
+            project_by_hand: true,
             ..Register::default()
         },
         &Env {
@@ -502,6 +504,34 @@ fn manual_register_marks_roles_and_project_as_given_by_hand() {
         serde_json::from_str(fake.sent()[0].body.as_deref().unwrap()).unwrap();
     assert_eq!(body["roles_by_hand"], true);
     assert_eq!(body["project_by_hand"], true);
+}
+
+#[test]
+fn a_register_whose_roles_and_project_were_detected_does_not_pin_them() {
+    use std::sync::Arc;
+
+    use crate::http::FakeHttp;
+
+    let fake = Arc::new(FakeHttp::default().answer(201, r#"{"handle":"h-1"}"#));
+    let client = Client::with_http("http://bus.invalid", "tok".into(), Box::new(fake.clone()));
+    register(
+        &client,
+        Register {
+            roles: vec!["dev".into()],
+            project: Some("demo".into()),
+            session_id: Some("sid-1".into()),
+            ..Register::default()
+        },
+        &Env {
+            vars: HashMap::new(),
+            cwd: None,
+        },
+    )
+    .unwrap();
+    let body: serde_json::Value =
+        serde_json::from_str(fake.sent()[0].body.as_deref().unwrap()).unwrap();
+    assert_ne!(body["roles_by_hand"], true);
+    assert_ne!(body["project_by_hand"], true);
 }
 
 #[test]

@@ -402,8 +402,8 @@ fn register(client: &Client, r: Register, env: &Env) -> Result<Reply, String> {
         transcript: r.transcript.as_deref(),
         name: name.as_deref(),
         name_by_hand: r.name.is_some(),
-        roles_by_hand: true,
-        project_by_hand: true,
+        roles_by_hand: r.roles_by_hand,
+        project_by_hand: r.project_by_hand,
     };
     let reply = client.post_json("/v1/sessions", &body);
     if refuses_manual_flags(&reply)

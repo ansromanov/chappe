@@ -164,6 +164,8 @@ fn enter(client: &Client, plan: &Plan, run: &Run, env: &Env) -> Result<String, S
         branch: plan.branch.clone(),
         worktree: plan.worktree.clone(),
         name: run.name.clone(),
+        roles_by_hand: !run.roles.is_empty(),
+        project_by_hand: run.project.is_some(),
         ..Register::default()
     };
     match register(client, r, env)? {
