@@ -1111,6 +1111,38 @@ mod decide {
     }
 
     #[test]
+    fn answers_are_exempt_from_the_hour_and_ask_limits() {
+        let none = BudgetFacts::default();
+        let used_up = BudgetFacts {
+            sent_in_hour: MAX_PER_HOUR,
+            oldest_in_hour: Some(T0 - 600),
+            asks_in_hour: MAX_ASKS_PER_HOUR,
+            ..none
+        };
+        assert_eq!(code(Kind::Ask, used_up, None), Some("hour"));
+        assert_eq!(code(Kind::Notice, used_up, None), Some("hour"));
+        assert_eq!(code(Kind::Answer, used_up, None), None);
+        assert_eq!(
+            code(
+                Kind::Answer,
+                BudgetFacts {
+                    duplicate: true,
+                    ..used_up
+                },
+                None
+            ),
+            Some("duplicate"),
+            "the duplicate filter still applies to answers"
+        );
+        let asks_used_up = BudgetFacts {
+            asks_in_hour: MAX_ASKS_PER_HOUR,
+            ..none
+        };
+        assert_eq!(code(Kind::Ask, asks_used_up, None), Some("asks"));
+        assert_eq!(code(Kind::Answer, asks_used_up, None), None);
+    }
+
+    #[test]
     fn the_hour_budget_says_when_the_next_slot_opens() {
         let r = route_to(None);
         let facts = BudgetFacts {

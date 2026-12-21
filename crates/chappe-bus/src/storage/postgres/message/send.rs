@@ -123,7 +123,7 @@ pub(super) fn budget_facts(c: &mut Client, q: &OwnedBudgetQuery) -> Result<Budge
         "SELECT EXISTS (SELECT 1 FROM messages
                         WHERE sender = $1 AND target = $2 AND text = $3 AND created_at > $4),
                 COUNT(*), MIN(created_at), COUNT(*) FILTER (WHERE kind = 'ask')
-         FROM messages WHERE sender = $1 AND created_at > $5",
+         FROM messages WHERE sender = $1 AND kind <> 'answer' AND created_at > $5",
         &[
             &q.sender,
             &q.target,

@@ -126,7 +126,8 @@ pub struct BudgetQuery<'a> {
 pub struct BudgetFacts {
     /// The sender sent the same text to the same target lately.
     pub duplicate: bool,
-    /// Messages of the sender in the hour, and when the oldest of them was sent.
+    /// Messages of the sender in the hour other than answers, and when the oldest of them was
+    /// sent.
     pub sent_in_hour: i64,
     pub oldest_in_hour: Option<i64>,
     /// Asks of the sender in the hour.

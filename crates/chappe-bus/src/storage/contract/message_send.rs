@@ -164,6 +164,33 @@ contract_tests! {
         });
     }
 
+    budget_facts_hour_count_excludes_answers => |s| {
+        s.queue_ways(projects, |_, m| {
+            add(m, between("audio-1", "kernel-1", Kind::Answer, "a", T0 - 100));
+            add(m, rec("audio-1", Kind::Notice, "after", T0));
+            let now = T0 + 30;
+            let q = BudgetQuery {
+                sender: "audio-1",
+                target: "kernel-1",
+                text: "next",
+                project: "demo",
+                topic: GENERAL,
+                duplicate_since: now - 1800,
+                hour_since: now - 3600,
+                day_since: now - 86_400,
+            };
+            assert_eq!(
+                m.budget_facts(&q).unwrap(),
+                BudgetFacts {
+                    sent_in_hour: 1,
+                    oldest_in_hour: Some(T0),
+                    ..BudgetFacts::default()
+                },
+                "an answer is not counted and does not set the oldest slot"
+            );
+        });
+    }
+
     add_rejection_notes_a_refused_message => |s| {
         s.queue_ways(projects, |b, m| {
             m.add_rejection(&Rejection { at: T0, sender: "audio-1", project: "demo", kind: Kind::Ask, reason: "hour" }).unwrap();

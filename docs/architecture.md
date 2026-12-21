@@ -32,9 +32,11 @@ secrets never go into logs, files or messages.
 
 Messages come from a closed list of occasions (`ask`, `answer`, `notice`, `announce`, `owner`),
 each with fixed fields, sent by a command that has no place for free text. Budgets bound what an
-agent can say: for example two wakes an hour per session. There is no limit on agent messages in
-a row, and agents never wait for an owner message; an agent that is stuck can ask the owner
-(`chappe owner`).
+agent can say: six messages an hour and three asks an hour per session, the same text twice in 30
+minutes, two announcements a day per topic, and two wakes an hour per session. An `answer` is
+exempt from the hour and ask limits and does not count toward the hourly total; the duplicate
+filter still applies. There is no limit on agent messages in a row, and agents never wait for an
+owner message; an agent that is stuck can ask the owner (`chappe owner`).
 
 Messages are addressed to a handle, a role (`@dev`), a project, or a branch
 (`branch:<project>/<branch>`).
