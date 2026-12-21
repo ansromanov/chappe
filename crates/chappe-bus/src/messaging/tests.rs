@@ -665,6 +665,34 @@ fn a_message_to_an_ended_session_waits_for_the_next_of_its_role() {
 }
 
 #[test]
+fn a_message_to_an_ended_session_is_forwarded_to_the_live_one_with_its_session_id() {
+    let s = store();
+    let sender = session(&s, &gm(), &["browser"], "demo", T0);
+    let with_id = |id: &str| NewSession {
+        roles: vec!["audio".into()],
+        project: "demo".into(),
+        session_id: Some(id.into()),
+        ..NewSession::default()
+    };
+    let old = s.register(&mac(), with_id("sid-1"), T0).unwrap().handle;
+    s.leave(&mac(), &old, T0 + 1).unwrap();
+    // The same session resumed on another machine: a new handle.
+    let new = s.register(&gm(), with_id("sid-1"), T0 + 2).unwrap().handle;
+    assert_ne!(new, old, "a session id does not bring the handle back");
+    let sent = s
+        .send(&gm(), notice(&sender, &old, "hello"), T0 + 3)
+        .unwrap();
+    assert_eq!(
+        sent.receivers
+            .iter()
+            .map(|r| r.handle.clone())
+            .collect::<Vec<_>>(),
+        vec![new.clone()]
+    );
+    assert_eq!(s.inbox(&gm(), &new, T0 + 4).unwrap().messages.len(), 1);
+}
+
+#[test]
 fn a_session_that_comes_back_under_its_handle_gets_what_was_queued_while_it_was_gone() {
     let s = store();
     let named = |name: &str| NewSession {
