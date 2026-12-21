@@ -24,6 +24,15 @@ not exported in the shell that starts Claude Code:
 }
 ```
 
+### Another config directory
+
+Claude Code started with `CLAUDE_CONFIG_DIR` (another account or profile) reads the `settings.json`
+of that directory, not `~/.claude/settings.json`, so it needs the hooks there too: merge the `hooks`
+and `env` of `adapters/claude/settings.json` into `$CLAUDE_CONFIG_DIR/settings.json`. `chappe doctor`
+lists the other config directories it finds (`CLAUDE_CONFIG_DIR` and the `~/.claude*` directories
+that hold a `settings.json`, `.claude.json` or `projects`) and warns about each one without the
+hooks. The installer does not write hooks.
+
 What the hooks do:
 
 | Hook | Runs | What it does |
