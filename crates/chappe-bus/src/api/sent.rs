@@ -107,6 +107,7 @@ fn sent_ask_view(message: &Message, now: i64) -> Option<SentAskView> {
         AskState::Queued => ("queued", None),
         AskState::Delivered(at) => ("delivered", Some(at)),
         AskState::Answered(at) => ("answered", Some(at)),
+        AskState::NotDelivered if ask.delivery.as_deref() == Some("expired") => ("expired", None),
         AskState::NotDelivered => ("not_delivered", None),
         AskState::Expired => ("expired", ask.delivered_at),
     };
@@ -140,4 +141,38 @@ pub(super) async fn sent_asks(
     asks.reverse();
     asks.truncate(20);
     Ok(Json(asks))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::AskInfo;
+    use crate::message::Kind;
+
+    #[test]
+    fn an_ask_expired_in_the_delivery_queue_is_reported_as_expired() {
+        let message = Message {
+            id: 7,
+            project: "demo".into(),
+            topic: "general".into(),
+            sender: "browser".into(),
+            sender_name: None,
+            kind: Kind::Ask,
+            text: "check this".into(),
+            created_at: 1,
+            target: Some("@audio".into()),
+            ask: Some(AskInfo {
+                delivery: Some("expired".into()),
+                delivered_at: None,
+                answered_at: None,
+                reply_by: None,
+            }),
+            answers: None,
+            reply_to: None,
+        };
+
+        let view = sent_ask_view(&message, 2).unwrap();
+
+        assert_eq!(view.state, "expired");
+    }
 }
