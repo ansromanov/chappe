@@ -355,9 +355,12 @@ Only asks are returned.
 ]
 ```
 
-`state` is `queued`, `delivered`, `answered`, `not_delivered` or `expired`. `at` is the delivery
-time or answer time when known. `reply_by` is the ask deadline in Unix seconds. An empty array
-means there is no matching recent ask. The CLI is `chappe sent [--id NUMBER] [--handle HANDLE]`.
+`state` is `queued`, `delivered`, `answered`, `not_delivered` or `expired`. `expired` means the
+delivery queue TTL or ask deadline elapsed before delivery, or a delivered ask passed its deadline
+without an answer. `not_delivered` means the deadline passed before the queue recorded its expiry.
+`at` is the delivery time or answer time when known. `reply_by` is the ask deadline in Unix seconds.
+An empty array means there is no matching recent ask. The CLI is `chappe sent [--id NUMBER]
+[--handle HANDLE]`.
 
 ## The checkpoint of a working session: `POST /v1/inbox`
 
