@@ -483,9 +483,7 @@ pub(super) fn decide_route(
             ))),
             // Its successor is the live session of its own project with its session id, else
             // its name and a role (the sender's project does not matter; never the owner).
-            Some(s)
-                if s.ended(now) && successor(s, &me.handle, &facts.successors).is_some() =>
-            {
+            Some(s) if s.ended(now) && successor(s, &me.handle, &facts.successors).is_some() => {
                 let next =
                     successor(s, &me.handle, &facts.successors).expect("checked in the guard");
                 Ok(Route {
