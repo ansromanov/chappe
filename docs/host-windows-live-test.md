@@ -66,7 +66,7 @@ press Ctrl+C and `Start-ScheduledTask chappe-host`.
      Where-Object CommandLine -like '*hook claude Wait*' | Format-Table ProcessId, ParentProcessId
    ```
 
-   One row: go on. No row: the hook did not run; stop here and capture (section 5).
+   One row: go on. No row: the hook did not run; stop here and capture (section 6).
 3. On the other machine, from a session (so `CHAPPE_HANDLE` is set):
 
    ```sh
@@ -108,7 +108,23 @@ Hosts page shows `woken`; the sender gets the answer. `cannot start codex` means
 found or not started; `exited with …` carries Codex's own first error line (for example its sandbox
 on Windows).
 
-## 5. If it fails, capture
+## 5. Open points of issue #189
+
+Not fixed in code: each needs a real Windows machine to decide. Note the result of each in the report.
+
+- **Waiter outlives Claude Code.** Case B, step 2 shows it. If a row is left, the waiter has no way
+  to notice Claude Code is gone on Windows (`waiter.rs` checks only on Unix) and needs one; whether
+  `CLAUDE_PID` under Git Bash is a Windows pid is not known.
+- **Timeout of a `.cmd` shim.** Set `CHAPPE_HOST_WAKE_TIMEOUT_SECS` low, wake a closed session with a
+  `claude` that is a `.cmd` shim, and after the timeout check with `Get-CimInstance Win32_Process`
+  that no `node.exe` or `claude.exe` of the wake is left (only `cmd.exe` is killed today).
+- **Log file.** The task keeps none (section 1 shows how to see the lines); if one is wanted, it
+  needs a redirect in `chappe-host.ps1` that does not trip `$ErrorActionPreference = 'Stop'`.
+- **Codex locks.** Case C, step 2 shows whether Codex keeps `thread-writer-locks` while it runs:
+  open Codex, list the folder, then quit and list again. No file while it runs means an open Codex
+  session looks free to the daemon.
+
+## 6. If it fails, capture
 
 - The lines of the daemon window from the start of the case (`chappe-host: …`). The task itself keeps
   no log file: run it as in section 1 to see them.

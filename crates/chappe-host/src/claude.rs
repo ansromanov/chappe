@@ -44,6 +44,11 @@ pub enum Held {
     Unknown,
 }
 
+/// Asks the system once and returns the question "is this process alive": where
+/// the system lists all processes (Windows), that is one call, not one per record.
+type Life = Box<dyn Fn(u64, &str) -> Alive>;
+type Probe = fn() -> Life;
+
 /// Whether the process `pid` is the one that started at `proc_start`.
 #[cfg(target_os = "linux")]
 fn alive(pid: u64, proc_start: &str) -> Alive {
@@ -71,27 +76,31 @@ fn alive(pid: u64, _proc_start: &str) -> Alive {
     }
 }
 
-/// Windows has neither `/proc` nor `ps`: `tasklist` (in every Windows) is asked. A live
-/// pid counts, as on macOS; a `tasklist` that does not run leaves it unknown.
-#[cfg(windows)]
-fn alive(pid: u64, _proc_start: &str) -> Alive {
-    match std::process::Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
-        .output()
-    {
-        Ok(o) if o.status.success() => {
-            if tasklist_shows(&String::from_utf8_lossy(&o.stdout), pid) {
-                Alive::Yes
-            } else {
-                Alive::No
-            }
-        }
-        _ => Alive::Unknown,
-    }
+#[cfg(not(windows))]
+fn system_probe() -> Life {
+    Box::new(alive)
 }
 
-/// Whether `tasklist /FO CSV /NH` lists the process `pid`: a row whose second
-/// column is the pid. Anything else (the localised "no tasks" notice) is not.
+/// Windows has neither `/proc` nor `ps`: `tasklist` (in every Windows) lists all
+/// processes once. A live pid counts, as on macOS; a `tasklist` that does not run
+/// leaves every pid unknown.
+#[cfg(windows)]
+fn system_probe() -> Life {
+    let listed = std::process::Command::new("tasklist")
+        .args(["/FO", "CSV", "/NH"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| tasklist_pids(&String::from_utf8_lossy(&o.stdout)));
+    Box::new(move |pid, _| match &listed {
+        Some(pids) if pids.contains(&pid) => Alive::Yes,
+        Some(_) => Alive::No,
+        None => Alive::Unknown,
+    })
+}
+
+/// The pids `tasklist /FO CSV /NH` lists: the second column of each row. Anything
+/// else (the localised "no tasks" notice) is not a row.
 #[cfg_attr(
     not(windows),
     allow(
@@ -99,17 +108,17 @@ fn alive(pid: u64, _proc_start: &str) -> Alive {
         reason = "only Windows asks tasklist; the tests run everywhere"
     )
 )]
-fn tasklist_shows(output: &str, pid: u64) -> bool {
-    let pid = pid.to_string();
+fn tasklist_pids(output: &str) -> std::collections::HashSet<u64> {
     output
         .lines()
-        .any(|line| line.split("\",\"").nth(1) == Some(pid.as_str()))
+        .filter_map(|line| line.split("\",\"").nth(1)?.parse().ok())
+        .collect()
 }
 
 /// The records in `dir` with the life of their process; `None` when the directory
 /// cannot be read (then nothing is known, which is not "no process").
-fn records(dir: &Path, alive: fn(u64, &str) -> Alive) -> Option<Vec<(String, Holder, Alive)>> {
-    let mut out = Vec::new();
+fn records(dir: &Path, probe: Probe) -> Option<Vec<(String, Holder, Alive)>> {
+    let mut found = Vec::new();
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
         if entry.path().extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
@@ -127,18 +136,32 @@ fn records(dir: &Path, alive: fn(u64, &str) -> Alive) -> Option<Vec<(String, Hol
         // Only Linux compares it; where it is missing, a live pid counts.
         let start = record["procStart"].as_str().unwrap_or("");
         let status = record["status"].as_str().unwrap_or("unknown").to_string();
-        out.push((
+        found.push((
             session.to_string(),
             Holder { pid, status },
-            alive(pid, start),
+            start.to_string(),
         ));
     }
-    Some(out)
+    // Asked after the records are read, so a process that wrote its record is in the
+    // listing; and not at all when there is no record.
+    if found.is_empty() {
+        return Some(Vec::new());
+    }
+    let alive = probe();
+    Some(
+        found
+            .into_iter()
+            .map(|(session, holder, start)| {
+                let life = alive(holder.pid, &start);
+                (session, holder, life)
+            })
+            .collect(),
+    )
 }
 
-fn holder_with(dir: &Path, session_id: &str, alive: fn(u64, &str) -> Alive) -> Held {
+fn holder_with(dir: &Path, session_id: &str, probe: Probe) -> Held {
     let mut held = Held::Free;
-    for (id, holder, life) in records(dir, alive).unwrap_or_default() {
+    for (id, holder, life) in records(dir, probe).unwrap_or_default() {
         match life {
             _ if id != session_id => {}
             Alive::Yes => return Held::By(holder),
@@ -149,8 +172,8 @@ fn holder_with(dir: &Path, session_id: &str, alive: fn(u64, &str) -> Alive) -> H
     held
 }
 
-fn running_with(dir: &Path, alive: fn(u64, &str) -> Alive) -> Option<Vec<String>> {
-    let records = records(dir, alive)?;
+fn running_with(dir: &Path, probe: Probe) -> Option<Vec<String>> {
+    let records = records(dir, probe)?;
     if records.iter().any(|(_, _, life)| *life == Alive::Unknown) {
         return None;
     }
@@ -165,12 +188,12 @@ fn running_with(dir: &Path, alive: fn(u64, &str) -> Alive) -> Option<Vec<String>
 
 /// Who holds the session: a live process, nobody, or it cannot be told.
 pub fn holder_of(dir: &Path, session_id: &str) -> Held {
-    holder_with(dir, session_id, alive)
+    holder_with(dir, session_id, system_probe)
 }
 
 /// The ids of all sessions a live process holds; `None` when that cannot be told.
 pub fn running_sessions(dir: &Path) -> Option<Vec<String>> {
-    running_with(dir, alive)
+    running_with(dir, system_probe)
 }
 
 pub struct ClaudeAdapter {
@@ -179,7 +202,7 @@ pub struct ClaudeAdapter {
     sessions_dir: PathBuf,
     timeout: Duration,
     runner: Box<dyn Runner>,
-    alive: fn(u64, &str) -> Alive,
+    probe: Probe,
 }
 
 impl ClaudeAdapter {
@@ -211,13 +234,13 @@ impl ClaudeAdapter {
             sessions_dir,
             timeout,
             runner,
-            alive,
+            probe: system_probe,
         }
     }
 
     #[cfg(test)]
-    fn with_liveness(mut self, alive: fn(u64, &str) -> Alive) -> ClaudeAdapter {
-        self.alive = alive;
+    fn with_liveness(mut self, probe: Probe) -> ClaudeAdapter {
+        self.probe = probe;
         self
     }
 
@@ -281,7 +304,7 @@ impl Adapter for ClaudeAdapter {
     }
 
     fn running(&self) -> Option<Vec<String>> {
-        running_with(&self.sessions_dir, self.alive)
+        running_with(&self.sessions_dir, self.probe)
     }
 
     fn wake(&self, job: &Job) -> Outcome {
@@ -302,7 +325,7 @@ impl Adapter for ClaudeAdapter {
         else {
             return Outcome::Failed("the worktree of the session is gone".into());
         };
-        match holder_with(&self.sessions_dir, session_id, self.alive) {
+        match holder_with(&self.sessions_dir, session_id, self.probe) {
             Held::Free => {}
             Held::Unknown => {
                 return Outcome::Deferred(
@@ -553,12 +576,34 @@ mod tests {
         std::fs::write(dir.join(format!("{pid}.json")), json).unwrap();
     }
 
-    fn liveness(pid: u64, _: &str) -> Alive {
-        match pid {
+    fn liveness() -> Life {
+        Box::new(|pid, _| match pid {
             1 => Alive::Yes,
             2 => Alive::No,
             _ => Alive::Unknown,
+        })
+    }
+
+    // Per thread: the tests run in parallel, each on its own thread.
+    thread_local! {
+        static PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn counted_liveness() -> Life {
+        PROBES.with(|n| n.set(n.get() + 1));
+        liveness()
+    }
+
+    /// One listing of the processes serves all records, not one call per record.
+    #[test]
+    fn the_system_is_asked_once_for_all_records() {
+        let dir = empty_dir("once");
+        for (pid, id) in [(1, "a"), (2, "b"), (3, "c")] {
+            plain_record(&dir, pid, id, "idle");
         }
+        let before = PROBES.with(std::cell::Cell::get);
+        let _ = running_with(&dir, counted_liveness);
+        assert_eq!(PROBES.with(std::cell::Cell::get), before + 1);
     }
 
     /// Where it cannot be told whether a process lives (no `tasklist` or `ps` to ask),
@@ -598,20 +643,26 @@ mod tests {
     }
 
     #[test]
-    fn tasklist_output_shows_a_pid_only_in_its_pid_column() {
-        let found = "\"claude.exe\",\"4242\",\"Console\",\"1\",\"312,040 K\"\r\n";
-        assert!(tasklist_shows(found, 4242));
-        assert!(!tasklist_shows(found, 42));
-        assert!(
-            !tasklist_shows(found, 1),
-            "the session number is not the pid"
-        );
+    fn the_system_is_not_asked_when_there_are_no_records() {
+        let dir = empty_dir("none");
+        let before = PROBES.with(std::cell::Cell::get);
+        assert_eq!(running_with(&dir, counted_liveness), Some(vec![]));
+        assert_eq!(PROBES.with(std::cell::Cell::get), before);
+    }
+
+    #[test]
+    fn tasklist_output_lists_the_pids_of_its_pid_column() {
+        let found = "\"claude.exe\",\"4242\",\"Console\",\"1\",\"312,040 K\"\r\n\
+                     \"node.exe\",\"77\",\"Services\",\"0\",\"9,000 K\"\r\n";
+        let pids = tasklist_pids(found);
+        assert_eq!(pids, [4242, 77].into_iter().collect());
+        assert!(!pids.contains(&1), "the session number is not the pid");
         // No match is a localised notice, in any language.
-        assert!(!tasklist_shows(
-            "INFO: No tasks are running which match the specified criteria.\r\n",
-            4242
-        ));
-        assert!(!tasklist_shows("", 4242));
+        assert!(
+            tasklist_pids("INFO: No tasks are running which match the specified criteria.\r\n")
+                .is_empty()
+        );
+        assert!(tasklist_pids("").is_empty());
     }
 
     #[cfg(target_os = "linux")]
