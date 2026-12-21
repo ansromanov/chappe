@@ -684,7 +684,7 @@ mod decide {
     }
 
     #[test]
-    fn a_message_to_an_ended_session_of_another_project_is_not_forwarded() {
+    fn a_message_to_an_ended_session_of_another_project_goes_to_its_successor() {
         let f = fields(Kind::Notice, Some("audio-old"));
         let ended = Session {
             project: "other".into(),
@@ -695,6 +695,22 @@ mod decide {
             ..session("audio-new", "other", T0 + 5)
         };
         let with = forwarded(ended, vec![new]);
+        let r = decide_route(Kind::Notice, &me(), &f, &with, T0 + 6).unwrap();
+        assert_eq!(r.to_handle.as_deref(), Some("audio-new"));
+    }
+
+    #[test]
+    fn a_message_to_an_ended_session_of_another_project_without_successor_is_refused() {
+        let f = fields(Kind::Notice, Some("audio-old"));
+        let ended = Session {
+            project: "other".into(),
+            ..ended_with(Some("sid-1"), None)
+        };
+        let stranger = Session {
+            session_id: Some("sid-2".into()),
+            ..session("audio-new", "other", T0 + 5)
+        };
+        let with = forwarded(ended, vec![stranger]);
         let r = decide_route(Kind::Notice, &me(), &f, &with, T0 + 6);
         assert!(matches!(r, Err(SendError::Unavailable(_))));
     }
