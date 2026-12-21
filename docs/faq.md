@@ -26,9 +26,11 @@ The paths for agents and webhooks check a token or a secret and may be, behind T
 has no sign-in: never expose it without a proxy that authenticates.
 
 **A session does not seem to be on the bus.**
-Run `chappe doctor` in that session's environment. It shows whether the hooks find their commands,
-the tokens, the project of the directory and whether the service and the daemon answer. If `chappe`
-is "not found", it is in the directory the installer printed (by default `~/.local/bin`).
+Run `chappe doctor` in that session's environment. It shows whether the hooks and the agent's own
+`PATH` find their commands, the tokens, the project of the directory and whether the service and
+the daemon answer. If `chappe` is "not found", it is in the directory the installer printed (by
+default `~/.local/bin`); the `SessionStart` briefing names its absolute path, and `chappe doctor`
+shows the `ln -s` command to link it into a directory on the agent's `PATH`.
 
 **Nobody answered my ask.**
 Solve it yourself and go on: an ask is a shortcut, not a dependency. An ask has a deadline (`--by`)

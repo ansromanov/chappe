@@ -1,0 +1,124 @@
+//! `install.sh` against a local release: the install and the link into a directory
+//! on the default PATH.
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn temp_dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("install-sh-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn output(program: &str, args: &[&str]) -> String {
+    let out = Command::new(program).args(args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{program} {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// A release archive of this host's platform with a fake `chappe` binary.
+fn local_release(root: &Path) -> Option<PathBuf> {
+    let os = match output("uname", &["-s"]).trim() {
+        "Linux" => "linux",
+        "Darwin" => "macos",
+        other => {
+            eprintln!("unsupported OS {other}: skipped");
+            return None;
+        }
+    };
+    let arch = match output("uname", &["-m"]).trim() {
+        "x86_64" | "amd64" => "x86_64",
+        "aarch64" | "arm64" => "aarch64",
+        other => {
+            eprintln!("unsupported architecture {other}: skipped");
+            return None;
+        }
+    };
+    let asset = format!("chappe-{os}-{arch}");
+    let release = root.join("release");
+    let build = root.join("build");
+    let dist = build.join(&asset);
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::create_dir_all(&dist).unwrap();
+    let binary = dist.join("chappe");
+    std::fs::write(&binary, "#!/bin/sh\necho chappe\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let archive = format!("{asset}.tar.gz");
+    let status = Command::new("tar")
+        .current_dir(&build)
+        .args(["-czf", release.join(&archive).to_str().unwrap(), &asset])
+        .status()
+        .ok()?;
+    assert!(status.success(), "tar failed");
+    let checksum = if Command::new("sha256sum").arg("--version").output().is_ok() {
+        output("sha256sum", &[release.join(&archive).to_str().unwrap()])
+    } else if Command::new("shasum").arg("--version").output().is_ok() {
+        output(
+            "shasum",
+            &["-a", "256", release.join(&archive).to_str().unwrap()],
+        )
+    } else {
+        eprintln!("no sha256sum or shasum: skipped");
+        return None;
+    };
+    let hash = checksum.split_whitespace().next().unwrap();
+    std::fs::write(release.join("SHA256SUMS"), format!("{hash}  {archive}\n")).unwrap();
+    Some(release)
+}
+
+fn install(root: &Path, release: &Path, link: &Path) -> std::process::Output {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../install.sh");
+    let base = format!("file://{}", release.display());
+    Command::new("sh")
+        .arg(script)
+        .env("CHAPPE_DOWNLOAD_BASE", base)
+        .env("CHAPPE_COMPONENTS", "chappe")
+        .env("CHAPPE_INSTALL_DIR", root.join("bin"))
+        .env("CHAPPE_LINK_DIR", link)
+        .env("HOME", root.join("home"))
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn the_installer_links_chappe_into_a_directory_on_the_default_path() {
+    let root = temp_dir("link");
+    let Some(release) = local_release(&root) else {
+        return;
+    };
+    let link = root.join("link");
+    std::fs::create_dir_all(&link).unwrap();
+    let out = install(&root, &release, &link);
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "{text}");
+    let installed = root.join("bin/chappe");
+    assert!(installed.is_file(), "{text}");
+    assert_eq!(std::fs::read_link(link.join("chappe")).unwrap(), installed);
+    assert!(text.contains("Linked"), "{text}");
+
+    // When the link directory cannot be written, the install still succeeds and says so.
+    let blocked = root.join("not-a-dir");
+    std::fs::write(&blocked, "file").unwrap();
+    let out = install(&root, &release, &blocked);
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("could not link"), "{text}");
+    std::fs::remove_dir_all(root).unwrap();
+}

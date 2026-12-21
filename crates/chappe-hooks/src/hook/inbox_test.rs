@@ -174,6 +174,39 @@ fn inbox_registers_again_when_the_service_says_handle_is_gone() {
 }
 
 #[test]
+fn the_binary_hint_names_an_absolute_path_and_is_empty_without_one() {
+    assert_eq!(binary_hint(None), "");
+    assert_eq!(binary_hint(Some(std::path::Path::new("chappe"))), "");
+    let hint = binary_hint(Some(std::path::Path::new("/opt/chappe/bin/chappe")));
+    assert!(hint.contains("/opt/chappe/bin/chappe"), "{hint}");
+}
+
+#[test]
+fn the_session_start_briefing_names_the_absolute_binary_path() {
+    let id = format!("brief-{}", std::process::id());
+    let (env, dir) = hook_env(&id, None);
+    let fake = Arc::new(FakeHttp::default().answer(200, r#"{"handle":"dev-2"}"#));
+    let mut err = Vec::new();
+    let text = start(
+        &client(&fake),
+        &env,
+        &id,
+        &json!({}),
+        Tool::Claude,
+        &mut err,
+    )
+    .expect("registered");
+    let exe = std::env::current_exe().unwrap();
+    assert!(exe.is_absolute(), "{}", exe.display());
+    assert!(
+        text.contains(&exe.display().to_string()),
+        "briefing names the binary at {}: {text}",
+        exe.display()
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn a_hook_inside_a_subagent_does_not_take_the_inbox_of_its_session() {
     let table = [
         (json!({"session_id": "s1"}), true),

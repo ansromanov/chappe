@@ -10,8 +10,10 @@ curl -fsSL https://raw.githubusercontent.com/ansromanov/chappe/main/install.sh |
 ```
 
 The installer downloads the binaries for your system from the latest GitHub release, verifies their
-SHA-256 checksum and installs them. It prints where; make sure that directory is on your `PATH`.
-Prefer a container, Kubernetes or a service unit? See [Deployment](deployment.md).
+SHA-256 checksum and installs them. It prints where and links `chappe` into `/usr/local/bin` (or
+`CHAPPE_LINK_DIR`) when it can write there, so an agent started outside a terminal finds it too; if
+it cannot, it says how to link it by hand. Prefer a container, Kubernetes or a service unit?
+See [Deployment](deployment.md).
 
 ## 2. Start the service
 
