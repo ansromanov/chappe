@@ -201,10 +201,10 @@ fn update_registered(
     now: i64,
 ) -> Result<()> {
     c.execute(
-        "UPDATE sessions SET roles = CASE WHEN $12 <> 0 OR roles_by_hand = 0 THEN $2 ELSE roles END,
-             project = CASE WHEN $13 <> 0 OR project_by_hand = 0 THEN $3 ELSE project END,
-             roles_by_hand = CASE WHEN $12 <> 0 OR roles_by_hand <> 0 THEN 1 ELSE 0 END,
-             project_by_hand = CASE WHEN $13 <> 0 OR project_by_hand <> 0 THEN 1 ELSE 0 END,
+        "UPDATE sessions SET roles = CASE WHEN $12::bigint <> 0 OR roles_by_hand = 0 THEN $2 ELSE roles END,
+             project = CASE WHEN $13::bigint <> 0 OR project_by_hand = 0 THEN $3 ELSE project END,
+             roles_by_hand = CASE WHEN $12::bigint <> 0 OR roles_by_hand <> 0 THEN 1 ELSE 0 END,
+             project_by_hand = CASE WHEN $13::bigint <> 0 OR project_by_hand <> 0 THEN 1 ELSE 0 END,
              issue = $4, branch = $5,
              worktree = $6, transcript = $7, last_seen = $8,
              name = CASE WHEN $11 OR name_by_hand = 0 THEN COALESCE($9, name) ELSE name END,
