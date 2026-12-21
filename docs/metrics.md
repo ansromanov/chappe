@@ -65,6 +65,7 @@ Notes on reading some of them:
 | `chappe_database_schema_version` | gauge | – | The schema version of the database. |
 | `chappe_webhooks_total` | counter | `forge`, `event`, `outcome` | Forge webhooks by forge, event (comment, merged, release, run, task, other, unknown) and outcome (accepted, ignored, bad_signature, bad_request, error). |
 | `chappe_wake_outcomes_total` | counter | `outcome` | Reported outcomes of wake requests (woken, deferred, failed, unsupported). |
+| `chappe_session_ends_total` | counter | `reason`, `tool` | Sessions that ended, by reason (leave, steward_replace, steward_removed) and tool. Each end is also logged with the handle and machine. |
 | `chappe_collision_notes_total` | counter | – | Collisions told to a pair of sessions (two notes each). |
 | `chappe_http_requests_total` | counter | `route`, `status` | HTTP requests by route (the route pattern, not the path) and status. |
 | `chappe_http_request_duration_seconds` | histogram | `route` | Time to answer an HTTP request, by route. |

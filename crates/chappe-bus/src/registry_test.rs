@@ -854,3 +854,54 @@ fn s_for(agent: &Agent) -> Session {
         activity: None,
     }
 }
+
+fn ends(s: &Store, reason: &str, tool: &str) -> bool {
+    let line = format!("chappe_session_ends_total{{reason=\"{reason}\",tool=\"{tool}\"}} 1\n");
+    s.metrics().render().contains(&line)
+}
+
+#[test]
+fn leaving_counts_one_end_with_its_reason_and_tool() {
+    let s = store();
+    let me = s.register(&devbox(), new("audio", "demo"), T0).unwrap();
+    s.leave(&devbox(), &me.handle, T0 + 1).unwrap();
+    assert!(ends(&s, "leave", "claude"), "{}", s.metrics().render());
+    // Leaving twice is not a second end.
+    s.leave(&devbox(), &me.handle, T0 + 2).unwrap();
+    assert!(ends(&s, "leave", "claude"), "{}", s.metrics().render());
+}
+
+#[test]
+fn a_replaced_steward_counts_as_an_end_by_replacement() {
+    let s = stewards();
+    s.register(&bot(), new("steward", "demo"), T0).unwrap();
+    s.register(&bot(), new("steward", "demo"), T0 + 1).unwrap();
+    assert!(
+        ends(&s, "steward_replace", "lineworker"),
+        "{}",
+        s.metrics().render()
+    );
+}
+
+#[test]
+fn a_dropped_steward_tool_counts_as_an_end() {
+    let mut s = stewards();
+    s.register(&bot(), new("steward", "demo"), T0).unwrap();
+    s.set_steward_tools(&[], T0 + 1).unwrap();
+    assert!(
+        ends(&s, "steward_removed", "lineworker"),
+        "{}",
+        s.metrics().render()
+    );
+}
+
+#[test]
+fn the_end_line_names_who_and_why() {
+    let mut ended = s_for(&devbox());
+    ended.project = "demo".into();
+    let line = end_line(&ended, "leave");
+    assert_eq!(
+        line,
+        "chappe-bus: session ended: handle=audio-1 reason=leave machine=host-a tool=claude project=demo"
+    );
+}
