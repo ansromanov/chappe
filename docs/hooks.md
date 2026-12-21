@@ -53,6 +53,23 @@ There is no hook for the end of a session on purpose: a closed terminal is an id
 finished one, and a request for it may wake it. A session ends with `chappe leave`, which the
 project's `AGENTS.md` asks for, or after a day of silence.
 
+### Headless runs
+
+A headless run (`claude -p`, `codex exec`, a CI job) registers on `SessionStart` but never leaves.
+So that it is not picked for role and project messages for a day after it finished, the hooks
+register it as ephemeral: `CHAPPE_EPHEMERAL_TTL` (30 minutes by default) after its last signal it
+drops out of `chappe who`, the owner's page and role and project messages, the same way as a session
+whose process is gone; a message to its handle still reaches it, and its next signal brings it back.
+
+A run counts as headless when `CHAPPE_EPHEMERAL` says so (`1` or `0` decides either way), when it is
+`claude -p` (`CLAUDE_CODE_ENTRYPOINT=sdk-cli`), or in CI (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`). An
+app on the Agent SDK, or a `codex exec` launcher, sets `CHAPPE_EPHEMERAL=1` itself; a dev container
+that exports `CI` for an interactive session sets `CHAPPE_EPHEMERAL=0`. `chappe register
+--ephemeral` marks a session by hand, whatever the environment says. A registration without the mark
+(for example the hooks of the same session resumed interactively) makes it a normal session again.
+A launcher that can wrap the command should use `chappe run -- COMMAND`: the end of the process
+ends the session at once.
+
 ### Subagents
 
 A Claude Code subagent inherits the session id of its parent, so by hand it acts as the parent: it

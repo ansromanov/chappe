@@ -22,6 +22,7 @@ fn session(handle: &str, registered_at: i64) -> Session {
         process_gone_at: None,
         steward: false,
         activity: None,
+        ephemeral: false,
     }
 }
 

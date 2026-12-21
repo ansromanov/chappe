@@ -239,7 +239,7 @@ fn start(
     let (project, roles) = (place.project.as_str(), place.roles);
     let name = env.session_name(Some(session_id));
     let branch = worktree.and_then(git_branch);
-    let body = RegisterBody {
+    let mut body = RegisterBody {
         roles: &roles,
         project,
         issue: env.get("CHAPPE_ISSUE"),
@@ -251,8 +251,15 @@ fn start(
         name_by_hand: false,
         roles_by_hand: false,
         project_by_hand: false,
+        ephemeral: env.headless(),
     };
-    match client.post_json("/v1/sessions", &body) {
+    let mut reply = client.post_json("/v1/sessions", &body);
+    if body.ephemeral && crate::refuses_manual_flags(&reply) {
+        // A service older than this hook does not know the field: register without it.
+        body.ephemeral = false;
+        reply = client.post_json("/v1/sessions", &body);
+    }
+    match reply {
         Reply::Ok(reply) => {
             let registered = serde_json::from_str::<Handle>(&reply).ok()?;
             let handle = registered.handle;

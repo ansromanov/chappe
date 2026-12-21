@@ -9,6 +9,7 @@
 use std::collections::hash_map::RandomState;
 use std::fmt;
 use std::hash::{BuildHasher, Hasher};
+use std::sync::OnceLock;
 
 use serde::Deserialize;
 
@@ -23,6 +24,27 @@ pub const GONE_AFTER_SECS: i64 = 24 * 60 * 60;
 /// A session silent for this long whose process is gone (the host daemon says so) is
 /// `gone` too: it is not picked as the receiver of a question to a role or a project.
 pub const PROCESS_GONE_AFTER_SECS: i64 = 2 * 60 * 60;
+/// An ephemeral session (a headless run: `claude -p`, `codex exec`, a CI job) silent for this
+/// long is `gone` by default: it is not picked for role or project messages. Its next signal
+/// brings it back. `CHAPPE_EPHEMERAL_TTL` changes it ([`set_ephemeral_ttl`]).
+pub const DEFAULT_EPHEMERAL_TTL_SECS: i64 = 30 * 60;
+
+static EPHEMERAL_TTL: OnceLock<i64> = OnceLock::new();
+
+/// Sets how long an ephemeral session lives after its last signal, once, at start. Later
+/// calls are ignored.
+pub fn set_ephemeral_ttl(secs: i64) {
+    let _ = EPHEMERAL_TTL.set(secs);
+}
+
+/// How long an ephemeral session lives after its last signal.
+pub fn ephemeral_ttl() -> i64 {
+    EPHEMERAL_TTL
+        .get()
+        .copied()
+        .unwrap_or(DEFAULT_EPHEMERAL_TTL_SECS)
+}
+
 /// Records of finished sessions are deleted after this long.
 const KEEP_GONE_SECS: i64 = 7 * 24 * 60 * 60;
 
@@ -99,6 +121,10 @@ pub struct NewSession {
     /// The project was set by hand and hook registration does not replace it later.
     #[serde(default)]
     pub project_by_hand: bool,
+    /// A short-lived run (`chappe register --ephemeral`, or a headless run the hooks detect):
+    /// it never leaves, so it is `gone` [`ephemeral_ttl`] after its last signal.
+    #[serde(default)]
+    pub ephemeral: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,6 +151,8 @@ pub struct Session {
     pub steward: bool,
     /// What the session did last, as its hook reported it.
     pub activity: Option<crate::activity::Activity>,
+    /// A short-lived run that never leaves: `gone` [`ephemeral_ttl`] after its last signal.
+    pub ephemeral: bool,
 }
 
 impl Session {
@@ -139,6 +167,9 @@ impl Session {
             };
         }
         if self.process_gone_at.is_some() && now - self.last_seen >= PROCESS_GONE_AFTER_SECS {
+            return State::Gone;
+        }
+        if self.ephemeral && now - self.last_seen >= ephemeral_ttl() {
             return State::Gone;
         }
         state(self.last_seen, self.left_at, now)
@@ -278,6 +309,7 @@ impl NewSession {
             name_by_hand: self.name_by_hand,
             roles_by_hand: self.roles_by_hand,
             project_by_hand: self.project_by_hand,
+            ephemeral: self.ephemeral,
         })
     }
 }

@@ -26,6 +26,7 @@ fn session(handle: &str, branch: Option<&str>, steward: bool) -> Session {
         process_gone_at: None,
         steward,
         activity: None,
+        ephemeral: false,
     }
 }
 

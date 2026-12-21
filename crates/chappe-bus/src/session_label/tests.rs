@@ -166,6 +166,7 @@ fn the_facts_of_a_registered_session() {
         process_gone_at: None,
         steward: false,
         activity: None,
+        ephemeral: false,
     };
     let l = label(&Facts::of(&s, 10));
     assert_eq!(l.name, "opencode on host-a, demo/main");

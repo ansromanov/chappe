@@ -61,6 +61,7 @@ fn session(handle: &str, tool: &str, last_seen: i64, gone: Option<i64>) -> Sessi
         process_gone_at: gone,
         steward: false,
         activity: None,
+        ephemeral: false,
     }
 }
 

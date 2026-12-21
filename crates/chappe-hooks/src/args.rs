@@ -4,8 +4,11 @@ pub const USAGE: &str = "\
 usage: chappe <command> [flags]
 
   register --role ROLE[,ROLE...] --project PROJECT [--issue TEXT] [--branch NAME]
-           [--worktree PATH] [--session-id ID] [--transcript PATH] [--name TEXT]
-      Start of work. Prints the session handle; pass it to beat and leave.
+           [--worktree PATH] [--session-id ID] [--transcript PATH] [--name TEXT] [--ephemeral]
+      Start of work. Prints the session handle; pass it to beat and leave. --ephemeral (or a
+      headless run: CHAPPE_EPHEMERAL=1, `claude -p`, CI) marks a run that never leaves: it
+      drops out of role and project messages soon after its last signal. The flag wins
+      over CHAPPE_EPHEMERAL=0.
   run [--role ROLE[,ROLE...]] [--project PROJECT] [--name TEXT] -- COMMAND [ARGS...]
       Run an agent that has no hooks (Codex: `chappe run -- codex`) on the bus: registers it
       (project from the directory like the hooks, branch and worktree from git), sets
@@ -97,6 +100,8 @@ pub struct Register {
     pub roles_by_hand: bool,
     /// The project was given by the user, not detected: the service keeps it.
     pub project_by_hand: bool,
+    /// A short-lived run that never leaves (`--ephemeral`).
+    pub ephemeral: bool,
 }
 
 /// `run`: the flags before `--` and the command after it.
@@ -197,7 +202,7 @@ fn flags(args: &[String]) -> Result<Vec<(String, String)>, String> {
         let Some(flag) = arg.strip_prefix("--") else {
             return Err(format!("unexpected argument {arg:?}"));
         };
-        if matches!(flag, "send" | "wait" | "all" | "subagent") {
+        if matches!(flag, "send" | "wait" | "all" | "subagent" | "ephemeral") {
             out.push((flag.to_string(), "true".to_string()));
             continue;
         }
@@ -280,6 +285,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 session_id: take(&mut pairs, "session-id")?,
                 transcript: take(&mut pairs, "transcript")?,
                 name: take(&mut pairs, "name")?,
+                ephemeral: take(&mut pairs, "ephemeral")?.is_some(),
             }
         }),
         kind if KINDS.contains(&kind) => Command::Message(Message {
@@ -420,6 +426,12 @@ mod tests {
         );
         assert_eq!(r.branch, None);
         assert_eq!(r.name.as_deref(), Some("Audio"));
+        assert!(!r.ephemeral);
+        let Ok(Command::Register(r)) = parse_str("register --role dev --project demo --ephemeral")
+        else {
+            panic!("not a register")
+        };
+        assert!(r.ephemeral);
     }
 
     #[test]

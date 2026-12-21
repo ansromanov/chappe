@@ -1,7 +1,9 @@
 //! [`RegistryStore`] over the fake's collections, for both the store and its transaction.
 
 use super::{Fake, FakeSession, FakeTx, State};
-use crate::registry::{Filter, GONE_AFTER_SECS, NewSession, PROCESS_GONE_AFTER_SECS, Session};
+use crate::registry::{
+    Filter, GONE_AFTER_SECS, NewSession, PROCESS_GONE_AFTER_SECS, Session, ephemeral_ttl,
+};
 use crate::storage::{RegistryStore, StoredToken};
 use crate::store::{Agent, Result, TokenEntry};
 
@@ -10,6 +12,7 @@ fn live(s: &Session, filter: &Filter<'_>, now: i64) -> bool {
         && (s.last_seen > now - GONE_AFTER_SECS || s.steward)
         && filter.project.is_none_or(|p| s.project == p)
         && (s.process_gone_at.is_none() || s.last_seen > now - PROCESS_GONE_AFTER_SECS || s.steward)
+        && (!s.ephemeral || s.last_seen > now - ephemeral_ttl() || s.steward)
         && filter.branch.is_none_or(|b| s.branch.as_deref() == Some(b))
         && (filter.include_stewards || !s.steward)
         && filter
@@ -141,6 +144,7 @@ macro_rules! registry_over_state {
                     process_gone_at: None,
                     steward,
                     activity: None,
+                    ephemeral: new.ephemeral,
                 };
                 let name_by_hand = new.name_by_hand && new.name.is_some();
                 self.with(|st| {
@@ -191,6 +195,7 @@ macro_rules! registry_over_state {
                     s.process_gone_at = None;
                     s.left_at = None;
                     s.steward = steward;
+                    s.ephemeral = new.ephemeral;
                 });
                 Ok(())
             }

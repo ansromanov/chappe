@@ -8,11 +8,13 @@
 use postgres::{Client, Row};
 
 use super::{OnClient, on_both};
-use crate::registry::{Filter, GONE_AFTER_SECS, NewSession, PROCESS_GONE_AFTER_SECS, Session};
+use crate::registry::{
+    Filter, GONE_AFTER_SECS, NewSession, PROCESS_GONE_AFTER_SECS, Session, ephemeral_ttl,
+};
 use crate::storage::{RegistryStore, StoredToken};
 use crate::store::{Agent, Result, TokenEntry};
 
-const COLUMNS: &str = "handle, machine, tool, roles, project, issue, branch, worktree, session_id, transcript, registered_at, last_seen, left_at, name, process_gone_at, steward, activity_tool, activity_command, activity_files, activity_at, activity_repo, activity_root";
+const COLUMNS: &str = "handle, machine, tool, roles, project, issue, branch, worktree, session_id, transcript, registered_at, last_seen, left_at, name, process_gone_at, steward, activity_tool, activity_command, activity_files, activity_at, activity_repo, activity_root, ephemeral";
 
 fn row_to_session(row: &Row) -> Result<Session> {
     let roles: String = row.try_get(3)?;
@@ -41,6 +43,7 @@ fn row_to_session(row: &Row) -> Result<Session> {
             row.try_get(20)?,
             row.try_get(21)?,
         ),
+        ephemeral: row.try_get::<_, i64>(22)? != 0,
     })
 }
 
@@ -81,6 +84,7 @@ fn live_sessions(c: &mut Client, filter: &OwnedFilter, now: i64) -> Result<Vec<S
                AND ($2::text IS NULL OR project = $2)
                AND (process_gone_at IS NULL OR last_seen > $3 OR steward = 1)
                AND ($4::text IS NULL OR branch = $4) AND ($5 OR steward = 0)
+               AND (ephemeral = 0 OR last_seen > $6 OR steward = 1)
              ORDER BY handle COLLATE \"C\""
         ),
         &[
@@ -89,6 +93,7 @@ fn live_sessions(c: &mut Client, filter: &OwnedFilter, now: i64) -> Result<Vec<S
             &(now - PROCESS_GONE_AFTER_SECS),
             &filter.branch,
             &filter.include_stewards,
+            &(now - ephemeral_ttl()),
         ],
     )?;
     let mut sessions = rows
@@ -169,8 +174,8 @@ fn insert_session(
     c.execute(
         "INSERT INTO sessions (handle, machine, tool, roles, project, issue, branch, worktree,
                                session_id, transcript, registered_at, last_seen, name, steward, name_by_hand,
-                               roles_by_hand, project_by_hand)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14, $15, $16)",
+                               roles_by_hand, project_by_hand, ephemeral)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14, $15, $16, $17)",
         &[
             &handle,
             &agent.machine,
@@ -188,6 +193,7 @@ fn insert_session(
             &i64::from(new.name_by_hand && new.name.is_some()),
             &i64::from(new.roles_by_hand),
             &i64::from(new.project_by_hand),
+            &i64::from(new.ephemeral),
         ],
     )?;
     Ok(())
@@ -210,7 +216,7 @@ fn update_registered(
              name = CASE WHEN $11 OR name_by_hand = 0 THEN COALESCE($9, name) ELSE name END,
              name_by_hand = CASE WHEN ($11 AND $9::text IS NOT NULL) OR name_by_hand <> 0
                                  THEN 1 ELSE 0 END,
-             process_gone_at = NULL, left_at = NULL, steward = $10
+             process_gone_at = NULL, left_at = NULL, steward = $10, ephemeral = $14
          WHERE handle = $1",
         &[
             &handle,
@@ -226,6 +232,7 @@ fn update_registered(
             &new.name_by_hand,
             &i64::from(new.roles_by_hand),
             &i64::from(new.project_by_hand),
+            &i64::from(new.ephemeral),
         ],
     )?;
     Ok(())
