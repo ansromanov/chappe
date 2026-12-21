@@ -654,3 +654,54 @@ fn without_agy_and_its_hooks_the_doctor_says_nothing_about_it() {
     let text = String::from_utf8(out).unwrap();
     assert!(!text.contains("Antigravity"), "{text}");
 }
+
+#[test]
+fn the_doctor_names_a_claude_config_directory_without_the_chappe_hooks() {
+    let home = temp_dir("config-dirs");
+    let hooks = r#"{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "chappe hook claude SessionStart"}]}]}}"#;
+    let write = |dir: &str, file: &str, text: &str| {
+        std::fs::create_dir_all(home.join(dir)).unwrap();
+        std::fs::write(home.join(dir).join(file), text).unwrap();
+    };
+    write(".claude", "settings.json", hooks);
+    write(".claude-work", "settings.json", "{}");
+    write(".claude-ready", "settings.json", hooks);
+    write(".claude-bare", ".claude.json", "{}");
+    write("elsewhere/profile", "settings.json", "{}");
+    // Not a config directory: nothing of Claude Code in it.
+    std::fs::create_dir_all(home.join(".claude-notes")).unwrap();
+    let mut vars = std::collections::HashMap::new();
+    vars.insert("HOME".to_string(), home.display().to_string());
+    vars.insert("PATH".into(), String::new());
+    vars.insert("CHAPPE_DOCTOR_HOOK_PATH".into(), "/nonexistent".into());
+    vars.insert(
+        "CLAUDE_CONFIG_DIR".into(),
+        home.join("elsewhere/profile").display().to_string(),
+    );
+    let env = Env {
+        vars,
+        cwd: Some("/nonexistent-doctor-cwd".into()),
+    };
+
+    assert_eq!(
+        config_dirs::extra_dirs(&env),
+        [
+            ".claude-bare",
+            ".claude-ready",
+            ".claude-work",
+            "elsewhere/profile"
+        ]
+        .map(|d| home.join(d))
+    );
+
+    let mut out = Vec::new();
+    run(&env, &mut out);
+    let text = String::from_utf8(out).unwrap();
+    let line = |dir: &str| text.lines().find(|l| l.contains(dir)).unwrap_or("");
+    for dir in [".claude-work", ".claude-bare", "profile"] {
+        assert!(line(dir).starts_with("warn"), "{dir}: {text}");
+        assert!(line(dir).contains("no hook `chappe hook claude"), "{text}");
+    }
+    assert!(line(".claude-ready").starts_with("ok"), "{text}");
+    assert!(!text.contains(".claude-notes"), "{text}");
+}

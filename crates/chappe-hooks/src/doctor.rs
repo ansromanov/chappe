@@ -17,6 +17,7 @@ use serde_json::Value;
 use crate::{Client, Env, Reply, hook};
 
 mod antigravity;
+mod config_dirs;
 mod waiter;
 
 /// The commands of the bus that a session or a machine needs; only the first is
@@ -734,6 +735,7 @@ pub fn run(env: &Env, out: &mut dyn Write) -> i32 {
     let env = &seen;
     commands(&mut report, env);
     waiter::check(&mut report, env);
+    config_dirs::check(&mut report, env);
     antigravity::check(&mut report, env);
     report.heading("Tokens");
     let token_ok = agent_token(&mut report, env);
