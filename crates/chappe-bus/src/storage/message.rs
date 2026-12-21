@@ -59,6 +59,10 @@ pub struct NewRecord<'a> {
     pub from_project: Option<&'a str>,
     pub wait: bool,
     pub reply_to: Option<i64>,
+    /// For a message to a branch: where it went (`BranchRoute::as_str`), decided at send time.
+    pub route: Option<&'a str>,
+    /// For a message to a branch: the address it was meant for (`branch:<project>/<branch>`).
+    pub meant_for: Option<&'a str>,
 }
 
 impl<'a> NewRecord<'a> {
@@ -86,6 +90,8 @@ impl<'a> NewRecord<'a> {
             from_project: None,
             wait: false,
             reply_to: None,
+            route: None,
+            meant_for: None,
         }
     }
 }

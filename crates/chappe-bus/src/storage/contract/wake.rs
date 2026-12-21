@@ -159,6 +159,8 @@ pub(super) fn message(id: i64, kind: crate::message::Kind, sender: &str, at: i64
         target: None,
         from_project: None,
         reply_to: None,
+        route: None,
+        meant_for: None,
     }
 }
 

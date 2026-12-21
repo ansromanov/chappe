@@ -36,6 +36,9 @@ pub struct FakeMessage {
     pub from_project: Option<String>,
     /// For a reply of the owner: the first message of its thread.
     pub reply_to: Option<i64>,
+    /// For a message to a branch: where it went and the address it was meant for.
+    pub route: Option<String>,
+    pub meant_for: Option<String>,
 }
 
 /// A delivery of a message to a session.
@@ -217,6 +220,12 @@ fn page_message(st: &State, m: &FakeMessage) -> Message {
         }),
         answers: m.answers,
         reply_to: m.reply_to,
+        to_handle: m.to_handle.clone(),
+        route: m
+            .route
+            .as_deref()
+            .and_then(crate::messaging::BranchRoute::parse),
+        meant_for: m.meant_for.clone(),
     }
 }
 
@@ -415,6 +424,8 @@ macro_rules! message_over_state {
                             target: own(n.target),
                             from_project: own(n.from_project),
                             reply_to: n.reply_to,
+                            route: own(n.route),
+                            meant_for: own(n.meant_for),
                         },
                     );
                     id

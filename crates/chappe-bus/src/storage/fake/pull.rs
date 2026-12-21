@@ -4,6 +4,17 @@ use super::{Fake, FakeTx};
 use crate::storage::pull::{NewOffer, Offer, PullStore, PullTake};
 use crate::store::Result;
 
+/// An offer as the backends read it: with the branch its message was meant for.
+fn with_meant_for(st: &super::State, o: &Offer) -> Offer {
+    Offer {
+        meant_for: st
+            .messages
+            .get(&o.message_id)
+            .and_then(|m| m.meant_for.clone()),
+        ..o.clone()
+    }
+}
+
 macro_rules! pull_over_state {
     ($ty:ty) => {
         impl PullStore for $ty {
@@ -24,6 +35,7 @@ macro_rules! pull_over_state {
                             at: n.at,
                             fell_back_at: None,
                             take: None,
+                            meant_for: None,
                         },
                     )
                 });
@@ -35,7 +47,7 @@ macro_rules! pull_over_state {
                     st.pull_offers
                         .values()
                         .filter(|o| o.fell_back_at.is_none())
-                        .cloned()
+                        .map(|o| with_meant_for(st, o))
                         .collect()
                 }))
             }
@@ -50,7 +62,7 @@ macro_rules! pull_over_state {
                                 .deliveries
                                 .iter()
                                 .any(|d| d.message_id == o.message_id && d.handle == handle);
-                            (o.clone(), queued)
+                            (with_meant_for(st, o), queued)
                         })
                         .collect()
                 }))

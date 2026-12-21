@@ -93,6 +93,12 @@ pub struct Message {
     pub answers: Option<i64>,
     /// For a reply of the owner: the first message of its thread.
     pub reply_to: Option<i64>,
+    /// The one session it was sent to, when there was one (as it was at send time).
+    pub to_handle: Option<String>,
+    /// For a message to a branch: where it went, decided at send time (#228).
+    pub route: Option<crate::messaging::BranchRoute>,
+    /// For a message to a branch: the address it was meant for (`branch:<project>/<branch>`).
+    pub meant_for: Option<String>,
 }
 
 /// What is known of an ask, for the page.
@@ -285,6 +291,9 @@ impl Store {
             ask: None,
             answers: None,
             reply_to: None,
+            to_handle: None,
+            route: None,
+            meant_for: None,
         })
     }
 

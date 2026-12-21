@@ -9,7 +9,8 @@ use crate::store::Result;
 
 /// The columns [`row`] reads, in its order: the offer, then its take.
 const COLUMNS: &str = "o.message_id, o.agent, o.pull, o.head, o.reason, o.project, o.topic,
-    o.sender, o.text, o.at, o.fell_back_at, o.taken_by, o.taken_at";
+    o.sender, o.text, o.at, o.fell_back_at, o.taken_by, o.taken_at,
+    (SELECT m.meant_for FROM messages m WHERE m.id = o.message_id)";
 
 /// The offers, each with its take on its own row.
 const FROM: &str = "pull_offers o";
@@ -32,6 +33,7 @@ fn row(r: &Row<'_>) -> rusqlite::Result<Offer> {
         take: taker
             .zip(taken_at)
             .map(|(handle, at)| PullTake { handle, at }),
+        meant_for: r.get(13)?,
     })
 }
 
@@ -70,7 +72,7 @@ fn offers_of(conn: &Connection, pull: &str, handle: &str) -> rusqlite::Result<Ve
                                    WHERE d.message_id = o.message_id AND d.handle = ?2)
          FROM {FROM} WHERE o.pull = ?1 ORDER BY o.message_id"
     ))?;
-    stmt.query_map(params![pull, handle], |r| Ok((row(r)?, r.get(13)?)))?
+    stmt.query_map(params![pull, handle], |r| Ok((row(r)?, r.get(14)?)))?
         .collect()
 }
 

@@ -115,20 +115,33 @@ pub(super) fn sender_html(m: &Message, senders: &Senders, now: i64) -> String {
 }
 
 /// Who a message is for, by name. A session is its label; `branch:<project>/<branch>` is
-/// what the bus did with it: the session that works on the branch now, or nobody, and then
-/// the developers (the notice says so) or the owner (the line "Meant for: ..." says which
-/// branch). Anything else (`@role`, `project:<name>`) is shown as it was addressed.
+/// what the bus did with it when it was sent, as stored with the message (#228): the session
+/// that worked on the branch then, or nobody, and then the developers, a session of the same
+/// issue, the coordinator, the branch's last session, or the owner. Anything else (`@role`,
+/// `project:<name>`) is shown as it was addressed, with the branch a notice queued for the
+/// coordinator was meant for. A message stored before routes were kept is read the old way
+/// ([`legacy_meant_for`]).
 pub(super) fn target_html(m: &Message, senders: &Senders, now: i64) -> String {
+    use crate::messaging::BranchRoute;
     let Some(target) = m.target.as_deref() else {
         return String::new();
     };
     let to = |inner: String| format!(r#" <span class="to">→ {inner}</span>"#);
+    let session = |handle: &str| match senders.get(handle) {
+        Some(s) => linked_label_html(&label_of(s, None, now)),
+        None => escape(handle),
+    };
+    let meant = m
+        .meant_for
+        .as_deref()
+        .and_then(|a| a.strip_prefix("branch:"));
     if target == "owner" {
-        let meant = m.text.lines().find_map(|l| {
-            l.strip_prefix("Meant for: branch:")?
-                .strip_suffix(", where nobody works now")
-        });
-        return to(match meant {
+        let place = match m.route {
+            Some(BranchRoute::Owner) => meant,
+            Some(_) => None,
+            None => legacy_meant_for(&m.text),
+        };
+        return to(match place {
             Some(place) => format!("the owner (nobody works on {} now)", escape(place)),
             None => "the owner".to_string(),
         });
@@ -136,32 +149,70 @@ pub(super) fn target_html(m: &Message, senders: &Senders, now: i64) -> String {
     if target == "all" {
         return to("everyone".to_string());
     }
-    if let Some(place) = target.strip_prefix("branch:") {
-        let live = senders
-            .values()
-            .filter(|s| !s.steward && !s.ended(now))
-            .filter(|s| {
-                place
-                    .split_once('/')
-                    .is_some_and(|(p, b)| s.project == p && s.branch.as_deref() == Some(b))
-            })
-            .max_by_key(|s| s.last_seen);
-        let place = escape(place);
-        return to(match live {
-            Some(s) => format!(
-                "whoever works on {place}: {}",
-                linked_label_html(&label_of(s, None, now))
-            ),
-            None if m.text.contains("Offered to the developers of") => {
+    if let Some(addressed) = target.strip_prefix("branch:") {
+        let place = escape(meant.unwrap_or(addressed));
+        let receiver = m.to_handle.as_deref().map(session);
+        return to(match (m.route, receiver) {
+            (Some(BranchRoute::Session), Some(r)) => format!("whoever works on {place}: {r}"),
+            (Some(BranchRoute::Session), None) => format!("whoever works on {place}"),
+            (Some(BranchRoute::Developers), _) => {
                 format!("{place}: nobody now — offered to developers")
             }
-            None => format!("{place}: nobody now"),
+            (Some(BranchRoute::Issue), Some(r)) => {
+                format!("{place}: nobody now — sent to the same issue: {r}")
+            }
+            (Some(BranchRoute::Coordinator), Some(r)) => {
+                format!("{place}: nobody now — sent to the coordinator: {r}")
+            }
+            (Some(BranchRoute::Dormant), Some(r)) => {
+                format!("{place}: nobody now — kept for its last session: {r}")
+            }
+            (None, _) => match live_on(addressed, senders, now) {
+                Some(s) => format!(
+                    "whoever works on {place}: {}",
+                    linked_label_html(&label_of(s, None, now))
+                ),
+                None if m.text.contains("Offered to the developers of") => {
+                    format!("{place}: nobody now — offered to developers")
+                }
+                None => format!("{place}: nobody now"),
+            },
+            _ => format!("{place}: nobody now"),
         });
+    }
+    if let (Some(BranchRoute::Queued), Some(place)) = (m.route, meant) {
+        return to(format!(
+            "{} (nobody works on {} now)",
+            escape(target),
+            escape(place)
+        ));
     }
     match senders.get(target) {
         Some(s) => to(linked_label_html(&label_of(s, None, now))),
         None => to(escape(target)),
     }
+}
+
+/// The branch a message to the owner was meant for, read from its text: only for a message
+/// stored before routes were kept with it (#228). Retention deletes those within days.
+fn legacy_meant_for(text: &str) -> Option<&str> {
+    text.lines().find_map(|l| {
+        l.strip_prefix("Meant for: branch:")?
+            .strip_suffix(", where nobody works now")
+    })
+}
+
+/// The session that works on `place` (`<project>/<branch>`) now, the latest signal first.
+fn live_on<'a>(place: &str, senders: &'a Senders, now: i64) -> Option<&'a Session> {
+    senders
+        .values()
+        .filter(|s| !s.steward && !s.ended(now))
+        .filter(|s| {
+            place
+                .split_once('/')
+                .is_some_and(|(p, b)| s.project == p && s.branch.as_deref() == Some(b))
+        })
+        .max_by_key(|s| s.last_seen)
 }
 
 /// What became of the wish to wake a session, in words for the owner.

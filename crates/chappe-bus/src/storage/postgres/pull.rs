@@ -10,7 +10,8 @@ use crate::store::Result;
 
 /// The columns [`row`] reads, in its order: the offer, then its take.
 const COLUMNS: &str = "o.message_id, o.agent, o.pull, o.head, o.reason, o.project, o.topic,
-    o.sender, o.text, o.at, o.fell_back_at, o.taken_by, o.taken_at";
+    o.sender, o.text, o.at, o.fell_back_at, o.taken_by, o.taken_at,
+    (SELECT m.meant_for FROM messages m WHERE m.id = o.message_id)";
 
 /// The offers, each with its take on its own row.
 const FROM: &str = "pull_offers o";
@@ -33,6 +34,7 @@ fn row(r: &Row) -> Result<Offer> {
         take: taker
             .zip(taken_at)
             .map(|(handle, at)| PullTake { handle, at }),
+        meant_for: r.try_get(13)?,
     })
 }
 
@@ -111,7 +113,7 @@ fn offers_of(c: &mut Client, pull: &str, handle: &str) -> Result<Vec<(Offer, boo
         &[&pull, &handle],
     )?
     .iter()
-    .map(|r| Ok((row(r)?, r.try_get(13)?)))
+    .map(|r| Ok((row(r)?, r.try_get(14)?)))
     .collect()
 }
 

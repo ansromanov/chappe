@@ -277,7 +277,7 @@ CREATE TABLE messages (
         kind TEXT NOT NULL CHECK (kind IN ('announce', 'ask', 'answer', 'notice', 'owner')),
         text TEXT NOT NULL,
         created_at INTEGER NOT NULL
-    , target TEXT, to_handle TEXT, reply_by INTEGER, answers INTEGER REFERENCES messages(id), from_project TEXT, wait INTEGER NOT NULL DEFAULT 0, sender_name TEXT, reply_to INTEGER REFERENCES messages(id)) STRICT
+    , target TEXT, to_handle TEXT, reply_by INTEGER, answers INTEGER REFERENCES messages(id), from_project TEXT, wait INTEGER NOT NULL DEFAULT 0, sender_name TEXT, reply_to INTEGER REFERENCES messages(id), route TEXT, meant_for TEXT) STRICT
 
 table notes notes
 CREATE TABLE notes (

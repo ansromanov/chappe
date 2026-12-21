@@ -195,6 +195,21 @@ impl BranchRoute {
             BranchRoute::Dormant => "dormant",
         }
     }
+
+    /// The route stored with a message ([`BranchRoute::as_str`]); `None` for anything else.
+    pub fn parse(s: &str) -> Option<BranchRoute> {
+        [
+            BranchRoute::Session,
+            BranchRoute::Owner,
+            BranchRoute::Developers,
+            BranchRoute::Issue,
+            BranchRoute::Coordinator,
+            BranchRoute::Queued,
+            BranchRoute::Dormant,
+        ]
+        .into_iter()
+        .find(|r| r.as_str() == s)
+    }
 }
 
 /// A session that gets the message.
@@ -500,6 +515,8 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
         answers: route.answers,
         from_project: Some(&me.project),
         wait: o.wait,
+        route: route.branch_route.map(BranchRoute::as_str),
+        meant_for: route.meant_for.as_deref(),
         ..NewRecord::plain(&route.project, &route.topic, &me.handle, kind, &text, now)
     })?;
     if let Some(key) = &fields.pull {

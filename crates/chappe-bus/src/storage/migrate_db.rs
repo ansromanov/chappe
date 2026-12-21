@@ -50,7 +50,8 @@ pub(crate) const TABLES: &[Table] = &[
     table("projects", &["name"]),
     with_id("messages", &[
         "id", "project", "topic", "sender", "kind", "text", "created_at", "target", "to_handle",
-        "reply_by", "answers", "from_project", "wait", "sender_name", "reply_to",
+        "reply_by", "answers", "from_project", "wait", "sender_name", "reply_to", "route",
+        "meant_for",
     ]),
     table("tokens", &["name", "machine", "tool", "token_hash", "created_at", "last_used_at"]),
     table("sessions", &[
