@@ -58,6 +58,9 @@ pub(crate) struct RegisterBody<'a> {
     /// Project was given by hand: hooks do not replace it later.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) project_by_hand: bool,
+    /// A short-lived run that never leaves: gone soon after its last signal.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) ephemeral: bool,
 }
 
 #[derive(Deserialize)]

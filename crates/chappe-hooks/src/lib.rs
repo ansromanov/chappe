@@ -19,6 +19,7 @@ use args::{Command, KINDS, Message, Register, USAGE};
 
 mod activity;
 mod client;
+mod headless;
 mod http;
 mod project;
 mod report;
@@ -410,15 +411,17 @@ fn register(client: &Client, r: Register, env: &Env) -> Result<Reply, String> {
         name_by_hand: r.name.is_some(),
         roles_by_hand: r.roles_by_hand,
         project_by_hand: r.project_by_hand,
+        ephemeral: r.ephemeral || env.headless(),
     };
     let reply = client.post_json("/v1/sessions", &body);
     if refuses_manual_flags(&reply)
-        && (body.name_by_hand || body.roles_by_hand || body.project_by_hand)
+        && (body.name_by_hand || body.roles_by_hand || body.project_by_hand || body.ephemeral)
     {
         // A service older than this client does not know the fields: register without them.
         body.name_by_hand = false;
         body.roles_by_hand = false;
         body.project_by_hand = false;
+        body.ephemeral = false;
         return Ok(client.post_json("/v1/sessions", &body));
     }
     Ok(reply)
@@ -434,7 +437,7 @@ fn unnamed_register_warning(name: Option<&str>, session_id: Option<&str>) -> Opt
 
 /// Whether a service that predates hand-set registration fields turned them away.
 fn refuses_manual_flags(reply: &Reply) -> bool {
-    matches!(reply, Reply::Refused { status: 422, reason } if ["name_by_hand", "roles_by_hand", "project_by_hand"].iter().any(|field| reason.contains(field)))
+    matches!(reply, Reply::Refused { status: 422, reason } if ["name_by_hand", "roles_by_hand", "project_by_hand", "ephemeral"].iter().any(|field| reason.contains(field)))
 }
 
 /// A message of one of the kinds. An `ask` without `--send` only looks: it asks

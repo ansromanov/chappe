@@ -345,7 +345,7 @@ CREATE TABLE sessions (
         registered_at INTEGER NOT NULL,
         last_seen INTEGER NOT NULL,
         left_at INTEGER
-    , name TEXT, process_gone_at INTEGER, steward INTEGER NOT NULL DEFAULT 0, idle_since INTEGER, waiter_seen INTEGER, activity_tool TEXT, activity_command TEXT, activity_files TEXT, activity_at INTEGER, activity_repo TEXT, activity_root TEXT, name_by_hand INTEGER NOT NULL DEFAULT 0, roles_by_hand INTEGER NOT NULL DEFAULT 0, project_by_hand INTEGER NOT NULL DEFAULT 0) STRICT
+    , name TEXT, process_gone_at INTEGER, steward INTEGER NOT NULL DEFAULT 0, idle_since INTEGER, waiter_seen INTEGER, activity_tool TEXT, activity_command TEXT, activity_files TEXT, activity_at INTEGER, activity_repo TEXT, activity_root TEXT, name_by_hand INTEGER NOT NULL DEFAULT 0, roles_by_hand INTEGER NOT NULL DEFAULT 0, project_by_hand INTEGER NOT NULL DEFAULT 0, ephemeral INTEGER NOT NULL DEFAULT 0) STRICT
 
 table steward_notices steward_notices
 CREATE TABLE steward_notices (

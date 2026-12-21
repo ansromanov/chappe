@@ -544,3 +544,74 @@ fn register_without_name_and_session_id_warns_that_every_call_is_a_new_session()
     assert_eq!(unnamed_register_warning(Some("audio"), None), None);
     assert_eq!(unnamed_register_warning(None, Some("abc")), None);
 }
+
+fn env_of(pairs: &[(&str, &str)]) -> Env {
+    Env {
+        vars: pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+        cwd: None,
+    }
+}
+
+#[test]
+fn register_marks_a_headless_or_flagged_run_ephemeral_and_drops_the_mark_for_an_old_service() {
+    use std::sync::Arc;
+
+    use crate::http::FakeHttp;
+
+    let sent = |r: Register, env: Env, fake: Arc<FakeHttp>| {
+        let client = Client::with_http("http://bus.invalid", "tok".into(), Box::new(fake.clone()));
+        register(&client, r, &env).unwrap();
+        fake.sent()
+            .iter()
+            .map(|req| {
+                serde_json::from_str::<serde_json::Value>(req.body.as_deref().unwrap()).unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    let base = || Register {
+        roles: vec!["dev".into()],
+        project: Some("demo".into()),
+        session_id: Some("sid-1".into()),
+        ..Register::default()
+    };
+    let ok = || Arc::new(FakeHttp::default().answer(201, r#"{"handle":"h-1"}"#));
+    let plain = sent(base(), env_of(&[]), ok());
+    assert_ne!(plain[0]["ephemeral"], true, "interactive: not sent");
+    let flagged = sent(
+        Register {
+            ephemeral: true,
+            ..base()
+        },
+        env_of(&[]),
+        ok(),
+    );
+    assert_eq!(flagged[0]["ephemeral"], true);
+    let headless = sent(
+        base(),
+        env_of(&[("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")]),
+        ok(),
+    );
+    assert_eq!(headless[0]["ephemeral"], true);
+    // A service that does not know the field refuses it: register again without it.
+    let old = Arc::new(
+        FakeHttp::default()
+            .answer(
+                422,
+                r#"{"error":"Failed to deserialize: unknown field `ephemeral`"}"#,
+            )
+            .answer(201, r#"{"handle":"h-1"}"#),
+    );
+    let tries = sent(
+        Register {
+            ephemeral: true,
+            ..base()
+        },
+        env_of(&[]),
+        old,
+    );
+    assert_eq!(tries.len(), 2);
+    assert_ne!(tries[1]["ephemeral"], true);
+}

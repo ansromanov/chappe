@@ -38,6 +38,9 @@ pub struct Config {
     /// seconds. Older ones are deleted by the service's periodic tick, their numbers kept
     /// for `/stats` and `/metrics`. Unset: 48 hours.
     pub retention_secs: i64,
+    /// How long an ephemeral session (a headless run) stays after its last signal
+    /// (`CHAPPE_EPHEMERAL_TTL`: `30m`, `2h`), in seconds. Unset: 30 minutes.
+    pub ephemeral_ttl_secs: i64,
 }
 
 impl Config {
@@ -72,8 +75,30 @@ impl Config {
                 &get("CHAPPE_EXPECTED_MACHINES").unwrap_or_default(),
             )?,
             retention_secs: retention_secs(get("CHAPPE_RETENTION").as_deref())?,
+            ephemeral_ttl_secs: ephemeral_ttl_secs(get("CHAPPE_EPHEMERAL_TTL").as_deref())?,
         })
     }
+}
+
+/// `CHAPPE_EPHEMERAL_TTL` in seconds: a whole number of minutes (`30m`) or hours (`2h`).
+/// Unset or empty: 30 minutes. Anything else is refused.
+fn ephemeral_ttl_secs(value: Option<&str>) -> Result<i64, String> {
+    let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(crate::registry::DEFAULT_EPHEMERAL_TTL_SECS);
+    };
+    let bad =
+        || format!("CHAPPE_EPHEMERAL_TTL {v:?}: expected a number of minutes (30m) or hours (2h)");
+    let (digits, unit) = match (v.strip_suffix('m'), v.strip_suffix('h')) {
+        (Some(d), _) => (d, 60),
+        (_, Some(d)) => (d, 3_600),
+        _ => return Err(bad()),
+    };
+    digits
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n > 0)
+        .and_then(|n| n.checked_mul(unit))
+        .ok_or_else(bad)
 }
 
 /// `CHAPPE_RETENTION` in seconds: a whole number of hours (`48h`) or days (`7d`); `0` is off.
@@ -422,6 +447,22 @@ mod tests {
             let c = Config::from_lookup(|k| (k == "CHAPPE_RETENTION").then(|| bad.to_string()));
             let err = c.err().unwrap_or_default();
             assert!(err.contains("CHAPPE_RETENTION"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn the_ephemeral_ttl_defaults_to_half_an_hour_and_takes_minutes_or_hours() {
+        let with = |v: &str| {
+            Config::from_lookup(|k| (k == "CHAPPE_EPHEMERAL_TTL").then(|| v.to_string()))
+                .map(|c| c.ephemeral_ttl_secs)
+        };
+        assert_eq!(config(&[]).unwrap().ephemeral_ttl_secs, 30 * 60);
+        assert_eq!(with("15m"), Ok(15 * 60));
+        assert_eq!(with(" 2h "), Ok(2 * 3_600));
+        assert_eq!(with(""), Ok(30 * 60), "empty is unset");
+        for bad in ["0m", "30", "-5m", "1.5h", "2d", "m"] {
+            let err = with(bad).err().unwrap_or_default();
+            assert!(err.contains("CHAPPE_EPHEMERAL_TTL"), "{bad}: {err}");
         }
     }
 

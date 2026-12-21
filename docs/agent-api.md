@@ -91,6 +91,12 @@ shows for the session (sent by the hooks) replaces it.
 With `"roles_by_hand": true` or `"project_by_hand": true`, the corresponding manually selected
 value stays when hooks register the session again. A later manual registration can replace it.
 
+With `"ephemeral": true` (what `chappe register --ephemeral` and the hooks of a headless run send) the
+session is a short-lived run that never leaves: `claude -p`, `codex exec`, a CI job. After
+`CHAPPE_EPHEMERAL_TTL` (30 minutes by default) without a signal it is `gone`: it drops out of the
+session list and is not picked for a role or project message, as a session whose process is gone;
+a message to its handle still reaches it, and its next signal brings it back. A registration without the field makes it a session like any other again.
+
 A steward session is `active` or `idle`, never ended by silence: it ends when it leaves, when the
 same bot registers a new steward session, when its token is removed, or when its tool is taken
 off the list. It is never woken, and it is not a receiver: an ask or notice to its handle is `409`

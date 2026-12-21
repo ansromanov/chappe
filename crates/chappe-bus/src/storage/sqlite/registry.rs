@@ -5,11 +5,13 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::{Sqlite, SqliteTx};
-use crate::registry::{Filter, GONE_AFTER_SECS, NewSession, PROCESS_GONE_AFTER_SECS, Session};
+use crate::registry::{
+    Filter, GONE_AFTER_SECS, NewSession, PROCESS_GONE_AFTER_SECS, Session, ephemeral_ttl,
+};
 use crate::storage::{RegistryStore, StoredToken};
 use crate::store::{Agent, Result, TokenEntry};
 
-const COLUMNS: &str = "handle, machine, tool, roles, project, issue, branch, worktree, session_id, transcript, registered_at, last_seen, left_at, name, process_gone_at, steward, activity_tool, activity_command, activity_files, activity_at, activity_repo, activity_root";
+const COLUMNS: &str = "handle, machine, tool, roles, project, issue, branch, worktree, session_id, transcript, registered_at, last_seen, left_at, name, process_gone_at, steward, activity_tool, activity_command, activity_files, activity_at, activity_repo, activity_root, ephemeral";
 
 fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
     let roles: String = row.get(3)?;
@@ -38,6 +40,7 @@ fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
             row.get(20)?,
             row.get(21)?,
         ),
+        ephemeral: row.get(22)?,
     })
 }
 
@@ -59,7 +62,8 @@ pub(crate) fn live_sessions(
         "SELECT {COLUMNS} FROM sessions
          WHERE left_at IS NULL AND (last_seen > ?1 OR steward = 1) AND (?2 IS NULL OR project = ?2)
            AND (process_gone_at IS NULL OR last_seen > ?3 OR steward = 1)
-           AND (?4 IS NULL OR branch = ?4) AND (?5 OR steward = 0)"
+           AND (?4 IS NULL OR branch = ?4) AND (?5 OR steward = 0)
+           AND (ephemeral = 0 OR last_seen > ?6 OR steward = 1)"
     ))?;
     let rows = stmt.query_map(
         params![
@@ -67,7 +71,8 @@ pub(crate) fn live_sessions(
             filter.project,
             now - PROCESS_GONE_AFTER_SECS,
             filter.branch,
-            filter.include_stewards
+            filter.include_stewards,
+            now - ephemeral_ttl()
         ],
         row_to_session,
     )?;
@@ -145,8 +150,8 @@ pub(crate) fn insert_session(
     conn.execute(
         "INSERT INTO sessions (handle, machine, tool, roles, project, issue, branch, worktree,
                                session_id, transcript, registered_at, last_seen, name, steward, name_by_hand,
-                               roles_by_hand, project_by_hand)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?15, ?16)",
+                               roles_by_hand, project_by_hand, ephemeral)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         params![
             handle,
             agent.machine,
@@ -163,7 +168,8 @@ pub(crate) fn insert_session(
             steward,
             new.name_by_hand && new.name.is_some(),
             new.roles_by_hand,
-            new.project_by_hand
+            new.project_by_hand,
+            new.ephemeral
         ],
     )?;
     Ok(())
@@ -185,7 +191,7 @@ pub(crate) fn update_registered(
              worktree = ?6, transcript = ?7, last_seen = ?8,
              name = CASE WHEN ?11 OR NOT name_by_hand THEN COALESCE(?9, name) ELSE name END,
              name_by_hand = ?11 AND ?9 IS NOT NULL OR name_by_hand,
-             process_gone_at = NULL, left_at = NULL, steward = ?10
+             process_gone_at = NULL, left_at = NULL, steward = ?10, ephemeral = ?14
          WHERE handle = ?1",
         params![
             handle,
@@ -200,7 +206,8 @@ pub(crate) fn update_registered(
             steward,
             new.name_by_hand,
             new.roles_by_hand,
-            new.project_by_hand
+            new.project_by_hand,
+            new.ephemeral
         ],
     )?;
     Ok(())

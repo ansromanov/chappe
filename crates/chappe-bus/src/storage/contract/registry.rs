@@ -2,7 +2,9 @@
 //! directly and once inside `atomic` (see [`Backend::each_way`]).
 
 use super::*;
-use crate::registry::{Filter, NewSession, PROCESS_GONE_AFTER_SECS, Session};
+use crate::registry::{
+    DEFAULT_EPHEMERAL_TTL_SECS, Filter, NewSession, PROCESS_GONE_AFTER_SECS, Session,
+};
 use crate::storage::RegistryStore;
 use crate::storage::registry::{METHODS, StoredToken};
 use crate::store::{Agent, TokenEntry};
@@ -109,6 +111,7 @@ contract_tests! {
                 name_by_hand: false,
                 roles_by_hand: false,
                 project_by_hand: false,
+                ephemeral: false,
             };
             r.insert_session("audio-1", &agent("claude"), &new, false, T0).unwrap();
             let got = get(r, "audio-1");
@@ -132,9 +135,27 @@ contract_tests! {
                     process_gone_at: None,
                     steward: false,
                     activity: None,
+                    ephemeral: false,
                 }
             );
             assert!(r.session("other").unwrap().is_none());
+        });
+    }
+
+    an_ephemeral_session_leaves_the_live_list_after_its_ttl_and_a_plain_register_clears_it => |s| {
+        s.each_way(|r| {
+            let a = agent("claude");
+            let run = NewSession { ephemeral: true, ..new("dev", "p") };
+            r.insert_session("dev-1", &a, &run, false, T0).unwrap();
+            r.insert_session("dev-2", &a, &new("dev", "p"), false, T0).unwrap();
+            assert!(get(r, "dev-1").ephemeral);
+            let ttl = DEFAULT_EPHEMERAL_TTL_SECS;
+            assert_eq!(handles(r.live_sessions(Filter::default(), T0 + ttl - 1).unwrap()), ["dev-1", "dev-2"]);
+            assert_eq!(handles(r.live_sessions(Filter::default(), T0 + ttl).unwrap()), ["dev-2"]);
+            // Registered again without the flag, it is a session like any other.
+            r.update_registered("dev-1", &new("dev", "p"), false, T0).unwrap();
+            assert!(!get(r, "dev-1").ephemeral);
+            assert_eq!(handles(r.live_sessions(Filter::default(), T0 + ttl).unwrap()), ["dev-1", "dev-2"]);
         });
     }
 

@@ -36,6 +36,50 @@ fn state_follows_the_last_signal() {
 }
 
 #[test]
+fn an_ephemeral_session_past_its_ttl_is_gone_and_not_picked_for_its_role() {
+    let s = store();
+    let headless = NewSession {
+        ephemeral: true,
+        ..new("dev", "demo")
+    };
+    let run = s.register(&devbox(), headless, T0).unwrap();
+    let person = s
+        .register(&agent("host-b", "claude"), new("dev", "demo"), T0)
+        .unwrap();
+    assert!(run.ephemeral && !person.ephemeral);
+    let devs = |now: i64| -> Vec<String> {
+        let filter = Filter {
+            project: Some("demo"),
+            role: Some("dev"),
+            ..Filter::default()
+        };
+        let mut handles: Vec<String> = s
+            .sessions(filter, now)
+            .unwrap()
+            .into_iter()
+            .map(|x| x.handle)
+            .collect();
+        handles.sort();
+        handles
+    };
+    let mut both = vec![run.handle.clone(), person.handle.clone()];
+    both.sort();
+    // Within its time to live it is a session like any other.
+    let before = T0 + DEFAULT_EPHEMERAL_TTL_SECS - 1;
+    assert_eq!(devs(before), both);
+    assert_eq!(run.state(before), State::Idle);
+    // After it, only the normal session is picked; the run shows as gone, not ended.
+    let after = T0 + DEFAULT_EPHEMERAL_TTL_SECS;
+    assert_eq!(devs(after), std::slice::from_ref(&person.handle));
+    assert_eq!(run.state(after), State::Gone);
+    assert_eq!(person.state(after), State::Idle);
+    assert!(!run.ended(after));
+    // Its next signal brings it back.
+    s.beat(&devbox(), &run.handle, after + 1).unwrap();
+    assert_eq!(devs(after + 2), both);
+}
+
+#[test]
 fn leaving_ends_the_session_at_once() {
     assert_eq!(state(T0, Some(T0), T0), State::Gone);
 }
@@ -852,6 +896,7 @@ fn s_for(agent: &Agent) -> Session {
         process_gone_at: None,
         steward: false,
         activity: None,
+        ephemeral: false,
     }
 }
 

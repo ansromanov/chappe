@@ -424,6 +424,7 @@ mod decide {
             process_gone_at: None,
             steward: false,
             activity: None,
+            ephemeral: false,
         }
     }
 
