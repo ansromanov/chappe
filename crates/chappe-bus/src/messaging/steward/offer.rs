@@ -160,6 +160,8 @@ pub(crate) fn sweep_offers_in(tx: &dyn Tx, now: i64) -> crate::store::Result<Vec
         tx.add_message(&NewRecord {
             target: Some(OWNER),
             from_project: Some(&offer.project),
+            route: Some(crate::messaging::BranchRoute::Owner.as_str()),
+            meant_for: offer.meant_for.as_deref(),
             ..NewRecord::plain(
                 &offer.project,
                 &offer.topic,

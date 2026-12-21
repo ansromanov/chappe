@@ -238,6 +238,8 @@ contract_tests! {
                     reply_by: Some(T0 + 600),
                     from_project: Some("demo"),
                     wait: true,
+                    route: Some("session"),
+                    meant_for: Some("branch:demo/feat/x"),
                     ..NewRecord::plain("demo", GENERAL, "audio-1", Kind::Ask, "Need: x", T0)
                 })
                 .unwrap();
@@ -260,6 +262,9 @@ contract_tests! {
                     ask: Some(AskInfo { delivery: None, delivered_at: None, answered_at: None, reply_by: Some(T0 + 600) }),
                     answers: None,
                     reply_to: None,
+                    to_handle: Some("kernel-1".into()),
+                    route: Some(crate::messaging::BranchRoute::Session),
+                    meant_for: Some("branch:demo/feat/x".into()),
                 }
             );
             assert_eq!((got[1].id, got[1].kind, got[1].ask.clone()), (approve, Kind::Owner, None), "stored as a message to the owner");

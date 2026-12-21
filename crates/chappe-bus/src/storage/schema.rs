@@ -642,6 +642,18 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     ALTER TABLE deliveries ADD COLUMN hands BIGINT NOT NULL DEFAULT 0;
 ",
     },
+    Migration {
+        sqlite: "
+    -- Where a message to a branch went and the address it was meant for, decided at send time,
+    -- so the page does not read them from the text (#228).
+    ALTER TABLE messages ADD COLUMN route TEXT;
+    ALTER TABLE messages ADD COLUMN meant_for TEXT;
+",
+        postgres: "
+    ALTER TABLE messages ADD COLUMN route TEXT;
+    ALTER TABLE messages ADD COLUMN meant_for TEXT;
+",
+    },
 ];
 
 /// The index of the first step whose PostgreSQL side is not [`BEFORE_POSTGRES`].

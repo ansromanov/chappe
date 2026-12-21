@@ -82,6 +82,9 @@ impl Store {
                 ask: None,
                 answers: None,
                 reply_to,
+                to_handle: Some(handle.clone()),
+                route: None,
+                meant_for: None,
             },
             wake,
         })

@@ -1926,3 +1926,48 @@ mod decide {
         assert_eq!(f.session("audio-1").unwrap().unwrap().last_seen, T0);
     }
 }
+
+#[test]
+fn a_message_to_a_branch_keeps_where_it_went_and_what_it_was_meant_for() {
+    let s = store();
+    let sender = session(&s, &gm(), &["browser"], "demo", T0);
+    let on_branch = NewSession {
+        roles: vec!["audio".into()],
+        project: "demo".into(),
+        branch: Some("feat/sound".into()),
+        ..NewSession::default()
+    };
+    let audio = s.register(&mac(), on_branch, T0).unwrap().handle;
+    s.send(
+        &gm(),
+        notice(&sender, "branch:demo/feat/sound", "x"),
+        T0 + 1,
+    )
+    .unwrap();
+    s.send(&gm(), notice(&sender, "branch:demo/feat/gone", "y"), T0 + 2)
+        .unwrap();
+    let stored: Vec<_> = s
+        .recent_messages("demo", "general", 10)
+        .unwrap()
+        .into_iter()
+        .map(|m| (m.target, m.route, m.meant_for, m.to_handle))
+        .collect();
+    let branch = |b: &str| Some(format!("branch:demo/{b}"));
+    assert_eq!(
+        stored,
+        [
+            (
+                branch("feat/sound"),
+                Some(BranchRoute::Session),
+                branch("feat/sound"),
+                Some(audio)
+            ),
+            (
+                Some("owner".to_string()),
+                Some(BranchRoute::Owner),
+                branch("feat/gone"),
+                None
+            ),
+        ]
+    );
+}

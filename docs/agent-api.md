@@ -328,6 +328,9 @@ The reply says which happened, in a field present only for branch addresses and 
 
 `"route": "owner"` and `"route": "queued"` come with `"receivers": []`; `"route": "developers"` lists the developers it
 was offered to; `"route": "dormant"` names the session whose host is asked to resume it. A dry run gives the same answer without sending.
+The route, the address the notice was meant for and its one receiver are stored with the message,
+so the owner's page shows where it went when it was sent (the session that worked on the branch
+then, or nobody and who got it instead), not who works on the branch now and not what the text says.
 The usual budgets apply (a steward's budget for a steward: one notice per pull request, head and
 reason, whichever way it was routed). A notice does not wake an idle session; it reads it at its
 next checkpoint. The one exception is an offer to the developers (above). Errors: `422` for a malformed address (`--to branch:<project>/<branch>: ...`) or

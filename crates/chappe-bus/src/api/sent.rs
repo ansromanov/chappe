@@ -170,6 +170,9 @@ mod tests {
             }),
             answers: None,
             reply_to: None,
+            to_handle: None,
+            route: None,
+            meant_for: None,
         };
 
         let view = sent_ask_view(&message, 2).unwrap();

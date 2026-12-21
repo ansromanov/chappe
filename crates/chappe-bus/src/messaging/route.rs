@@ -14,6 +14,9 @@ pub(super) struct Route {
     pub(super) branch_route: Option<BranchRoute>,
     /// A line the service adds to the text (where a message to a branch was meant to go).
     pub(super) note: Option<String>,
+    /// For a message to a branch: the address it was meant for (`branch:<project>/<branch>`),
+    /// stored with the message so that the page need not read it from the text (#228).
+    pub(super) meant_for: Option<String>,
 }
 
 pub(super) fn receiver_of(s: &Session, now: i64) -> Receiver {
@@ -334,6 +337,7 @@ pub(super) fn decide_route(
         receivers,
         branch_route: None,
         note: None,
+        meant_for: None,
     };
     match address(kind, me, f)? {
         Address::All => Ok(Route {
@@ -359,6 +363,7 @@ pub(super) fn decide_route(
             // "The session on the branch": a working one before an idle one, the latest signal first.
             there.truncate(1);
             let address = format!("branch:{project}/{branch}");
+            let meant = address.clone();
             let claim = facts.dormant.iter().find(|s| s.handle != me.handle);
             let issue = branch_issue(branch);
             let mut same_issue: Vec<Session> = facts
@@ -382,7 +387,7 @@ pub(super) fn decide_route(
             }
             coordinator.sort_by_key(|s| (Reverse(s.last_seen), s.handle.clone()));
             coordinator.truncate(1);
-            Ok(match there.first() {
+            let route = match there.first() {
                 Some(_) => Route {
                     branch_route: Some(BranchRoute::Session),
                     ..to_sessions(address, there)
@@ -438,6 +443,10 @@ pub(super) fn decide_route(
                         },
                     }
                 }
+            };
+            Ok(Route {
+                meant_for: Some(meant),
+                ..route
             })
         }
         Address::Role(role) => {
@@ -543,12 +552,18 @@ fn queued_for_role(me: &Session, f: &Fields, role: &str) -> Route {
         answers: None,
         branch_route: Some(BranchRoute::Queued),
         note: None,
+        meant_for: None,
     }
 }
 
 /// The owner instead of the developers a notice to a branch was offered to (`r`).
 pub(super) fn to_owner_instead(r: Route) -> Route {
+    let meant_for = r
+        .meant_for
+        .clone()
+        .or_else(|| r.target.starts_with("branch:").then(|| r.target.clone()));
     Route {
+        meant_for,
         note: Some(nobody_works_on(&r.target)),
         target: OWNER.into(),
         to_handle: None,
@@ -628,6 +643,7 @@ fn answer_route(me: &Session, id: i64, facts: &RouteFacts, now: i64) -> Result<R
             (Some(late), Some(fwd)) => Some(format!("{fwd}\n{late}")),
             (late, fwd) => late.or(fwd),
         },
+        meant_for: None,
     })
 }
 

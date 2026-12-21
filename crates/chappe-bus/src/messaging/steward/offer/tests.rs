@@ -182,6 +182,7 @@ fn offer(reason: &str, at: i64) -> Offer {
         at,
         fell_back_at: None,
         take: None,
+        meant_for: None,
     }
 }
 
@@ -562,6 +563,18 @@ fn an_offer_nobody_takes_reaches_the_owner_once_after_the_deadline() {
         ) && !owner[0].contains("chappe take"),
         "{}",
         owner[0]
+    );
+    // The owner's copy keeps where it went and what it was meant for, for the page (#228).
+    let copy = s
+        .messages()
+        .recent_messages("demo", GENERAL, 50)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.target.as_deref() == Some(OWNER))
+        .unwrap();
+    assert_eq!(
+        (copy.route, copy.meant_for.as_deref()),
+        (Some(BranchRoute::Owner), Some(to))
     );
     // Once: a second sweep, a checkpoint or a late take adds nothing.
     assert!(s.sweep_offers(T0 + DEADLINE_SECS + 600).unwrap().is_empty());

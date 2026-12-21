@@ -45,6 +45,8 @@ pub struct Offer {
     /// When the owner got it after all.
     pub fell_back_at: Option<i64>,
     pub take: Option<PullTake>,
+    /// The branch the offered notice was meant for, as stored with its message (#228).
+    pub meant_for: Option<String>,
 }
 
 /// Offered notices. A method called outside [`crate::store::Store::atomic`] is its own

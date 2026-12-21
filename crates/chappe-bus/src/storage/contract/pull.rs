@@ -111,6 +111,7 @@ contract_tests! {
                     at: T0,
                     fell_back_at: None,
                     take: None,
+                    meant_for: None,
                 }
             );
         });

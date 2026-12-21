@@ -149,8 +149,9 @@ fn mark_read(conn: &Connection, project: &str, topic: &str) -> rusqlite::Result<
 fn add_message(conn: &Connection, n: &NewRecord<'_>) -> rusqlite::Result<i64> {
     conn.execute(
         "INSERT INTO messages (project, topic, sender, kind, text, created_at, target, to_handle,
-                               reply_by, answers, from_project, wait, sender_name, reply_to)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                               reply_by, answers, from_project, wait, sender_name, reply_to,
+                               route, meant_for)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             n.project,
             n.topic,
@@ -165,7 +166,9 @@ fn add_message(conn: &Connection, n: &NewRecord<'_>) -> rusqlite::Result<i64> {
             n.from_project,
             n.wait,
             n.sender_name,
-            n.reply_to
+            n.reply_to,
+            n.route,
+            n.meant_for
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -193,7 +196,7 @@ fn messages_where(
                 (SELECT d.state FROM deliveries d WHERE d.message_id = x.id LIMIT 1),
                 (SELECT d.delivered_at FROM deliveries d WHERE d.message_id = x.id LIMIT 1),
                 (SELECT a.created_at FROM messages a WHERE a.answers = x.id LIMIT 1),
-                reply_by, answers, reply_to
+                reply_by, answers, reply_to, to_handle, route, meant_for
          FROM (
              SELECT * FROM messages WHERE {cond} ORDER BY id DESC LIMIT {limit}
          ) x ORDER BY id"
@@ -226,6 +229,12 @@ fn messages_where(
                 .transpose()?,
             answers: row.get(13)?,
             reply_to: row.get(14)?,
+            to_handle: row.get(15)?,
+            route: row
+                .get::<_, Option<String>>(16)?
+                .as_deref()
+                .and_then(crate::messaging::BranchRoute::parse),
+            meant_for: row.get(17)?,
         })
     })?
     .collect()

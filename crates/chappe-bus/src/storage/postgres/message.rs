@@ -180,6 +180,8 @@ struct OwnedRecord {
     from_project: Option<String>,
     wait: bool,
     reply_to: Option<i64>,
+    route: Option<String>,
+    meant_for: Option<String>,
 }
 
 impl From<&NewRecord<'_>> for OwnedRecord {
@@ -199,6 +201,8 @@ impl From<&NewRecord<'_>> for OwnedRecord {
             from_project: n.from_project.map(str::to_string),
             wait: n.wait,
             reply_to: n.reply_to,
+            route: n.route.map(str::to_string),
+            meant_for: n.meant_for.map(str::to_string),
         }
     }
 }
@@ -206,8 +210,9 @@ impl From<&NewRecord<'_>> for OwnedRecord {
 fn add_message(c: &mut Client, n: &OwnedRecord) -> Result<i64> {
     let r = c.query_one(
         "INSERT INTO messages (project, topic, sender, kind, text, created_at, target, to_handle,
-                               reply_by, answers, from_project, wait, sender_name, reply_to)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                               reply_by, answers, from_project, wait, sender_name, reply_to,
+                               route, meant_for)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
          RETURNING id",
         &[
             &n.project,
@@ -224,6 +229,8 @@ fn add_message(c: &mut Client, n: &OwnedRecord) -> Result<i64> {
             &i64::from(n.wait),
             &n.sender_name,
             &n.reply_to,
+            &n.route,
+            &n.meant_for,
         ],
     )?;
     Ok(r.try_get(0)?)
@@ -261,6 +268,12 @@ fn row_to_message(row: &Row) -> Result<Message> {
         ask,
         answers: row.try_get(13)?,
         reply_to: row.try_get(14)?,
+        to_handle: row.try_get(15)?,
+        route: row
+            .try_get::<_, Option<String>>(16)?
+            .as_deref()
+            .and_then(crate::messaging::BranchRoute::parse),
+        meant_for: row.try_get(17)?,
     })
 }
 
@@ -286,7 +299,7 @@ pub(super) fn messages_where(
                      ORDER BY d.handle LIMIT 1),
                     (SELECT a.created_at FROM messages a WHERE a.answers = x.id
                      ORDER BY a.id LIMIT 1),
-                    reply_by, answers, reply_to
+                    reply_by, answers, reply_to, to_handle, route, meant_for
              FROM (
                  SELECT * FROM messages WHERE {cond} ORDER BY id DESC LIMIT ${at}
              ) x ORDER BY id"

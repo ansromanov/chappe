@@ -18,6 +18,9 @@ fn msg(id: i64, sender: &str, text: &str, at: i64) -> Message {
         ask: None,
         answers: None,
         reply_to: None,
+        to_handle: None,
+        route: None,
+        meant_for: None,
     }
 }
 
@@ -1357,30 +1360,82 @@ fn channel() -> (Vec<Message>, Senders) {
     old_steward.kind = Kind::Notice;
     old_steward.sender_name = Some("lineworker".into());
     old_steward.target = Some("owner".into());
+    use crate::messaging::BranchRoute;
+    // Where each went is stored with it (#228); the texts say nothing of it.
+    let routed = |m: &mut Message, route: BranchRoute, place: &str, to: Option<&str>| {
+        m.kind = Kind::Notice;
+        m.route = Some(route);
+        m.meant_for = Some(format!("branch:{place}"));
+        m.to_handle = to.map(str::to_string);
+    };
     let mut to_branch = msg(2, "steward-86dd", "red check", 200);
-    to_branch.kind = Kind::Notice;
     to_branch.target = Some("branch:demo/fix/parser".into());
+    routed(
+        &mut to_branch,
+        BranchRoute::Session,
+        "demo/fix/parser",
+        Some("dev-3403"),
+    );
     let mut ask = msg(3, "dev-1111", "q", 300);
     ask.kind = Kind::Ask;
     ask.target = Some("dev-3403".into());
-    let mut offered = msg(
-        4,
-        "steward-86dd",
-        "Offered to the developers of demo: nobody works on branch:demo/gone",
-        400,
-    );
-    offered.kind = Kind::Notice;
+    let mut offered = msg(4, "steward-86dd", "red check", 400);
     offered.target = Some("branch:demo/gone".into());
-    let mut fallback = msg(
-        5,
-        "steward-86dd",
-        "red check\nMeant for: branch:demo/gone, where nobody works now",
-        500,
-    );
-    fallback.kind = Kind::Notice;
+    routed(&mut offered, BranchRoute::Developers, "demo/gone", None);
+    let mut fallback = msg(5, "steward-86dd", "red check", 500);
     fallback.target = Some("owner".into());
+    routed(&mut fallback, BranchRoute::Owner, "demo/gone", None);
+    let mut same_issue = msg(6, "dev-1111", "api changed", 600);
+    same_issue.target = Some("branch:demo/feat-9".into());
+    routed(
+        &mut same_issue,
+        BranchRoute::Issue,
+        "demo/feat-9",
+        Some("dev-3403"),
+    );
+    let mut coordinator = msg(7, "dev-1111", "api changed", 700);
+    coordinator.target = Some("branch:demo/feat-10".into());
+    routed(
+        &mut coordinator,
+        BranchRoute::Coordinator,
+        "demo/feat-10",
+        Some("dev-3403"),
+    );
+    // Queued for the coordinator: nobody was live.
+    let mut queued = msg(9, "dev-1111", "api changed", 900);
+    queued.target = Some("@coordinator".into());
+    routed(&mut queued, BranchRoute::Queued, "demo/feat-11", None);
+    // Stored before routes were kept: read from the text, as before.
+    let mut legacy = msg(
+        10,
+        "dev-1111",
+        "red check\nMeant for: branch:demo/older, where nobody works now",
+        1000,
+    );
+    legacy.kind = Kind::Notice;
+    legacy.target = Some("owner".into());
+    // Sent while dev-3403 worked on demo/old; it has moved to fix/parser since.
+    let mut earlier = msg(8, "dev-1111", "api changed", 800);
+    earlier.target = Some("branch:demo/old".into());
+    routed(
+        &mut earlier,
+        BranchRoute::Session,
+        "demo/old",
+        Some("dev-3403"),
+    );
     (
-        vec![old_steward, to_branch, ask, offered, fallback],
+        vec![
+            old_steward,
+            to_branch,
+            ask,
+            offered,
+            fallback,
+            same_issue,
+            coordinator,
+            earlier,
+            queued,
+            legacy,
+        ],
         senders(&sessions),
     )
 }
@@ -1429,6 +1484,33 @@ fn a_branch_address_says_who_it_reached() {
     // Message 5: nobody, and it went to the owner.
     assert!(
         feed.contains(r#"<span class="to">→ the owner (nobody works on demo/gone now)</span>"#),
+        "{feed}"
+    );
+    // Message 6: nobody, and it went to a session on the same issue.
+    assert!(
+        feed.contains(r#"<span class="to">→ demo/feat-9: nobody now — sent to the same issue: <span class="slabel" title="Fix the parser"#),
+        "{feed}"
+    );
+    // Message 7: nobody, and it went to the coordinator.
+    assert!(
+        feed.contains(r#"<span class="to">→ demo/feat-10: nobody now — sent to the coordinator: <span class="slabel" title="Fix the parser"#),
+        "{feed}"
+    );
+    // Message 9: queued for the coordinator, with the branch it was meant for.
+    assert!(
+        feed.contains(
+            r#"<span class="to">→ @coordinator (nobody works on demo/feat-11 now)</span>"#
+        ),
+        "{feed}"
+    );
+    // Message 10: stored before routes were kept.
+    assert!(
+        feed.contains(r#"<span class="to">→ the owner (nobody works on demo/older now)</span>"#),
+        "{feed}"
+    );
+    // Message 8: who got it then, not who works on the branch now.
+    assert!(
+        feed.contains(r#"→ whoever works on demo/old: <span class="slabel" title="Fix the parser"#),
         "{feed}"
     );
 }
