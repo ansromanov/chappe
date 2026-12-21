@@ -97,7 +97,7 @@ pub struct Outgoing {
     /// The message the answer is for.
     pub ask: Option<i64>,
     pub result: Option<String>,
-    /// `ask` only: the sender waits for the answer, so the answer may wake it.
+    /// `ask` only: the sender waits for the answer.
     #[serde(default)]
     pub wait: bool,
     /// A steward's notice: the pull request (`owner/repo#7`), its head commit and
@@ -317,13 +317,12 @@ fn similar_among(what: &str, answered: Vec<AnsweredAsk>) -> Vec<Similar> {
     scored.into_iter().take(3).map(|(_, s)| s).collect()
 }
 
-/// Whether a message of `kind` wakes its receiver: an ask does, an answer only when its ask
-/// (`ask_waits`) was sent with `--wait`, a notice only when it is a steward's offer to the
-/// developers (`route`).
-fn wakes_receiver(kind: Kind, ask_waits: bool, route: Option<BranchRoute>) -> bool {
+/// Whether a message of `kind` wakes its receiver: an ask and an answer do, a notice only when
+/// it is a steward's offer to the developers (`route`).
+fn wakes_receiver(kind: Kind, route: Option<BranchRoute>) -> bool {
     match kind {
         Kind::Ask => true,
-        Kind::Answer => ask_waits,
+        Kind::Answer => true,
         Kind::Notice => matches!(route, Some(BranchRoute::Developers | BranchRoute::Dormant)),
         _ => false,
     }
@@ -457,8 +456,7 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
     if let Some((code, reason)) = verdict {
         return refuse(code, reason);
     }
-    let ask_waits = facts.ask.as_ref().is_some_and(|a| a.wait);
-    let wakes = wakes_receiver(kind, ask_waits, route.branch_route);
+    let wakes = wakes_receiver(kind, route.branch_route);
     let mut receivers: Vec<Receiver> = route
         .receivers
         .iter()

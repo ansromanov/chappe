@@ -319,8 +319,9 @@ fn a_dry_run_says_what_would_happen_and_leaves_no_wake() {
 }
 
 #[test]
-fn an_answer_wakes_the_asker_only_if_the_ask_said_wait() {
-    for (wait, expected) in [(false, None), (true, Some("pending".to_string()))] {
+fn an_answer_wakes_the_idle_asker_with_or_without_wait() {
+    for wait in [false, true] {
+        let expected = Some("pending".to_string());
         let w = world();
         let asked = send(
             &w,
@@ -339,7 +340,7 @@ fn an_answer_wakes_the_asker_only_if_the_ask_said_wait() {
             ..out("answer", &w.audio)
         };
         let sent = send(&w, &mac(), reply, IDLE + 1);
-        assert_eq!(sent.wake.is_some(), wait, "wait={wait}");
+        assert!(sent.wake.is_some(), "wait={wait}");
         let browser_wakes: Vec<_> = wakes(&w.s)
             .into_iter()
             .filter(|(h, _)| *h == w.browser)

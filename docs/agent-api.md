@@ -426,7 +426,7 @@ working session gets its messages there, as before.
 ```
 
 `text` is `null` when nothing came. Only what wakes through the host daemon wakes here too: an
-ask, the answer to an ask sent with `--wait`, or a steward's notice still offered to the
+ask, the answer to an ask (with or without `--wait`), or a steward's notice still offered to the
 developers; any other notice waits for the next checkpoint. When
 something wakes, every message waiting for the session is handed over at once (the five-minute interval of the inbox does not apply), and the wake counts towards the
 session's two wakes an hour. While a session has a live waiter (one that asked in the last 45

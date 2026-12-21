@@ -6,8 +6,8 @@ daemon must not resume it in a second process. The waiter covers that case.
 
 [adapters/claude/settings.json](https://github.com/ansromanov/chappe/blob/main/adapters/claude/settings.json) runs `chappe hook claude Wait` as an
 `asyncRewake` hook on `Stop` and `SessionStart`, with `timeout: 86400`. The hook waits in the
-background (`POST /v1/wait`). When an ask comes for the idle session, or the answer to an ask sent
-with `--wait`, or a steward's notice offered to the developers of the project (until someone takes
+background (`POST /v1/wait`). When an ask comes for the idle session, or the answer to an ask (with or
+without `--wait`), or a steward's notice offered to the developers of the project (until someone takes
 it or it falls back to the owner), it prints the messages and exits with 2, and Claude Code starts
 a turn with them within seconds. Any other notice waits for the next checkpoint.
 
