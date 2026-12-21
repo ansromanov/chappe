@@ -467,8 +467,13 @@ pub(super) fn decide_route(
             ))),
             // Its successor is the next session of its first specific role (not the generic
             // "dev") in the sender's project; with only "dev", any developer of it.
-            Some(s) if s.ended(now) && successor(s, &facts.successors).is_some() => {
-                let next = successor(s, &facts.successors).expect("checked in the guard");
+            Some(s)
+                if s.ended(now)
+                    && s.project == me.project
+                    && successor(s, &me.handle, &facts.successors).is_some() =>
+            {
+                let next =
+                    successor(s, &me.handle, &facts.successors).expect("checked in the guard");
                 Ok(Route {
                     note: Some(format!("{to} has ended; forwarded to {}", next.handle)),
                     ..to_sessions(next.handle.clone(), vec![next.clone()])
@@ -490,9 +495,14 @@ pub(super) fn decide_route(
 /// The live session that took the place of `ended`: the one with its session id, else the one
 /// with its name and a role of it (the same project is the caller's to ensure); the latest
 /// signal first. A session without either has no identity to follow.
-pub(super) fn successor<'a>(ended: &Session, live: &'a [Session]) -> Option<&'a Session> {
+pub(super) fn successor<'a>(
+    ended: &Session,
+    sender: &str,
+    live: &'a [Session],
+) -> Option<&'a Session> {
     let same = |s: &&Session| {
         s.handle != ended.handle
+            && s.handle != sender
             && !s.steward
             && match (&ended.session_id, &ended.name) {
                 (Some(id), _) if s.session_id.is_some() => s.session_id.as_ref() == Some(id),

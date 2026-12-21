@@ -666,14 +666,44 @@ mod decide {
     }
 
     #[test]
+    fn a_message_to_an_ended_session_of_another_project_is_not_forwarded() {
+        let f = fields(Kind::Notice, Some("audio-old"));
+        let ended = Session {
+            project: "other".into(),
+            ..ended_with(Some("sid-1"), None)
+        };
+        let new = Session {
+            session_id: Some("sid-1".into()),
+            ..session("audio-new", "other", T0 + 5)
+        };
+        let with = forwarded(ended, vec![new]);
+        let r = decide_route(Kind::Notice, &me(), &f, &with, T0 + 6);
+        assert!(matches!(r, Err(SendError::Unavailable(_))));
+    }
+
+    #[test]
+    fn the_sender_is_never_its_own_successor() {
+        let f = fields(Kind::Notice, Some("audio-old"));
+        let own = Session {
+            session_id: Some("sid-1".into()),
+            ..me()
+        };
+        let with = forwarded(ended_with(Some("sid-1"), None), vec![own]);
+        let r = decide_route(Kind::Notice, &me(), &f, &with, T0 + 6).unwrap();
+        assert_ne!(r.to_handle.as_deref(), Some("audio-1"));
+        assert!(r.receivers.is_empty());
+    }
+
+    #[test]
     fn the_successor_is_found_by_session_id_else_by_role_and_name() {
         let live = |id: Option<&str>, name: Option<&str>, handle: &str, seen: i64| Session {
             session_id: id.map(Into::into),
             name: name.map(Into::into),
             ..session(handle, "demo", seen)
         };
-        let pick =
-            |ended: Session, live: Vec<Session>| successor(&ended, &live).map(|s| s.handle.clone());
+        let pick = |ended: Session, live: Vec<Session>| {
+            successor(&ended, "audio-1", &live).map(|s| s.handle.clone())
+        };
         // The session id wins over a newer session of the same name.
         let both = vec![
             live(None, Some("music"), "by-name", T0 + 9),
