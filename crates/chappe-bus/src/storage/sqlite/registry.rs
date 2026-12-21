@@ -144,8 +144,9 @@ pub(crate) fn insert_session(
 ) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO sessions (handle, machine, tool, roles, project, issue, branch, worktree,
-                               session_id, transcript, registered_at, last_seen, name, steward, name_by_hand)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14)",
+                               session_id, transcript, registered_at, last_seen, name, steward, name_by_hand,
+                               roles_by_hand, project_by_hand)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             handle,
             agent.machine,
@@ -160,7 +161,9 @@ pub(crate) fn insert_session(
             now,
             new.name,
             steward,
-            new.name_by_hand && new.name.is_some()
+            new.name_by_hand && new.name.is_some(),
+            new.roles_by_hand,
+            new.project_by_hand
         ],
     )?;
     Ok(())
@@ -174,7 +177,11 @@ pub(crate) fn update_registered(
     now: i64,
 ) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE sessions SET roles = ?2, project = ?3, issue = ?4, branch = ?5,
+        "UPDATE sessions SET roles = CASE WHEN ?12 OR NOT roles_by_hand THEN ?2 ELSE roles END,
+             project = CASE WHEN ?13 OR NOT project_by_hand THEN ?3 ELSE project END,
+             roles_by_hand = ?12 OR roles_by_hand,
+             project_by_hand = ?13 OR project_by_hand,
+             issue = ?4, branch = ?5,
              worktree = ?6, transcript = ?7, last_seen = ?8,
              name = CASE WHEN ?11 OR NOT name_by_hand THEN COALESCE(?9, name) ELSE name END,
              name_by_hand = ?11 AND ?9 IS NOT NULL OR name_by_hand,
@@ -191,7 +198,9 @@ pub(crate) fn update_registered(
             now,
             new.name,
             steward,
-            new.name_by_hand
+            new.name_by_hand,
+            new.roles_by_hand,
+            new.project_by_hand
         ],
     )?;
     Ok(())

@@ -87,6 +87,8 @@ struct RollupCounts {
 struct FakeSession {
     session: Session,
     name_by_hand: bool,
+    roles_by_hand: bool,
+    project_by_hand: bool,
     idle_since: Option<i64>,
     waiter_seen: Option<i64>,
 }

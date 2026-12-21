@@ -168,8 +168,9 @@ fn insert_session(
 ) -> Result<()> {
     c.execute(
         "INSERT INTO sessions (handle, machine, tool, roles, project, issue, branch, worktree,
-                               session_id, transcript, registered_at, last_seen, name, steward, name_by_hand)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14)",
+                               session_id, transcript, registered_at, last_seen, name, steward, name_by_hand,
+                               roles_by_hand, project_by_hand)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14, $15, $16)",
         &[
             &handle,
             &agent.machine,
@@ -185,6 +186,8 @@ fn insert_session(
             &new.name,
             &i64::from(steward),
             &i64::from(new.name_by_hand && new.name.is_some()),
+            &i64::from(new.roles_by_hand),
+            &i64::from(new.project_by_hand),
         ],
     )?;
     Ok(())
@@ -198,7 +201,11 @@ fn update_registered(
     now: i64,
 ) -> Result<()> {
     c.execute(
-        "UPDATE sessions SET roles = $2, project = $3, issue = $4, branch = $5,
+        "UPDATE sessions SET roles = CASE WHEN $12::bigint <> 0 OR roles_by_hand = 0 THEN $2 ELSE roles END,
+             project = CASE WHEN $13::bigint <> 0 OR project_by_hand = 0 THEN $3 ELSE project END,
+             roles_by_hand = CASE WHEN $12::bigint <> 0 OR roles_by_hand <> 0 THEN 1 ELSE 0 END,
+             project_by_hand = CASE WHEN $13::bigint <> 0 OR project_by_hand <> 0 THEN 1 ELSE 0 END,
+             issue = $4, branch = $5,
              worktree = $6, transcript = $7, last_seen = $8,
              name = CASE WHEN $11 OR name_by_hand = 0 THEN COALESCE($9, name) ELSE name END,
              name_by_hand = CASE WHEN ($11 AND $9::text IS NOT NULL) OR name_by_hand <> 0
@@ -217,6 +224,8 @@ fn update_registered(
             &new.name,
             &i64::from(steward),
             &new.name_by_hand,
+            &i64::from(new.roles_by_hand),
+            &i64::from(new.project_by_hand),
         ],
     )?;
     Ok(())

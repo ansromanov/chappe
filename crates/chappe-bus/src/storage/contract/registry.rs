@@ -107,6 +107,8 @@ contract_tests! {
                 transcript: Some("/t".into()),
                 name: Some("Sound".into()),
                 name_by_hand: false,
+                roles_by_hand: false,
+                project_by_hand: false,
             };
             r.insert_session("audio-1", &agent("claude"), &new, false, T0).unwrap();
             let got = get(r, "audio-1");
@@ -274,6 +276,47 @@ contract_tests! {
             assert_eq!(get(r, "audio-1").name.as_deref(), Some("New"));
             r.update_registered("audio-1", &NewSession { name: None, ..again }, false, T0 + 7).unwrap();
             assert_eq!(get(r, "audio-1").name.as_deref(), Some("New"), "no name keeps the old one");
+        });
+    }
+
+    hand_set_roles_and_project_stay_until_explicitly_replaced => |s| {
+        s.each_way(|r| {
+            let a = agent("claude");
+            let hand = NewSession {
+                roles: vec!["owner-role".into()],
+                project: "owner-project".into(),
+                roles_by_hand: true,
+                project_by_hand: true,
+                ..NewSession::default()
+            };
+            r.insert_session("audio-1", &a, &hand, false, T0).unwrap();
+
+            let hook = NewSession {
+                roles: vec!["hook-role".into()],
+                project: "hook-project".into(),
+                ..NewSession::default()
+            };
+            r.update_registered("audio-1", &hook, false, T0 + 1).unwrap();
+            let got = get(r, "audio-1");
+            assert_eq!(got.roles, ["owner-role"]);
+            assert_eq!(got.project, "owner-project");
+
+            let replacement = NewSession {
+                roles: vec!["new-owner-role".into()],
+                project: "new-owner-project".into(),
+                roles_by_hand: true,
+                project_by_hand: true,
+                ..NewSession::default()
+            };
+            r.update_registered("audio-1", &replacement, false, T0 + 2).unwrap();
+            let got = get(r, "audio-1");
+            assert_eq!(got.roles, ["new-owner-role"]);
+            assert_eq!(got.project, "new-owner-project");
+
+            r.update_registered("audio-1", &hook, false, T0 + 3).unwrap();
+            let got = get(r, "audio-1");
+            assert_eq!(got.roles, ["new-owner-role"]);
+            assert_eq!(got.project, "new-owner-project");
         });
     }
 

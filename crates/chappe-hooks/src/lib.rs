@@ -408,11 +408,17 @@ fn register(client: &Client, r: Register, env: &Env) -> Result<Reply, String> {
         transcript: r.transcript.as_deref(),
         name: name.as_deref(),
         name_by_hand: r.name.is_some(),
+        roles_by_hand: r.roles_by_hand,
+        project_by_hand: r.project_by_hand,
     };
     let reply = client.post_json("/v1/sessions", &body);
-    if body.name_by_hand && refuses_name_by_hand(&reply) {
-        // A service older than this client does not know the field: register without it.
+    if refuses_manual_flags(&reply)
+        && (body.name_by_hand || body.roles_by_hand || body.project_by_hand)
+    {
+        // A service older than this client does not know the fields: register without them.
         body.name_by_hand = false;
+        body.roles_by_hand = false;
+        body.project_by_hand = false;
         return Ok(client.post_json("/v1/sessions", &body));
     }
     Ok(reply)
@@ -426,9 +432,9 @@ fn unnamed_register_warning(name: Option<&str>, session_id: Option<&str>) -> Opt
     )
 }
 
-/// Whether a service that predates `name_by_hand` turned the registration away for it.
-fn refuses_name_by_hand(reply: &Reply) -> bool {
-    matches!(reply, Reply::Refused { status: 422, reason } if reason.contains("name_by_hand"))
+/// Whether a service that predates hand-set registration fields turned them away.
+fn refuses_manual_flags(reply: &Reply) -> bool {
+    matches!(reply, Reply::Refused { status: 422, reason } if ["name_by_hand", "roles_by_hand", "project_by_hand"].iter().any(|field| reason.contains(field)))
 }
 
 /// A message of one of the kinds. An `ask` without `--send` only looks: it asks

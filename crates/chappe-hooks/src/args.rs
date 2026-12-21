@@ -93,6 +93,10 @@ pub struct Register {
     /// The name the tool shows for the session; `CHAPPE_NAME` or the tool's
     /// own record when absent.
     pub name: Option<String>,
+    /// The roles were given by the user, not detected: the service keeps them.
+    pub roles_by_hand: bool,
+    /// The project was given by the user, not detected: the service keeps it.
+    pub project_by_hand: bool,
 }
 
 /// `run`: the flags before `--` and the command after it.
@@ -262,15 +266,21 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     };
     let mut pairs = flags(rest)?;
     let parsed = match command.as_str() {
-        "register" => Command::Register(Register {
-            roles: roles_of(&mut pairs),
-            project: take(&mut pairs, "project")?,
-            issue: take(&mut pairs, "issue")?,
-            branch: take(&mut pairs, "branch")?,
-            worktree: take(&mut pairs, "worktree")?,
-            session_id: take(&mut pairs, "session-id")?,
-            transcript: take(&mut pairs, "transcript")?,
-            name: take(&mut pairs, "name")?,
+        "register" => Command::Register({
+            let roles = roles_of(&mut pairs);
+            let project = take(&mut pairs, "project")?;
+            Register {
+                roles_by_hand: !roles.is_empty(),
+                project_by_hand: project.is_some(),
+                roles,
+                project,
+                issue: take(&mut pairs, "issue")?,
+                branch: take(&mut pairs, "branch")?,
+                worktree: take(&mut pairs, "worktree")?,
+                session_id: take(&mut pairs, "session-id")?,
+                transcript: take(&mut pairs, "transcript")?,
+                name: take(&mut pairs, "name")?,
+            }
         }),
         kind if KINDS.contains(&kind) => Command::Message(Message {
             kind: kind.to_string(),

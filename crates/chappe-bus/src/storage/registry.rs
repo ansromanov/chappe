@@ -47,8 +47,8 @@ pub trait RegistryStore {
         steward: bool,
         now: i64,
     ) -> Result<()>;
-    /// Registers `handle` again with `new`: a name given by hand is replaced only by one
-    /// given by hand; the process is there again.
+    /// Registers `handle` again with `new`: roles, project, and name given by hand are replaced
+    /// only by values given by hand; the process is there again.
     fn update_registered(
         &self,
         handle: &str,
