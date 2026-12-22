@@ -223,7 +223,7 @@ dependencies = [
 
 [[package]]
 name = "chappe-bus"
-version = "0.16.1"
+version = "0.17.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "chappe-hooks"
-version = "0.16.1"
+version = "0.17.0"
 dependencies = [
  "chappe-bus",
  "serde",
@@ -256,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "chappe-host"
-version = "0.16.1"
+version = "0.17.0"
 dependencies = [
  "chappe-bus",
  "serde",

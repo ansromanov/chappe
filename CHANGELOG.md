@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.17.0 (2026-12-22)
+
+### Bug fixes
+- **bus:** Forward messages for an ended handle of another project to its successor (#301)
+- **host:** One tasklist call per scan; Windows open points as live-test checklist (#302)
+
+### Features
+- Chappe install-hooks and an opt-in installer flag for the Claude hooks (#303)
+
 ## v0.16.1 (2026-12-21)
 
 ### Bug fixes
