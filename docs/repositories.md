@@ -74,7 +74,8 @@ One webhook for all repositories; no hook and no token per repository.
 `CHAPPE_WEBHOOK_SECRET`.
 
 When nothing can reach the service, set `CHAPPE_GITHUB_MODE=poll`: it asks for the App's deliveries every
-`CHAPPE_GITHUB_POLL_EVERY`, with the same parser and the same events.
+`CHAPPE_GITHUB_POLL_EVERY`, with the same parser and the same events. One poll reads the latest 100 deliveries:
+with more than that between two polls, the older ones are missed.
 
 ## Gitea
 
