@@ -7,9 +7,9 @@
 use std::fmt::Write;
 
 use super::{Nav, escape, format_ago, shell};
-use crate::hosts::HostsView;
 use crate::hosts::actions::{HarnessState, Summary, check_result};
 use crate::hosts::health::{DaemonStatus, HarnessRow, Health, HostRow};
+use crate::hosts::{HostsView, UnusedHook};
 use crate::session_label::{Facts, label};
 
 fn health_badge(h: Health) -> &'static str {
@@ -196,6 +196,24 @@ fn summary_html(out: &mut String, s: &Summary) {
     out.push_str("</section>");
 }
 
+/// Webhooks of which nothing is used: most likely the forge sends the wrong events.
+fn webhooks_html(out: &mut String, hooks: &[UnusedHook]) {
+    if hooks.is_empty() {
+        return;
+    }
+    out.push_str(r#"<section class="host"><h2>Webhooks <span class="health h-degraded">● nothing used</span></h2><ul class="actions">"#);
+    for h in hooks {
+        let _ = write!(
+            out,
+            "<li><b>{}</b> ({}): {} deliveries, none used → choose the events listed in the docs (pull request, workflow run, issue comment, release)</li>",
+            escape(&h.repo),
+            escape(&h.forge),
+            h.ignored
+        );
+    }
+    out.push_str("</ul></section>");
+}
+
 /// The summary, then the machines known from the tokens or expected, worst first, then by name.
 pub fn hosts_page(nav: &Nav, view: &HostsView) -> String {
     let mut hosts: Vec<&HostRow> = view.hosts.iter().collect();
@@ -208,6 +226,7 @@ pub fn hosts_page(nav: &Nav, view: &HostsView) -> String {
     for h in hosts {
         host_html(&mut body, h, view.now);
     }
+    webhooks_html(&mut body, &view.webhooks);
     let main = format!(
         r#"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><h1>Hosts</h1><span class="about">machines with a token or a signal, and the expected ones that never joined, their host daemons and harnesses; the same as JSON at <a href="/hosts.json">/hosts.json</a></span></div></header>
 <div class="scroll">{body}</div>"#

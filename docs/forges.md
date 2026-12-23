@@ -29,3 +29,13 @@ before changes nothing.
 
 Every forge is an adapter (`crates/chappe-bus/src/forge/`) that turns its payloads into the same
 events; adding another is one file.
+
+**Watched pull requests** ([coordination](coordination.md)) are read from the same deliveries:
+merged and closed from pull request events, red from workflow runs of the branch, conflicting only
+from a GitHub pull request event that says `mergeable: false` (GitHub often has not computed it
+yet; Gitea says the same while it is checking, so it is not read there). GitLab feeds merged, closed
+and red only.
+
+A webhook that in the last week delivered 20 events or more and none that chappe uses (a hook set to
+send `push` only, say) is listed on the Hosts page. Extra events next to used ones do not list it.
+The limits are `webhooks.window` and `webhooks.unused_after` in the [policy](configuration.md).

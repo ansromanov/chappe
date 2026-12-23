@@ -30,7 +30,13 @@ impl Forge for Gitea {
     }
 
     fn parse(&self, event: &str, payload: &Value) -> Option<ForgeEvent> {
-        hubstyle::parse(event, payload)
+        let mut parsed = hubstyle::parse(event, payload);
+        // Gitea says `mergeable: false` also while it is still checking, and for a draft: that
+        // is no report of a conflict.
+        if let Some(ForgeEvent::Pull(pull)) = &mut parsed {
+            pull.conflicting = false;
+        }
+        parsed
     }
 
     fn task(&self, event: &str, payload: &Value) -> Option<TaskChange> {
@@ -85,6 +91,22 @@ mod tests {
             Gitea.delivery(&headers(&[("x-gitea-event", "release")])),
             None
         );
+    }
+
+    #[test]
+    fn mergeable_false_of_gitea_is_no_conflict_and_of_github_is() {
+        let payload = json!({
+            "action": "opened",
+            "pull_request": {"number": 3, "state": "open", "mergeable": false,
+                             "head": {"ref": "feat/x"}},
+            "repository": {"full_name": "acme/demo"},
+        });
+        let conflicting = |forge: &dyn Forge| match forge.parse("pull_request", &payload) {
+            Some(ForgeEvent::Pull(p)) => p.conflicting,
+            other => panic!("{other:?}"),
+        };
+        assert!(!conflicting(&Gitea));
+        assert!(conflicting(&crate::forge::GitHub));
     }
 
     #[test]

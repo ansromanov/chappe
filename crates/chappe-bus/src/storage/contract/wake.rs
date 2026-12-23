@@ -161,6 +161,7 @@ pub(super) fn message(id: i64, kind: crate::message::Kind, sender: &str, at: i64
         reply_to: None,
         route: None,
         meant_for: None,
+        wakes: false,
     }
 }
 

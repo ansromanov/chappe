@@ -19,6 +19,7 @@ use args::{Command, KINDS, Message, Register, USAGE};
 
 mod activity;
 mod client;
+mod coord;
 mod headless;
 mod http;
 mod install_hooks;
@@ -553,6 +554,9 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
             Ok(client.get(&format!("/v1/topics{q}")))
         }
         Command::Message(m) => message(&client, m, env),
+        command @ (Command::Lease(_) | Command::Quiet(_) | Command::Watch { .. }) => {
+            coord::send(&client, command, env)
+        }
         Command::Policy { project } => Ok(client.get(&format!(
             "/v1/policy{}",
             query(project.as_deref(), None, None)
@@ -625,6 +629,7 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                 1
             };
             match args.first().map(String::as_str) {
+                Some("lease" | "quiet" | "watch") => return coord::print(&body, out, err),
                 Some("register") => match serde_json::from_str::<Handle>(&body) {
                     Ok(h) => {
                         if let Some(id) = registered_session.as_deref() {

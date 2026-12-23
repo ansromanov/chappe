@@ -28,6 +28,9 @@ pub struct QueuedMessage {
     /// A steward's notice offered to the developers that nobody took and that did not fall
     /// back to the owner yet.
     pub open_offer: bool,
+    /// A notice of the service the receiver asked for (a granted lease, a watched pull request,
+    /// a quiet request): it wakes, outside the budget.
+    pub wakes: bool,
 }
 
 /// What deciding on a new topic needs to know (see `chat::topic_refusal`).
@@ -63,6 +66,8 @@ pub struct NewRecord<'a> {
     pub route: Option<&'a str>,
     /// For a message to a branch: the address it was meant for (`branch:<project>/<branch>`).
     pub meant_for: Option<&'a str>,
+    /// See [`QueuedMessage::wakes`].
+    pub wakes: bool,
 }
 
 impl<'a> NewRecord<'a> {
@@ -92,6 +97,7 @@ impl<'a> NewRecord<'a> {
             reply_to: None,
             route: None,
             meant_for: None,
+            wakes: false,
         }
     }
 }

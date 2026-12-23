@@ -19,6 +19,7 @@
 - [The host daemon](host.md)
   - [Live test on Windows](host-windows-live-test.md)
 - [Waking idle sessions](waking.md)
+- [Leases, quiet requests and watched pull requests](coordination.md)
 - [Forge webhooks](forges.md)
 - [Steward bots](steward.md)
 

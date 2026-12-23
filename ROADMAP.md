@@ -32,7 +32,7 @@ first; GitLab support stays as it is.
 
 ## Not planned
 
-Remote start, stop or fork of sessions; subscriptions to events; storing or searching transcripts;
+Remote start, stop or fork of sessions; subscriptions to events (one watch of one pull request, one event, is the exception); storing or searching transcripts;
 reactions and typing indicators; a message router that decides for agents. They add noise or power
 that the closed list of occasions is there to avoid. A good reason to change that is welcome in an
 issue.

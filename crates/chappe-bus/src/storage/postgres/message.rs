@@ -181,6 +181,7 @@ struct OwnedRecord {
     reply_to: Option<i64>,
     route: Option<String>,
     meant_for: Option<String>,
+    wakes: i64,
 }
 
 impl From<&NewRecord<'_>> for OwnedRecord {
@@ -202,6 +203,7 @@ impl From<&NewRecord<'_>> for OwnedRecord {
             reply_to: n.reply_to,
             route: n.route.map(str::to_string),
             meant_for: n.meant_for.map(str::to_string),
+            wakes: i64::from(n.wakes),
         }
     }
 }
@@ -210,8 +212,8 @@ fn add_message(c: &mut Client, n: &OwnedRecord) -> Result<i64> {
     let r = c.query_one(
         "INSERT INTO messages (project, topic, sender, kind, text, created_at, target, to_handle,
                                reply_by, answers, from_project, wait, sender_name, reply_to,
-                               route, meant_for)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+                               route, meant_for, wakes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
          RETURNING id",
         &[
             &n.project,
@@ -230,6 +232,7 @@ fn add_message(c: &mut Client, n: &OwnedRecord) -> Result<i64> {
             &n.reply_to,
             &n.route,
             &n.meant_for,
+            &n.wakes,
         ],
     )?;
     Ok(r.try_get(0)?)
@@ -375,7 +378,7 @@ const QUEUED_COLUMNS: &str =
      m.created_at, m.reply_by,
      m.kind = 'answer' AND EXISTS (SELECT 1 FROM messages q WHERE q.id = m.answers AND q.wait = 1),
      EXISTS (SELECT 1 FROM pull_offers o WHERE o.message_id = m.id
-             AND o.taken_by IS NULL AND o.fell_back_at IS NULL)";
+             AND o.taken_by IS NULL AND o.fell_back_at IS NULL), m.wakes";
 
 fn row_to_queued(r: &Row, at: usize) -> Result<QueuedMessage> {
     let tool: Option<String> = r.try_get(at + 4)?;
@@ -393,6 +396,7 @@ fn row_to_queued(r: &Row, at: usize) -> Result<QueuedMessage> {
         reply_by: r.try_get(at + 10)?,
         answers_waiting_ask: r.try_get(at + 11)?,
         open_offer: r.try_get(at + 12)?,
+        wakes: r.try_get::<_, i64>(at + 13)? != 0,
     })
 }
 

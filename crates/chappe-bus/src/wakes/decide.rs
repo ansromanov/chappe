@@ -33,7 +33,7 @@ pub(crate) fn is_wake_worthy(m: &QueuedMessage, now: i64) -> bool {
         && match m.kind {
             Kind::Ask => m.reply_by.is_none_or(|b| b > now),
             Kind::Answer => true,
-            Kind::Notice => m.open_offer,
+            Kind::Notice => m.open_offer || m.wakes,
             _ => false,
         }
 }
@@ -57,7 +57,7 @@ pub(crate) fn newest_worthy(queue: &[QueuedMessage], now: i64) -> Option<i64> {
 pub(crate) fn answer_waiting(queue: &[QueuedMessage], now: i64) -> bool {
     queue
         .iter()
-        .any(|m| m.kind == Kind::Answer && is_wake_worthy(m, now))
+        .any(|m| (m.kind == Kind::Answer || m.wakes) && is_wake_worthy(m, now))
 }
 
 /// What [`wake_decision`] decides on.
@@ -271,6 +271,7 @@ pub(crate) fn inbox_items(queue: &[QueuedMessage]) -> Vec<InboxItem> {
             topic: m.topic.clone(),
             text: m.text.clone(),
             reply_by: m.reply_by,
+            urgent: m.wakes,
             rendered: String::new(),
         })
         .collect()

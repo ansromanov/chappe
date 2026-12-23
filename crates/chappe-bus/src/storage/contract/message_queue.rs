@@ -208,6 +208,7 @@ contract_tests! {
                         reply_by: Some(T0 + 3600),
                         answers_waiting_ask: false,
                         open_offer: false,
+                        wakes: false,
                     },
                     QueuedMessage {
                         id: 2,
@@ -222,6 +223,7 @@ contract_tests! {
                         reply_by: None,
                         answers_waiting_ask: false,
                         open_offer: false,
+                        wakes: false,
                     },
                 ]
             );

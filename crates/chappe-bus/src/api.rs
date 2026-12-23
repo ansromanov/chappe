@@ -10,6 +10,7 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
+mod coord;
 mod policy;
 mod pulls;
 mod sent;
@@ -44,6 +45,7 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/pulls/take", post(pulls::take_pull))
         .route("/v1/threads/reply", post(threads::reply))
         .route("/v1/host/status", get(host_status))
+        .merge(coord::routes())
         .route("/v1/host/claim", post(host_claim))
         .route("/v1/host/wakes/{id}", post(host_report))
 }
@@ -202,7 +204,9 @@ fn briefing(state: &Shared, me: &Session, now: i64) -> Result<Option<String>, Ap
         .collect();
     let claims = state.store.claims().map_err(SessionError::Store)?;
     let leases = state.store.leases(now).map_err(SessionError::Store)?;
-    if others.is_empty() && leases.is_empty() {
+    let held = state.store.bus_leases_of(Some(&me.project), now)?;
+    let restart = state.store.restart_note(&me.machine, &me.handle, now)?;
+    if others.is_empty() && leases.is_empty() && held.is_empty() && restart.is_none() {
         return Ok(None);
     }
     let mut out = String::new();
@@ -249,6 +253,7 @@ fn briefing(state: &Shared, me: &Session, now: i64) -> Result<Option<String>, Ap
             l.issue
         ));
     }
+    coord::brief(&mut out, me, &held, restart);
     out.push_str("Don't take on someone else's task or branch and don't change a busy resource; don't write to these sessions unless necessary.");
     Ok(Some(out))
 }
@@ -350,6 +355,10 @@ async fn leave_session(
 ) -> Result<Json<StateView>, ApiError> {
     state.store.leave(&agent, &handle, now())?;
     state.notify("board".into());
+    // What it held goes to who waits, at once.
+    for page in state.store.sweep_coordination(now())? {
+        state.notify(page);
+    }
     Ok(Json(StateView {
         state: SessionState::Gone.as_str(),
     }))

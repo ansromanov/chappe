@@ -264,6 +264,8 @@ fn a_session_that_left_with_a_message_waiting_is_not_resumed_for_it() {
 fn pull_event(open: bool) -> crate::forge::ForgeEvent {
     crate::forge::ForgeEvent::Pull(crate::forge::PullState {
         repo: "acme/demo".into(),
+        number: None,
+        conflicting: false,
         branch: BRANCH.into(),
         open,
     })

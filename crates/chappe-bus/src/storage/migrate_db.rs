@@ -51,7 +51,7 @@ pub(crate) const TABLES: &[Table] = &[
     with_id("messages", &[
         "id", "project", "topic", "sender", "kind", "text", "created_at", "target", "to_handle",
         "reply_by", "answers", "from_project", "wait", "sender_name", "reply_to", "route",
-        "meant_for",
+        "meant_for", "wakes",
     ]),
     table("tokens", &["name", "machine", "tool", "token_hash", "created_at", "last_used_at"]),
     table("sessions", &[
@@ -106,6 +106,13 @@ pub(crate) const TABLES: &[Table] = &[
         "expired", "closed",
     ]),
     table("latency_rollup", &["day", "kind", "project", "secs", "n"]),
+    table("bus_leases", &["scope", "resource", "holder", "mode", "since", "until"]),
+    table("lease_waits", &["scope", "resource", "holder", "mode", "secs", "since", "give_up"]),
+    with_id("quiets", &["id", "host", "asker", "why", "at", "by_at", "reported_at"]),
+    table("quiet_members", &["quiet_id", "handle", "ready", "busy_until"]),
+    table("pull_seen", &["repo", "number", "branch", "state", "at"]),
+    table("watches", &["repo", "number", "handle", "at"]),
+    table("told_once", &["key", "at"]),
 ];
 
 /// What was found before (and, for the rows, after) the target's migrations ran.

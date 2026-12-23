@@ -84,8 +84,11 @@ fn pull_request(payload: &Value, repo: String) -> Option<ForgeEvent> {
             };
             Some(ForgeEvent::Pull(PullState {
                 repo,
+                number,
                 branch: branch?,
                 open,
+                // `null` while the forge has not computed it.
+                conflicting: pull["mergeable"].as_bool() == Some(false),
             }))
         }
     }

@@ -1,0 +1,255 @@
+//! Watched pull requests: events instead of polling. The session working on a branch is told
+//! once when its pull request is merged, red or conflicting; a session that watches a pull
+//! request gets one event (merged, closed or red) and the watch ends. All of it is read from
+//! the webhooks: what a forge does not send is not known.
+
+use super::*;
+use crate::forge::{ForgeEvent, RunOutcome, project_of};
+use crate::messaging::canonical_pull;
+use crate::storage::PullSeen;
+
+/// How long ago a session was seen to count as the one working on the branch.
+const AUTHOR_SEEN_SECS: i64 = 86_400;
+
+/// What the watchers of a pull request are told of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Happened {
+    Merged,
+    Closed,
+    Red,
+    Conflicting,
+}
+
+impl Happened {
+    fn state(self) -> &'static str {
+        match self {
+            Happened::Merged => "merged",
+            Happened::Closed => "closed",
+            Happened::Red => "red",
+            Happened::Conflicting => "conflicting",
+        }
+    }
+}
+
+struct Facts<'a> {
+    tx: &'a dyn Tx,
+    repo: String,
+    project: String,
+    now: i64,
+    policy: &'a Policy,
+}
+
+impl Facts<'_> {
+    fn key(&self, branch: &str, what: &str) -> String {
+        format!("{} {branch} {what}", self.repo)
+    }
+
+    fn seen(&self, number: i64, branch: &str, state: &str) -> StoreResult<()> {
+        self.tx.put_pull_seen(&PullSeen {
+            repo: self.repo.clone(),
+            number,
+            branch: branch.to_string(),
+            state: state.to_string(),
+            at: self.now,
+        })
+    }
+
+    /// Tells the watchers of `number` and ends their watch.
+    fn watchers(&self, number: i64, what: Happened, pages: &mut Pages) -> StoreResult<()> {
+        // A conflict does not end a watch: it says merged, closed or red.
+        if what == Happened::Conflicting {
+            return Ok(());
+        }
+        let text = format!(
+            "{}#{number} is {}. Your watch of it has ended.",
+            self.repo,
+            what.state()
+        );
+        for handle in self.tx.watchers(&self.repo, number)? {
+            tell_one(self.tx, &handle, &text, true, self.now, self.policy, pages)?;
+        }
+        self.tx.drop_watches(&self.repo, number)
+    }
+
+    /// Tells the session working on `branch`, once. A watcher of the pull request hears it
+    /// from its watch.
+    fn author(
+        &self,
+        number: Option<i64>,
+        branch: &str,
+        what: Happened,
+        pages: &mut Pages,
+    ) -> StoreResult<()> {
+        if matches!(branch, "main" | "master" | "HEAD") || what == Happened::Closed {
+            return Ok(());
+        }
+        let since = self.now - AUTHOR_SEEN_SECS;
+        let mut found = self.tx.branch_sessions(&self.project, branch, since)?;
+        found.sort_by_key(|s| std::cmp::Reverse(s.last_seen));
+        let Some(author) = found.into_iter().next() else {
+            return Ok(());
+        };
+        if let Some(n) = number
+            && what != Happened::Conflicting
+            && self.tx.watchers(&self.repo, n)?.contains(&author.handle)
+        {
+            return Ok(());
+        }
+        // A merge is of one pull request; red and conflicting are of the branch as it is now.
+        let key = match what {
+            Happened::Merged => self.key(branch, &format!("merged {number:?}")),
+            _ => self.key(branch, what.state()),
+        };
+        if !self.tx.mark_told(&key, self.now)? {
+            return Ok(());
+        }
+        let pull = number.map_or(String::new(), |n| format!("#{n}"));
+        let state = match what {
+            Happened::Conflicting => "in conflict with its base",
+            other => other.state(),
+        };
+        let text = format!(
+            "Your pull request {}{pull} (branch {branch}) is {state}.",
+            self.repo
+        );
+        tell(
+            self.tx,
+            &[author],
+            &text,
+            true,
+            self.now,
+            self.policy,
+            pages,
+        )
+    }
+
+    /// The branch moved or passed: what was told of it may be told again.
+    fn fresh(&self, branch: &str) -> StoreResult<()> {
+        for what in [Happened::Red, Happened::Conflicting] {
+            self.tx.forget_told(&self.key(branch, what.state()))?;
+        }
+        Ok(())
+    }
+}
+
+/// What an event of a forge means for watchers and authors.
+pub(crate) fn on_forge_in(
+    tx: &dyn Tx,
+    event: &ForgeEvent,
+    now: i64,
+    policy: &Policy,
+) -> StoreResult<Vec<String>> {
+    let Some(project) = project_of(event.repo()) else {
+        return Ok(vec![]);
+    };
+    let f = Facts {
+        tx,
+        repo: event.repo().to_ascii_lowercase(),
+        project,
+        now,
+        policy,
+    };
+    let mut pages = Pages::default();
+    match event {
+        ForgeEvent::Merged(m) | ForgeEvent::Closed(m) => {
+            let what = match event {
+                ForgeEvent::Merged(_) => Happened::Merged,
+                _ => Happened::Closed,
+            };
+            let branch = m.branch.as_deref();
+            if let (Some(number), Some(branch)) = (m.number, branch) {
+                f.seen(number, branch, what.state())?;
+            }
+            if let Some(branch) = branch {
+                f.author(m.number, branch, what, &mut pages)?;
+            }
+            if let Some(number) = m.number {
+                f.watchers(number, what, &mut pages)?;
+            }
+        }
+        ForgeEvent::Pushed(p) => {
+            if let Some(branch) = p.branch.as_deref() {
+                f.seen(p.number, branch, "open")?;
+                f.fresh(branch)?;
+            }
+        }
+        ForgeEvent::Pull(p) => {
+            if let Some(number) = p.number {
+                let state = match (p.open, tx.pull_seen(&f.repo, number)?) {
+                    (false, _) => "closed".to_string(),
+                    // An event that only edits the pull request says nothing of its checks.
+                    (true, Some(old)) if old.state == "red" => old.state,
+                    (true, _) => "open".to_string(),
+                };
+                f.seen(number, &p.branch, &state)?;
+            }
+            if p.open && p.conflicting {
+                f.author(p.number, &p.branch, Happened::Conflicting, &mut pages)?;
+            }
+        }
+        ForgeEvent::Run(r) if r.branch != r.default_branch => match r.outcome {
+            RunOutcome::Passed => {
+                f.fresh(&r.branch)?;
+                for pull in tx.pulls_on(&f.repo, &r.branch)? {
+                    if pull.state == "red" {
+                        f.seen(pull.number, &r.branch, "open")?;
+                    }
+                }
+            }
+            RunOutcome::Failed => {
+                let pulls = tx.pulls_on(&f.repo, &r.branch)?;
+                let open: Vec<i64> = pulls
+                    .iter()
+                    .filter(|p| matches!(p.state.as_str(), "open" | "red"))
+                    .map(|p| p.number)
+                    .collect();
+                f.author(open.last().copied(), &r.branch, Happened::Red, &mut pages)?;
+                for number in open {
+                    f.seen(number, &r.branch, "red")?;
+                    f.watchers(number, Happened::Red, &mut pages)?;
+                }
+            }
+            RunOutcome::Other => {}
+        },
+        _ => {}
+    }
+    Ok(pages.into_vec())
+}
+
+impl Store {
+    /// The session waits for `pull` (`owner/repo#7`) to be merged, closed or red. Returns
+    /// what it is already, when there is nothing to wait for.
+    pub fn watch(
+        &self,
+        agent: &Agent,
+        handle: &str,
+        pull: &str,
+        now: i64,
+    ) -> Result<Option<String>, SessionError> {
+        let Some(pull) = canonical_pull(pull) else {
+            return Err(SessionError::Invalid(
+                "a pull request is OWNER/REPO#NUMBER".into(),
+            ));
+        };
+        let Some((repo, number)) = pull
+            .split_once('#')
+            .and_then(|(r, n)| Some((r, n.parse::<i64>().ok()?)))
+        else {
+            return Err(SessionError::Invalid(
+                "a pull request is OWNER/REPO#NUMBER".into(),
+            ));
+        };
+        self.atomic_write(|tx| {
+            if let Err(e) = caller(tx, agent, handle, now)? {
+                return Ok(Err(e));
+            }
+            if let Some(seen) = tx.pull_seen(repo, number)?
+                && seen.state != "open"
+            {
+                return Ok(Ok(Some(seen.state)));
+            }
+            tx.add_watch(repo, number, handle, now)?;
+            Ok(Ok(None))
+        })?
+    }
+}

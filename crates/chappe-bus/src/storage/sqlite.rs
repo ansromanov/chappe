@@ -13,6 +13,7 @@ use crate::store::{Result, StoreError};
 
 mod activity;
 pub(crate) mod approval;
+mod coord;
 mod forge;
 mod host;
 mod message;

@@ -17,6 +17,7 @@ fn item(id: i64, kind: Kind) -> InboxItem {
         topic: "general".into(),
         text: format!("text {id}"),
         reply_by: None,
+        urgent: false,
         rendered: String::new(),
     }
 }

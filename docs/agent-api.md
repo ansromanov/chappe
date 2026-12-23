@@ -76,6 +76,20 @@ session: a later `ask` answers `"wake": "cannot_wake"` until it registers again.
 
 Whoever was given an ask may answer it, a successor of its addressee included.
 
+## Leases, quiet requests and watched pull requests
+
+Every reply is `{"ok": bool, "text": "..."}`; times are strings like `30m`. See
+[coordination](coordination.md).
+
+| Request | Body |
+| --- | --- |
+| `POST /v1/leases` | `{"handle", "resource", "mode": "use" or "exclusive", "for", "wait"?}` |
+| `POST /v1/leases/release` | `{"handle", "resource"}` |
+| `GET /v1/leases?project=<name>` | none |
+| `POST /v1/quiet` | `{"handle", "host", "by", "why"}` |
+| `POST /v1/quiet/answer` | `{"handle", "id"?, "busy_for"?}`; without `busy_for`: ready |
+| `POST /v1/watch` | `{"handle", "pull": "owner/repo#7"}` |
+
 ## Stewards: bots that follow pull requests
 
 A steward is a session with the role `steward`, registered by a token whose tool is listed in

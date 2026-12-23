@@ -135,9 +135,12 @@ pub struct Pushed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PullState {
     pub repo: String,
+    pub number: Option<i64>,
     /// The branch the pull request came from.
     pub branch: String,
     pub open: bool,
+    /// The forge says it cannot be merged because of a conflict.
+    pub conflicting: bool,
 }
 
 /// A published release.
@@ -383,6 +386,8 @@ impl Store {
                 ForgeEvent::Release(e) => release(tx, e, &project, now, &mut out)?,
                 ForgeEvent::Run(e) => workflow_run(tx, e, &project, now, &mut out)?,
             }
+            out.pages
+                .extend(crate::coord::on_forge_in(tx, event, now, &policy)?);
             Ok(out.refresh())
         })
     }

@@ -61,6 +61,14 @@ Times are seconds, or a string ending in `s`, `m`, `h` or `d`.
 | `sessions.dormant` | 1d | no |
 | `collisions.tell_again` | 1h | no |
 | `retention.keep` | 14d | no |
+| `leases.max_for` | 1d | no |
+| `leases.max_wait` | 1d | no |
+| `quiet.max_by` | 4h | no |
+| `quiet.tell_after` | 1h | no |
+| `webhooks.window` | 7d | no |
+| `webhooks.unused_after` | 20 | no |
+
+The top-level key `resources` names the [shared resources](coordination.md#leases) of each project.
 
 A project's value of a `messaging.*` setting is that of the sender's project; `wakes.per_hour`
 that of the woken session's. In Kubernetes set `config.policy` of the chart.

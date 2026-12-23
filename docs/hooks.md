@@ -86,6 +86,11 @@ nothing, so a subagent cannot end the parent's session; a subagent's brief shoul
 flag. A top-level `leave` still ends the session, and ADR 0006 decision 2 revives it under the same
 handle on the next act.
 
+Subagents are not shown under their parent. Checked live with Claude Code 2.1.352: the input of
+`SubagentStart` has `agent_id`, `agent_type` and the directory of the parent, but neither the task
+of the subagent nor its branch; the task appears only in `background_tasks` of `SubagentStop`,
+when it is over ([#38](https://github.com/ansromanov/chappe/issues/38)).
+
 ### The branch follows the worktree
 
 A session often starts in a parent directory or on `main` and then works in a git worktree of

@@ -119,8 +119,10 @@ mod tests {
         let pull = |open| {
             Some(ForgeEvent::Pull(crate::forge::PullState {
                 repo: "acme/demo".into(),
+                number: Some(3),
                 branch: "feat/login".into(),
                 open,
+                conflicting: false,
             }))
         };
         assert_eq!(

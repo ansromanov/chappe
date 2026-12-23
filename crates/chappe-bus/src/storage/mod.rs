@@ -9,6 +9,7 @@
 
 pub mod activity;
 pub mod approval;
+pub mod coord;
 mod engine;
 mod error;
 pub mod fake;
@@ -48,6 +49,7 @@ mod contract;
 
 pub use activity::{ActivityStore, CollisionKey, ReportedEdits, ToldCollision};
 pub use approval::{ApprovalCounts, ApprovalStore, NewApproval};
+pub use coord::{BusLease, CoordStore, LeaseWait, Mode, PullSeen, Quiet, QuietMember, WebhookUse};
 pub use engine::Engine;
 pub use error::{Result, StoreError};
 pub use forge::{
@@ -96,5 +98,6 @@ pub trait Tx:
     + TaskStore
     + PullStore
     + RetentionStore
+    + CoordStore
 {
 }
