@@ -34,7 +34,8 @@ pub(super) fn line(state: &mut State, account: &str, subagent: &str, text: &str)
     if v["type"] != "assistant" || !message["usage"].is_object() {
         return;
     }
-    let model = message["model"].as_str().unwrap_or_default();
+    let model = message["model"].as_str().filter(|m| !m.is_empty());
+    let model = model.unwrap_or("unknown");
     if model == "<synthetic>" {
         return;
     }
