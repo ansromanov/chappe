@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 mod coord;
 mod policy;
 mod pulls;
-mod repos;
 mod sent;
 mod threads;
 mod usage;
@@ -37,6 +36,7 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/v1/whoami", get(whoami))
         .route("/v1/policy", get(policy::view))
+        .route("/v1/repository", get(policy::repository))
         .route("/v1/sessions", post(register_session).get(list_sessions))
         .route("/v1/sessions/{handle}", delete(leave_session))
         .route("/v1/sessions/{handle}/beat", post(beat_session))
@@ -50,7 +50,6 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/threads/reply", post(threads::reply))
         .route("/v1/host/status", get(host_status))
         .merge(coord::routes())
-        .merge(repos::routes())
         .route("/v1/host/claim", post(host_claim))
         .route("/v1/host/wakes/{id}", post(host_report))
         .merge(usage::routes())

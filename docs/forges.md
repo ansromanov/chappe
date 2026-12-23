@@ -7,6 +7,9 @@ events: an issue claimed, a lease on a shared resource, a merged pull request, a
 **GitHub and Gitea are the supported forges, GitHub first.** GitLab works, but is not tested or
 extended further.
 
+Instead of a webhook per repository, a [GitHub App or a Gitea bot account](repositories.md) connects all
+of them at once.
+
 Point a webhook of the repository at the path of its forge and give it the shared secret
 (`CHAPPE_WEBHOOK_SECRET`, or `CHAPPE_WEBHOOK_SECRET_FILE`; the receivers are off without it):
 

@@ -15,13 +15,11 @@ pub(crate) struct Migration {
     pub postgres: &'static str,
 }
 
-/// The PostgreSQL side of the steps that shipped before the PostgreSQL backend existed.
-/// A PostgreSQL database never was at those versions: the last of them creates its whole
-/// schema at once ([`postgres::BASELINE`]). Every step after it carries real DDL for both.
+/// The PostgreSQL side of the steps older than that backend: the last of them creates the
+/// whole schema at once ([`postgres::BASELINE`]); every later step has DDL for both.
 const BEFORE_POSTGRES: &str = "";
 
-/// Each entry moves the schema one version up. Never edit an entry that has shipped: add
-/// one, with both its SQLite and its PostgreSQL DDL.
+/// Each entry is one version up. Never edit one that has shipped: add one, for both.
 pub(crate) const MIGRATIONS: &[Migration] = &[
     Migration {
         sqlite: "

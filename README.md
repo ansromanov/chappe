@@ -118,7 +118,8 @@ other; `chappe sent` shows delivery state for recent asks, and `chappe` without 
 | Gitea | supported: `/hooks/gitea` |
 | GitLab | works, kept, not developed further |
 
-Event lists and setup: [docs/forges.md](docs/forges.md). Hooks for more agents are on the
+Event lists and setup: [docs/forges.md](docs/forges.md). A `.chappe.yaml` in a repository and a GitHub App
+connect repositories without a webhook each: [docs/repositories.md](docs/repositories.md). Hooks for more agents are on the
 [roadmap](ROADMAP.md).
 
 ## How it fits together

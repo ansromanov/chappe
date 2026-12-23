@@ -22,6 +22,7 @@
 - [Waking idle sessions](waking.md)
 - [Leases, quiet requests and watched pull requests](coordination.md)
 - [Forge webhooks](forges.md)
+- [.chappe.yaml and connecting the forges](repositories.md)
 - [Steward bots](steward.md)
 
 # Reference

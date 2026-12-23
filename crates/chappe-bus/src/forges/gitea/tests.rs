@@ -63,7 +63,7 @@ fn a_hook_is_made_once_and_taken_away_only_if_it_is_ours() {
         g.hook(&repo(), true, false).unwrap().as_deref(),
         Some("create webhook")
     );
-    assert_eq!(http.asked(), [list.clone()]);
+    assert_eq!(http.asked(), std::slice::from_ref(&list));
     assert!(g.hook(&repo(), true, true).unwrap().is_some());
     let body: Value = serde_json::from_str(
         http.sent

@@ -247,3 +247,27 @@ fn the_project_a_file_names_wins_over_the_remote_and_the_map() {
     let mapped = choose("web", Some("web"), "web=all-web");
     assert_eq!(named_by_file(mapped, None).project, "all-web");
 }
+
+#[test]
+fn a_session_takes_the_project_the_file_of_its_checkout_names() {
+    use crate::Env;
+    let root = temp_root("named");
+    let checkout = root.join("web");
+    if !git_repo(&checkout, Some("git@forge.example:owner/web.git")) {
+        eprintln!("git is not available: skipped");
+        return;
+    }
+    std::fs::write(checkout.join(".chappe.yaml"), "project: shop\n").unwrap();
+    std::fs::create_dir_all(checkout.join("src")).unwrap();
+    let vars = [(
+        "CHAPPE_PROJECTS_ROOT".to_string(),
+        root.display().to_string(),
+    )];
+    let env = Env {
+        vars: vars.into_iter().collect(),
+        cwd: None,
+    };
+    let place = crate::hook::placement(&env, checkout.join("src").to_str()).unwrap();
+    assert_eq!(place.project, "shop", "{}", place.why);
+    std::fs::remove_dir_all(root).unwrap();
+}

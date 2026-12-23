@@ -80,8 +80,7 @@ impl Notify {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RepoFile {
-    #[serde(deserialize_with = "version")]
-    version: (),
+    version: Version,
     #[serde(deserialize_with = "project")]
     pub project: Option<String>,
     pub events: Option<Vec<Event>>,
@@ -98,15 +97,22 @@ impl RepoFile {
     }
 }
 
-// The checks run while the value is read, so that the error carries its line.
+/// `version`: only 1 is known.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Version;
 
-fn version<'de, D: Deserializer<'de>>(d: D) -> Result<(), D::Error> {
-    match u64::deserialize(d) {
-        Ok(1) => Ok(()),
-        Ok(v) => Err(D::Error::custom(format!("version: {v} is not known, only 1"))),
-        Err(e) => Err(e),
+impl<'de> Deserialize<'de> for Version {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Version, D::Error> {
+        match u64::deserialize(d)? {
+            1 => Ok(Version),
+            v => Err(D::Error::custom(format!(
+                "version: {v} is not known, only 1"
+            ))),
+        }
     }
 }
+
+// The checks run while the value is read, so that the error carries its line.
 
 fn project<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     let name = String::deserialize(d)?;

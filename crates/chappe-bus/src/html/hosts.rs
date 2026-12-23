@@ -214,6 +214,24 @@ fn webhooks_html(out: &mut String, hooks: &[UnusedHook]) {
     out.push_str("</ul></section>");
 }
 
+fn repositories_html(out: &mut String, errors: &[crate::repos::RepoError]) {
+    if errors.is_empty() {
+        return;
+    }
+    out.push_str(r#"<section class="host"><h2>Repositories <span class="health h-degraded">● file refused</span></h2><ul class="actions">"#);
+    for e in errors {
+        let _ = write!(
+            out,
+            "<li><b>{}</b> ({}): {}: {} → the last good version stays in force; test it with chappe config check</li>",
+            escape(&e.repo),
+            escape(&e.forge),
+            escape(&e.file),
+            escape(&e.error)
+        );
+    }
+    out.push_str("</ul></section>");
+}
+
 /// The summary, then the machines known from the tokens or expected, worst first, then by name.
 pub fn hosts_page(nav: &Nav, view: &HostsView) -> String {
     let mut hosts: Vec<&HostRow> = view.hosts.iter().collect();
@@ -227,6 +245,7 @@ pub fn hosts_page(nav: &Nav, view: &HostsView) -> String {
         host_html(&mut body, h, view.now);
     }
     webhooks_html(&mut body, &view.webhooks);
+    repositories_html(&mut body, &view.repositories);
     let main = format!(
         r#"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><h1>Hosts</h1><span class="about">machines with a token or a signal, and the expected ones that never joined, their host daemons and harnesses; the same as JSON at <a href="/hosts.json">/hosts.json</a></span></div></header>
 <div class="scroll">{body}</div>"#
