@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.18.1 (2026-12-23)
+
+### Bug fixes
+- Publish a release without waiting for macOS (#317)
+
 ## v0.18.0 (2026-12-23)
 
 ### Features
