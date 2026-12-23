@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.17.1 (2026-12-23)
+
+### Bug fixes
+- A headless run is never held by the waiter (#310)
+
 ## v0.17.0 (2026-12-22)
 
 ### Bug fixes
