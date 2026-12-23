@@ -70,7 +70,7 @@ fn approval_card(a: &crate::messaging::Approval, now: i64) -> String {
             };
             format!(
                 r#"<div class="approval pending" role="group" aria-label="Approval request"><p>{what}. Expires in {left}. Approving is a signal to the agent for this action, target and commit, once; chappe executes nothing.</p><div class="buttons">{approve}{deny}</div></div>"#,
-                left = format_ago((a.expires_at - now).max(0)),
+                left = format_duration(a.expires_at - now),
                 approve = button("approve", "Approve"),
                 deny = button("deny", "Deny"),
             )
@@ -123,7 +123,7 @@ pub fn error_page(nav: &Nav, title: &str, reason: &str, back: &str) -> String {
 }
 
 fn secs(v: Option<i64>) -> String {
-    v.map_or("–".to_string(), format_ago)
+    v.map_or("–".to_string(), format_duration)
 }
 
 fn table(head: &[&str], rows: Vec<Vec<String>>) -> String {

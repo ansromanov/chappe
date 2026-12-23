@@ -34,6 +34,11 @@ cargo test --workspace --locked
 python3 scripts/check-file-size.py
 ```
 
+A change to the owner's pages also runs the browser test, which needs Playwright for Python
+(`pip install playwright==1.66.1 && playwright install chromium-headless-shell` in a virtual
+environment): `cargo build -p chappe-bus && python3 scripts/browser_test.py`. It opens every page
+of the router; add a new page to its list.
+
 The whole workspace builds and tests on Windows too (CI has a `windows-latest` job; a pull request runs Linux only, main runs all three OSes, and the label `ci:full` runs all three on a pull request - use it for a change that touches platform code). Tests that need a
 shell script or a POSIX path are `#[cfg(unix)]` and say why.
 

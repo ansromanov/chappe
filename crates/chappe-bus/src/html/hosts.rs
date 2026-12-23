@@ -8,7 +8,7 @@ use std::fmt::Write;
 
 use super::{Nav, escape, format_ago, shell};
 use crate::hosts::HostsView;
-use crate::hosts::actions::{HarnessState, Summary, check_hint, check_result};
+use crate::hosts::actions::{HarnessState, Summary, check_result};
 use crate::hosts::health::{DaemonStatus, HarnessRow, Health, HostRow};
 use crate::session_label::{Facts, label};
 
@@ -92,7 +92,10 @@ fn harness_html(out: &mut String, machine: &str, h: &HarnessRow, now: i64) {
         signal = escape(&ago(now, h.last_signal)),
         wake = escape(&wake),
     );
-    list(out, "reasons", &h.reasons);
+    // A harness with a fault has its action in the summary; only what is unknown is said here.
+    if h.health <= Health::Unknown {
+        list(out, "reasons", &h.reasons);
+    }
     list(out, "notes", &h.notes);
     if h.sessions.is_empty() {
         return;
@@ -137,27 +140,28 @@ fn host_html(out: &mut String, h: &HostRow, now: i64) {
         },
         daemon = daemon_line(h, now),
     );
-    list(out, "actions", h.actions.iter().map(|a| &a.text));
-    list(out, "reasons", &h.reasons);
     if !h.checks.is_empty() {
-        out.push_str(r#"<table class="stats"><thead><tr><th>Check</th><th>Result</th><th>Detail</th><th>Fix</th></tr></thead><tbody>"#);
+        out.push_str(r#"<table class="stats"><thead><tr><th>Check</th><th>Result</th><th>Detail</th></tr></thead><tbody>"#);
         for c in &h.checks {
             let class = match c.ok {
                 Some(true) => "h-ok",
                 Some(false) => "h-degraded",
                 None => "h-unknown",
             };
-            let fix = match c.ok {
-                Some(false) => check_hint(&c.name).unwrap_or(""),
-                _ => "",
+            // The detail of a failed check may be in its action already.
+            let own = format!("{} failed: {}", c.name, c.detail);
+            let told = !c.detail.is_empty() && h.actions.iter().any(|a| a.text.starts_with(&own));
+            let detail = if c.ok == Some(false) && told {
+                "see above"
+            } else {
+                &c.detail
             };
             let _ = write!(
                 out,
-                r#"<tr><td>{}</td><td><span class="health {class}">{}</span></td><td>{}</td><td>{}</td></tr>"#,
+                r#"<tr><td>{}</td><td><span class="health {class}">{}</span></td><td>{}</td></tr>"#,
                 escape(&c.name),
                 check_result(c.ok),
-                escape(&c.detail),
-                escape(fix)
+                escape(detail)
             );
         }
         out.push_str("</tbody></table>");

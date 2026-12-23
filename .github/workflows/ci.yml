@@ -73,6 +73,16 @@ jobs:
         uses: ./.github/actions/postgres-tls
       - name: Tests
         run: cargo test --workspace --locked
+      # Every page in a headless browser, with a filled and an empty database (scripts/browser_test.py).
+      - name: Browser test of the pages
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          CHAPPE_BROWSER_CHANNEL: chrome
+        run: |
+          python3 -m venv "$RUNNER_TEMP/browser"
+          "$RUNNER_TEMP/browser/bin/pip" install --quiet playwright==1.66.1
+          cargo build --locked -p chappe-bus
+          "$RUNNER_TEMP/browser/bin/python" scripts/browser_test.py
       - name: Stop PostgreSQL with TLS
         if: always() && matrix.os == 'ubuntu-latest'
         run: docker stop chappe-pg-tls

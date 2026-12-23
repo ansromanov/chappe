@@ -464,7 +464,11 @@ fn a_session_is_one_line_with_its_name_agent_and_place_everywhere() {
     let people = people_fragment(&[named.clone()], 1000, WEEK);
     assert!(people.contains(line), "{people}");
     let board = board_fragment(&[named.clone()], &[], &HashMap::new(), 1000);
-    assert!(board.contains(&format!("<td>{line}</td>")), "{board}");
+    // The board has columns for the agent and the branch: the name and the handle only.
+    assert!(
+        board.contains(r#"<span class="sname">Graphics &amp; sound</span> <span class="handle">audio-1111</span>"#),
+        "{board}"
+    );
     // A message of a registered session: the same line, from the registry, with the handle
     // as a link to the session.
     let feed = messages_fragment_with(&[msg(1, "audio-1111", "x", 0)], &senders(&[named]), 1000);
@@ -827,7 +831,7 @@ fn the_board_says_what_a_session_does_and_escapes_it() {
         tool: Some("Bash".into()),
         command: Some("echo <b>x</b>".into()),
         files: vec!["a.rs".into(), "b.rs".into()],
-        repo: None,
+        repo: Some("forge.example/acme/<b>".into()),
         root: None,
         at: 990,
     });
@@ -840,11 +844,8 @@ fn the_board_says_what_a_session_does_and_escapes_it() {
         1000,
     );
     assert!(out.contains("<th>Doing</th>"), "{out}");
-    assert!(
-        out.contains("Bash: echo &lt;b&gt;x&lt;/b&gt;, 2 files"),
-        "{out}"
-    );
-    assert!(!out.contains("<b>x</b>"));
+    assert!(out.contains("<td>Bash · &lt;b&gt;</td>"), "{out}");
+    assert!(!out.contains("<b>") && !out.contains("echo"));
     // An old record is not what the session does now.
     let out = board_fragment_with(
         &[s],
@@ -911,7 +912,7 @@ fn a_session_that_is_working_shows_what_it_does_in_the_people_column() {
     });
     let out = people_fragment(&[s], 10, WEEK);
     assert!(
-        out.contains(r#"<div class="meta doing">Edit, 1 file</div>"#),
+        out.contains(r#"<div class="meta doing">Edit</div>"#),
         "{out}"
     );
 }
@@ -982,7 +983,7 @@ fn the_page_of_a_session_is_its_card() {
         "<dt>Worktree</dt><dd>/home/x</dd>",
         "<dt>State</dt><dd>active</dd>",
         "<dt>Last signal</dt><dd>12 s ago</dd>",
-        "<dt>Doing</dt><dd>Bash: cargo test &lt;all&gt;</dd>",
+        "<dt>Doing</dt><dd>Bash</dd>",
         "<dt>Started</dt><dd>1 January 1970, 00:00 UTC</dd>",
         "<dt>Roles</dt><dd>audio, desktop</dd>",
     ] {
@@ -1550,4 +1551,101 @@ fn a_follow_up_of_the_service_shows_under_its_notice_and_opens_no_thread_of_its_
         page.contains("dev-2 takes it") && page.contains("↳ in thread #7"),
         "{page}"
     );
+}
+
+/// The defects of issue #308.
+mod defects {
+    use super::*;
+    use crate::activity::Activity;
+    use crate::messaging::{Approval, ApprovalState, Thread, ThreadState};
+    use crate::stats::{Latency, Period, Stats};
+
+    fn working(command: &str) -> Session {
+        let mut s = session("audio-1", "demo", 100);
+        s.name = Some("Mixer".into());
+        s.branch = Some("feat/mixer".into());
+        s.activity = Some(Activity {
+            tool: Some("Bash".into()),
+            command: Some(command.into()),
+            files: vec!["a.rs".into()],
+            repo: Some("forge.example/acme/demo".into()),
+            root: None,
+            at: 100,
+        });
+        s
+    }
+
+    #[test]
+    fn the_menu_marks_the_board_only_on_the_board() {
+        let out = error_page(&nav(), "Error", "x", "/");
+        assert!(!out.contains(r#"class="board-link current""#), "{out}");
+        let out = notifications_page(&nav(), &[], 0);
+        assert!(!out.contains(r#"class="board-link current""#), "{out}");
+    }
+
+    #[test]
+    fn a_duration_is_not_written_as_a_moment() {
+        let times = Latency {
+            count: 3,
+            median: Some(95),
+            p95: Some(14_400),
+        };
+        let stats = Stats {
+            today: Period {
+                deliveries: times,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let out = stats_page(&nav(), &stats, 1000);
+        assert!(out.contains("median 1 min 35 s · 95th 4 h"), "{out}");
+        assert!(!out.contains("4 h ago"), "{out}");
+    }
+
+    #[test]
+    fn an_approval_expires_in_a_duration() {
+        let thread = Thread {
+            root: msg(1, "audio-1", "may I", 0),
+            replies: vec![],
+            state: ThreadState::Open,
+            queued: Default::default(),
+        };
+        let approval = Approval {
+            id: 1,
+            handle: "audio-1".into(),
+            project: "demo".into(),
+            action: "merge".into(),
+            target: "#1".into(),
+            head: None,
+            state: ApprovalState::Pending,
+            created_at: 0,
+            expires_at: 1800,
+        };
+        let out = thread_page(&nav(), &thread, Some(&approval), &Senders::new(), 0);
+        assert!(out.contains("Expires in 30 min."), "{out}");
+    }
+
+    #[test]
+    fn what_a_session_does_is_the_tool_and_the_repository_only() {
+        let s = working("cat /made/up/private/file --token-file /made/up/t");
+        let people = people_fragment(std::slice::from_ref(&s), 110, WEEK);
+        assert!(
+            people.contains(r#"<div class="meta doing">Bash · demo</div>"#),
+            "{people}"
+        );
+        let board = board_fragment(std::slice::from_ref(&s), &[], &HashMap::new(), 110);
+        let card = dm_page(&nav(), &s, &[], &[], None, 110);
+        for out in [&people, &board, &card] {
+            assert!(!out.contains("/made/up/private"), "{out}");
+            assert!(!out.contains("forge.example"), "{out}");
+        }
+    }
+
+    #[test]
+    fn a_board_row_does_not_repeat_the_columns_in_the_name() {
+        let out = board_fragment(&[working("ls")], &[], &HashMap::new(), 110);
+        assert!(out.contains(r#"<span class="sname">Mixer</span>"#), "{out}");
+        assert!(!out.contains(r#"class="sagent""#), "{out}");
+        assert!(!out.contains(r#"class="splace""#), "{out}");
+    }
 }

@@ -138,3 +138,41 @@ fn an_expected_machine_that_never_joined_is_a_row_and_an_action() {
     );
     assert!(!html.contains("● broken"), "its badge says never joined");
 }
+
+#[test]
+fn each_fault_is_printed_once() {
+    let mut f = facts("host-a");
+    f.last_poll = Some(NOW - 7200);
+    f.report.as_mut().unwrap().1.checks = vec![Check {
+        name: "host_token_file".into(),
+        ok: Some(false),
+        detail: "readable by others".into(),
+    }];
+    let html = page(vec![f]);
+    for text in [
+        "has not asked for work",
+        "readable by others",
+        "chmod 600 the host token file",
+    ] {
+        assert_eq!(html.matches(text).count(), 1, "{text}: {html}");
+    }
+    assert!(html.contains("<td>host_token_file</td>"), "{html}");
+}
+
+#[test]
+fn only_a_detail_that_the_action_tells_is_left_out() {
+    let mut f = facts("host-a");
+    f.last_poll = Some(NOW - 7200);
+    f.report.as_mut().unwrap().1.checks = ["", "work"]
+        .iter()
+        .enumerate()
+        .map(|(n, detail)| Check {
+            name: ["host_token_file", "wait_hook"][n].into(),
+            ok: Some(false),
+            detail: (*detail).into(),
+        })
+        .collect();
+    let html = page(vec![f]);
+    assert!(!html.contains("see above"), "{html}");
+    assert!(html.contains("<td>work</td>"), "{html}");
+}

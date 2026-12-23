@@ -23,6 +23,15 @@
       if (!isNaN(d)) t.textContent = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
     });
   };
+  // The headers of a table name its cells where a narrow screen stacks them.
+  const labelCells = (root) => {
+    root.querySelectorAll('table').forEach((t) => {
+      const heads = [...t.querySelectorAll('thead th')].map((th) => th.textContent);
+      t.querySelectorAll('tbody tr').forEach((tr) => {
+        [...tr.cells].forEach((td, i) => { if (heads[i]) td.dataset.label = heads[i]; });
+      });
+    });
+  };
   const nearBottom = () => feed && feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
   const toBottom = () => { if (feed) feed.scrollTop = feed.scrollHeight; };
   const get = async (url) => {
@@ -95,9 +104,18 @@
     filter.addEventListener('input', applyFilter);
   }
 
+  // A topic has a fragment of its own; the page of a session or of a thread has none, so
+  // its feed is taken from the page fetched again.
+  const feedHtml = async () => {
+    if (project) return get('/p/' + encodeURIComponent(project) + '/' + encodeURIComponent(topic) + '/messages');
+    const page = await get(location.pathname);
+    if (page === null) return null;
+    const fresh = new DOMParser().parseFromString(page, 'text/html').getElementById('messages');
+    return fresh && fresh.innerHTML;
+  };
   const refreshFeed = async () => {
     if (!feed) return;
-    const html = await get('/p/' + encodeURIComponent(project) + '/' + encodeURIComponent(topic) + '/messages');
+    const html = await feedHtml();
     if (html === null) return;
     const stick = nearBottom();
     feed.innerHTML = html;
@@ -112,7 +130,7 @@
   const refreshBoard = async () => {
     if (!board) return;
     const html = await get('/board');
-    if (html !== null) board.innerHTML = html;
+    if (html !== null) { board.innerHTML = html; labelCells(board); }
   };
   const refreshNav = async () => {
     if (!navBox) return;
@@ -130,7 +148,8 @@
       else if (data === 'board') { refreshBoard(); refreshPeople(); }
       else if (data === 'nav') refreshNav();
       else if (data.startsWith('msg:')) {
-        if (data === 'msg:' + project + '/' + topic) refreshFeed();
+        // Without a project the page does not say which messages are its own.
+        if (!project || data === 'msg:' + project + '/' + topic) refreshFeed();
         refreshNav(); // the counters of the topics
       }
     };
@@ -194,6 +213,7 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 
   localise(document);
+  labelCells(document);
   applyFilter();
   restoreFolds(people);
   // A link to a message opens the topic at that message; otherwise the feed starts at its end.
