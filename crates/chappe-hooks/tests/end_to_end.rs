@@ -1666,3 +1666,51 @@ fn a_wrapped_command_runs_and_keeps_its_exit_code_when_the_bus_is_down() {
     assert_eq!(out.code, 127, "{}", out.err);
     assert!(out.err.contains("not on the bus"), "{}", out.err);
 }
+
+/// #307: two agents of different tools on two machines hand over a resource, and one of
+/// them asks the other whether it is done.
+#[test]
+fn a_lease_is_handed_over_and_a_quiet_is_answered() {
+    let bus = Bus::start();
+    let (devbox, mac) = (bus.env(Some(DEVBOX)), bus.env(Some(MAC)));
+    let register = |env: &Env| {
+        let r = chappe(env, "register --role dev --project demo");
+        assert_eq!(r.code, 0, "{}", r.err);
+        r.out.trim().to_string()
+    };
+    let (a, b) = (register(&devbox), register(&mac));
+
+    let got = chappe(
+        &devbox,
+        &format!("lease exclusive host:mac --for 30m --handle {a}"),
+    );
+    assert_eq!(got.code, 0, "{}", got.err);
+    let refused = chappe(
+        &mac,
+        &format!("lease exclusive host:mac --for 30m --handle {b}"),
+    );
+    assert_eq!(refused.code, 1, "{}", refused.out);
+    assert!(refused.err.contains(&a), "{}", refused.err);
+    let queued = chappe(
+        &mac,
+        &format!("lease exclusive host:mac --for 30m --wait 1h --handle {b}"),
+    );
+    assert!(queued.out.starts_with("queued"), "{}", queued.out);
+    let released = chappe(&devbox, &format!("lease release host:mac --handle {a}"));
+    assert_eq!(released.code, 0, "{}", released.err);
+    let list = chappe(&devbox, "lease list");
+    assert!(list.out.contains(&b), "{}", list.out);
+
+    let asked = chappe(
+        &devbox,
+        &format!("quiet host:mac --by 15m --why restart --handle {a}"),
+    );
+    assert!(asked.out.contains(&b), "{}{}", asked.out, asked.err);
+    let ready = chappe(&mac, &format!("quiet ready --handle {b}"));
+    assert_eq!(ready.code, 0, "{}", ready.err);
+    let inbox = chappe(&devbox, &format!("inbox --handle {a}"));
+    assert!(inbox.out.contains("all ready"), "{}", inbox.out);
+
+    let watched = chappe(&devbox, &format!("watch acme/demo#7 --handle {a}"));
+    assert!(watched.out.starts_with("watching"), "{}", watched.err);
+}

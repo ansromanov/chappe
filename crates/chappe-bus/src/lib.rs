@@ -8,6 +8,7 @@ pub mod auth;
 pub mod chat;
 pub mod collision;
 pub mod config;
+pub mod coord;
 #[cfg(test)]
 mod delivery_tests;
 pub mod dormant;

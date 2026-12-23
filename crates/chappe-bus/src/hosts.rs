@@ -29,6 +29,17 @@ pub struct HostsView {
     /// How many machines need action, and what.
     pub summary: Summary,
     pub hosts: Vec<HostRow>,
+    /// Webhooks that deliver only events the service does not use.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub webhooks: Vec<UnusedHook>,
+}
+
+/// A webhook of which nothing was used in the window (`webhooks.window`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct UnusedHook {
+    pub forge: String,
+    pub repo: String,
+    pub ignored: i64,
 }
 
 impl Store {
@@ -110,7 +121,26 @@ impl Store {
             now,
             summary: summary(&hosts),
             hosts,
+            webhooks: self.unused_hooks(now)?,
         })
+    }
+
+    /// The webhooks that sent `webhooks.unused_after` deliveries or more and none that was
+    /// used. A hook that also sends extra events is not one: something of it is used.
+    fn unused_hooks(&self, now: i64) -> Result<Vec<UnusedHook>> {
+        let policy = self.policy();
+        let since = now - policy.global(crate::policy::WEBHOOK_WINDOW);
+        let after = policy.global(crate::policy::WEBHOOK_UNUSED_AFTER);
+        Ok(self
+            .atomic(|tx| tx.webhook_uses(since))?
+            .into_iter()
+            .filter(|u| u.used == 0 && u.ignored >= after)
+            .map(|u| UnusedHook {
+                forge: u.forge,
+                repo: u.repo,
+                ignored: u.ignored,
+            })
+            .collect())
     }
 }
 

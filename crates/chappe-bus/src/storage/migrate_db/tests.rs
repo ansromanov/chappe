@@ -240,7 +240,15 @@ pub(crate) fn populated(dir: &Path) -> PathBuf {
 /// Rows for the tables the fixture does not write, as the service would write them.
 fn fill_the_rest(c: &Connection) {
     c.execute_batch(
-        "INSERT INTO notes (handle, text, created_at, delivered_at)
+        "INSERT INTO bus_leases VALUES ('app', 'ci', 'dev-1', 'use', 1800000000, 1800000600);
+         INSERT INTO lease_waits VALUES ('app', 'ci', 'dev-2', 'exclusive', 600, 1800000000, 1800000900);
+         INSERT INTO quiets (id, host, asker, why, at, by_at, reported_at)
+             VALUES (1, 'host-a', 'dev-1', 'restart', 1800000000, 1800000900, NULL);
+         INSERT INTO quiet_members VALUES (1, 'dev-2', 0, 1800000500);
+         INSERT INTO pull_seen VALUES ('acme/app', 7, 'feat/x', 'open', 1800000000);
+         INSERT INTO watches VALUES ('acme/app', 7, 'dev-2', 1800000000);
+         INSERT INTO told_once VALUES ('k', 1800000000);
+         INSERT INTO notes (handle, text, created_at, delivered_at)
              VALUES ('dev@host-a', 'a note', 1800000000, NULL);
          INSERT OR IGNORE INTO leases (repo, issue, comment_id, title, kind, agent, action,
                                        result, starts, until, created_at)

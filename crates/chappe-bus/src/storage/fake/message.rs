@@ -38,6 +38,7 @@ pub struct FakeMessage {
     /// For a message to a branch: where it went and the address it was meant for.
     pub route: Option<String>,
     pub meant_for: Option<String>,
+    pub wakes: bool,
 }
 
 /// A delivery of a message to a session.
@@ -74,6 +75,7 @@ fn queued_message(st: &State, m: &FakeMessage) -> QueuedMessage {
             .pull_offers
             .get(&m.id)
             .is_some_and(|o| o.take.is_none() && o.fell_back_at.is_none()),
+        wakes: m.wakes,
     }
 }
 
@@ -425,6 +427,7 @@ macro_rules! message_over_state {
                             reply_to: n.reply_to,
                             route: own(n.route),
                             meant_for: own(n.meant_for),
+                            wakes: n.wakes,
                         },
                     );
                     id

@@ -69,6 +69,13 @@ pub const DORMANT: &str = "sessions.dormant";
 pub const TELL_AGAIN: &str = "collisions.tell_again";
 pub const RETENTION: &str = "retention.keep";
 
+pub const LEASE_MAX_FOR: &str = "leases.max_for";
+pub const LEASE_MAX_WAIT: &str = "leases.max_wait";
+pub const QUIET_MAX_BY: &str = "quiet.max_by";
+pub const QUIET_TELL_AFTER: &str = "quiet.tell_after";
+pub const WEBHOOK_WINDOW: &str = "webhooks.window";
+pub const WEBHOOK_UNUSED_AFTER: &str = "webhooks.unused_after";
+
 /// Every setting there is.
 pub const SETTINGS: &[Setting] = &[
     count(MAX_PER_HOUR, 60, 1, 10_000),
@@ -87,6 +94,15 @@ pub const SETTINGS: &[Setting] = &[
     secs(DORMANT, 86_400, 0, false),
     secs(TELL_AGAIN, 3600, 60, false),
     secs(RETENTION, 14 * 86_400, 0, false),
+    secs(LEASE_MAX_FOR, 86_400, 60, false),
+    secs(LEASE_MAX_WAIT, 86_400, 60, false),
+    secs(QUIET_MAX_BY, 4 * 3600, 60, false),
+    secs(QUIET_TELL_AFTER, 3600, 0, false),
+    secs(WEBHOOK_WINDOW, 7 * 86_400, 3600, false),
+    Setting {
+        per_project: false,
+        ..count(WEBHOOK_UNUSED_AFTER, 20, 1, 100_000)
+    },
 ];
 
 fn setting(name: &str) -> Option<&'static Setting> {
@@ -119,6 +135,8 @@ pub struct Policy {
     env: BTreeMap<&'static str, (i64, &'static str)>,
     file: BTreeMap<&'static str, i64>,
     projects: BTreeMap<String, BTreeMap<&'static str, i64>>,
+    /// Per project, the names of its shared resources (`resources` in the file).
+    resources: BTreeMap<String, Vec<String>>,
 }
 
 impl Policy {
@@ -184,8 +202,27 @@ impl Policy {
                 next.projects.insert(project, values);
             }
         }
+        if let Some(resources) = root.remove("resources") {
+            next.resources = serde_json::from_value(resources)
+                .map_err(|_| "resources: expected {\"project\": [\"name\"]}".to_string())?;
+            if let Some(name) = next
+                .resources
+                .values()
+                .flatten()
+                .find(|n| !resource_name(n))
+            {
+                return Err(format!(
+                    "resources: {name:?}: letters, digits, '.', '_' and '-', up to 40 characters"
+                ));
+            }
+        }
         next.file = read("", Value::Object(root))?;
         Ok(next)
+    }
+
+    /// The shared resources `project` declares.
+    pub fn resources(&self, project: &str) -> &[String] {
+        self.resources.get(project).map_or(&[], Vec::as_slice)
     }
 
     /// Puts the settings without a project into the places that read them without a store.
@@ -201,6 +238,14 @@ impl Policy {
             cell.store(self.global(name), Ordering::Relaxed);
         }
     }
+}
+
+/// A name an agent types; `host:` is for machines and needs no declaring.
+fn resource_name(name: &str) -> bool {
+    (1..=40).contains(&name.len())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 /// `{"section": {"key": value}}` as settings.
@@ -242,7 +287,7 @@ fn read(at: &str, sections: Value) -> Result<BTreeMap<&'static str, i64>, String
 }
 
 /// `30m`, `48h`, `14d` in seconds.
-fn duration(text: &str) -> Option<i64> {
+pub(crate) fn duration(text: &str) -> Option<i64> {
     let (number, unit) = text.split_at_checked(text.len().checked_sub(1)?)?;
     let unit = match unit {
         "s" => 1,

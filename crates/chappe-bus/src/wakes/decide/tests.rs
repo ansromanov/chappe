@@ -17,6 +17,7 @@ fn queued(id: i64, kind: Kind, sender: &str, at: i64) -> QueuedMessage {
         reply_by: None,
         answers_waiting_ask: false,
         open_offer: false,
+        wakes: false,
     }
 }
 

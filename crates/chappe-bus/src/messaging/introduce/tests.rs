@@ -261,7 +261,7 @@ fn intros(s: &Store, handle: &str) -> Vec<(i64, String)> {
     s.atomic(|tx| tx.queued(handle))
         .unwrap()
         .into_iter()
-        .filter(|m| m.sender == CHAPPE)
+        .filter(|m| m.sender == CHAPPE && m.topic == "general")
         .map(|m| (m.id, m.text))
         .collect()
 }
@@ -344,7 +344,8 @@ fn a_merge_without_a_collision_or_a_branch_session_writes_nothing() {
     let s = store();
     let ann = on(&s, "host-a", "feat/x", "Ann");
     let bob = on(&s, "host-b", "feat/y", "Bob");
-    assert!(merged(&s, "d1", HEAD, T0 + 100).is_empty());
+    // Ann is told of her own merge; nobody is introduced.
+    assert!(!merged(&s, "d1", HEAD, T0 + 100).contains(&"msg:app/general".to_string()));
     s.atomic(|tx| tx.end_session(&bob, T0 + 50)).unwrap();
     collide(&s, "src/lib.rs", &ann, &bob, T0 + 10);
     merged(&s, "d2", &"e".repeat(40), T0 + 101);
@@ -381,7 +382,10 @@ fn only_a_merge_into_the_default_branch_introduces() {
     ];
     for (i, case) in cases.into_iter().enumerate() {
         let pages = merged_into(&s, &format!("d{i}"), HEAD, case, T0 + 100);
-        assert!(pages.is_empty(), "{case:?}: {pages:?}");
+        assert!(
+            !pages.contains(&"msg:app/general".to_string()),
+            "{case:?}: {pages:?}"
+        );
         assert!(intros(&s, &bob).is_empty(), "{case:?}");
     }
     // Nothing was marked as told, so the merge into the default branch still introduces.

@@ -13,6 +13,7 @@ use crate::store::Result;
 
 mod activity;
 mod approval;
+mod coord;
 mod forge;
 mod host;
 mod message;
@@ -67,6 +68,7 @@ struct State {
     /// (`delivery` or `answer`), project and seconds.
     latency_rollup: BTreeMap<(i64, &'static str, String, i64), i64>,
     forge: forge::ForgeState,
+    coord: coord::CoordState,
     /// The task cache, by forge, repository, number and kind.
     tasks: BTreeMap<(String, String, i64, crate::tasks::facts::TaskKind), super::StoredTask>,
 }

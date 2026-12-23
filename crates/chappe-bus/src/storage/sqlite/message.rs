@@ -149,8 +149,8 @@ fn add_message(conn: &Connection, n: &NewRecord<'_>) -> rusqlite::Result<i64> {
     conn.execute(
         "INSERT INTO messages (project, topic, sender, kind, text, created_at, target, to_handle,
                                reply_by, answers, from_project, wait, sender_name, reply_to,
-                               route, meant_for)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                               route, meant_for, wakes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         params![
             n.project,
             n.topic,
@@ -167,7 +167,8 @@ fn add_message(conn: &Connection, n: &NewRecord<'_>) -> rusqlite::Result<i64> {
             n.sender_name,
             n.reply_to,
             n.route,
-            n.meant_for
+            n.meant_for,
+            n.wakes
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -309,7 +310,7 @@ const QUEUED_COLUMNS: &str =
      m.created_at, m.reply_by,
      m.kind = 'answer' AND EXISTS (SELECT 1 FROM messages q WHERE q.id = m.answers AND q.wait = 1),
      EXISTS (SELECT 1 FROM pull_offers o WHERE o.message_id = m.id
-             AND o.taken_by IS NULL AND o.fell_back_at IS NULL)";
+             AND o.taken_by IS NULL AND o.fell_back_at IS NULL), m.wakes";
 
 fn row_to_queued(r: &Row<'_>, at: usize) -> rusqlite::Result<QueuedMessage> {
     let kind: String = r.get(at + 1)?;
@@ -332,6 +333,7 @@ fn row_to_queued(r: &Row<'_>, at: usize) -> rusqlite::Result<QueuedMessage> {
         reply_by: r.get(at + 10)?,
         answers_waiting_ask: r.get(at + 11)?,
         open_offer: r.get(at + 12)?,
+        wakes: r.get(at + 13)?,
     })
 }
 

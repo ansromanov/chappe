@@ -49,6 +49,7 @@ mod compose;
 use compose::*;
 
 mod steward;
+pub(crate) use steward::canonical_pull;
 pub use steward::offer::{
     CLAIM_SILENT_SECS, DEADLINE_SECS, Fallback, FallbackReason, MAX_DEVS, TakeError, TakeRequest,
     Taken, decide_fallback,

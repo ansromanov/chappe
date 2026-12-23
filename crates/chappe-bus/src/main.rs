@@ -119,6 +119,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     tokio::spawn(digests(state.clone()));
+    tokio::spawn(coordination(state.clone()));
     if let Some(path) = config.policy_file.clone() {
         tokio::spawn(reload_policy(state.clone(), path, policy_file));
     }
@@ -138,6 +139,18 @@ async fn reload_policy(state: chappe_bus::web::Shared, path: PathBuf, mut file: 
         tick.tick().await;
         // A rejected file is logged by the reload; the previous policy stays.
         let _ = file.reload(&path, &state.store);
+    }
+}
+
+/// Ends leases that ran out, gives queued ones and reports quiets past their deadline.
+async fn coordination(state: chappe_bus::web::Shared) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+    loop {
+        tick.tick().await;
+        match state.store.sweep_coordination(chappe_bus::store::now()) {
+            Ok(pages) => pages.into_iter().for_each(|p| state.notify(p)),
+            Err(e) => eprintln!("chappe-bus: coordination sweep: {e}"),
+        }
     }
 }
 

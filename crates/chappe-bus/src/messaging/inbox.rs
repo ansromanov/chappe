@@ -10,6 +10,11 @@ use crate::wakes::{expire_wakes_in, inbox_items};
 /// The header every delivered message starts with: who it is from, and that it
 /// is a request of another agent, not an instruction of the owner.
 pub fn render(item: &InboxItem) -> String {
+    // What the service itself tells a session (a lease, a quiet request, a watched pull
+    // request): a fact, with nobody to answer.
+    if item.from == CHAPPE && item.topic == crate::forge::EVENTS {
+        return format!("[chappe] {}", item.text);
+    }
     let what = match item.kind {
         Kind::Announce => "announcement",
         Kind::Ask => "request",
@@ -70,6 +75,8 @@ pub struct InboxItem {
     pub topic: String,
     pub text: String,
     pub reply_by: Option<i64>,
+    /// A notice the receiver asked for: it is not held back.
+    pub urgent: bool,
     pub rendered: String,
 }
 
@@ -136,7 +143,7 @@ pub(crate) fn inbox_plan(
     let mut held_back = 0;
     if held.is_some() {
         let before = waiting.len();
-        waiting.retain(|i| matches!(i.kind, Kind::Ask | Kind::Answer | Kind::Owner));
+        waiting.retain(|i| i.urgent || matches!(i.kind, Kind::Ask | Kind::Answer | Kind::Owner));
         held_back = before - waiting.len();
     }
     let next_in_secs = held.map(|l| l + interval - now).filter(|_| held_back > 0);

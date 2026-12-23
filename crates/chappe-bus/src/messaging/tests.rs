@@ -1554,6 +1554,7 @@ fn the_reply_instruction_of_an_ask_is_a_sentence_apart_from_the_deadline() {
         topic: "general".into(),
         text: "Need: a check".into(),
         reply_by: Some(T0 + 1800),
+        urgent: false,
         rendered: String::new(),
     };
     let text = render(&item);

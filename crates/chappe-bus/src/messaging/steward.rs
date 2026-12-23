@@ -54,7 +54,7 @@ fn valid_repo_part(s: &str) -> bool {
 
 /// One pull request, one key: owner and repo in lowercase (forges compare them so), the
 /// number without leading zeros. `None`: not `owner/repo#number`.
-pub(super) fn canonical_pull(pull: &str) -> Option<String> {
+pub(crate) fn canonical_pull(pull: &str) -> Option<String> {
     let (repo, number) = pull.split_once('#')?;
     let (owner, name) = repo.split_once('/')?;
     let digits = number.trim_start_matches('0');
