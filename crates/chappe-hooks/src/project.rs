@@ -99,5 +99,28 @@ pub(crate) fn followed(
     Some(choose(dir?, Some(repo?), map).project)
 }
 
+/// `owner/name` of an `origin` address, lowercased: the name the service knows it by.
+pub(crate) fn full_name_from_remote(url: &str) -> Option<String> {
+    let path = remote_path(url.trim())?;
+    let mut parts = path.trim_matches(['/', '\\']).rsplit(['/', '\\']);
+    let name = parts.next()?.to_lowercase();
+    let name = name.strip_suffix(".git").unwrap_or(&name);
+    let owner = parts.next()?.to_lowercase();
+    (!name.is_empty() && !owner.is_empty()).then(|| format!("{owner}/{name}"))
+}
+
+/// `choice`, unless the `.chappe.yaml` of the working copy names the project: the file of the
+/// repository says more than a map or the repository's name.
+pub(crate) fn named_by_file(choice: Choice, file: Option<String>) -> Choice {
+    match file {
+        Some(project) => Choice {
+            rule: format!("the .chappe.yaml of the working copy names the project {project}"),
+            project,
+            area: None,
+        },
+        None => choice,
+    }
+}
+
 #[cfg(test)]
 mod tests;

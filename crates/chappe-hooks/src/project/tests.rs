@@ -217,3 +217,33 @@ fn the_project_follows_the_repository_by_the_rules_of_the_root() {
     assert_eq!(followed(false, None, Some("repo"), ""), None);
     assert_eq!(followed(false, Some("group"), None, ""), None);
 }
+
+#[test]
+fn an_origin_address_gives_owner_and_repository() {
+    for (url, want) in [
+        ("git@forge.example:Owner/Repo.git", Some("owner/repo")),
+        (
+            "https://user@forge.example/group/sub/repo",
+            Some("sub/repo"),
+        ),
+        (
+            "ssh://git@forge.example:2222/owner/repo.git/",
+            Some("owner/repo"),
+        ),
+        ("/srv/repo.git", Some("srv/repo")),
+        ("repo.git", None),
+        ("https://forge.example", None),
+    ] {
+        assert_eq!(full_name_from_remote(url).as_deref(), want, "{url}");
+    }
+}
+
+#[test]
+fn the_project_a_file_names_wins_over_the_remote_and_the_map() {
+    let by_remote = choose("web-checkout", Some("web"), "");
+    let named = named_by_file(by_remote, Some("shop".into()));
+    assert_eq!((named.project.as_str(), named.area), ("shop", None));
+    assert!(named.rule.contains(".chappe.yaml"), "{}", named.rule);
+    let mapped = choose("web", Some("web"), "web=all-web");
+    assert_eq!(named_by_file(mapped, None).project, "all-web");
+}
