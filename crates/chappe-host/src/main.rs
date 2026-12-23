@@ -32,6 +32,16 @@ fn report_usage(host: &Host, mut collector: Collector) {
 }
 
 fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["--version"] {
+        println!("chappe-host {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+    // An ignored argument would start a second daemon.
+    if !args.is_empty() {
+        eprintln!("usage: chappe-host [--version]  (settings are CHAPPE_* variables)");
+        return ExitCode::from(2);
+    }
     let config = match Config::from_env() {
         Ok(c) => c,
         Err(e) => {

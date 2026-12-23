@@ -6,6 +6,7 @@ pub use coord::{Lease, Quiet};
 
 pub const USAGE: &str = "\
 usage: chappe <command> [flags]
+       chappe --version
 
   register --role ROLE[,ROLE...] --project PROJECT [--issue TEXT] [--branch NAME]
            [--worktree PATH] [--session-id ID] [--transcript PATH] [--name TEXT] [--ephemeral]

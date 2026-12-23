@@ -60,10 +60,29 @@ try {
 
     Expand-Archive -LiteralPath (Join-Path $tmp $archive) -DestinationPath $tmp -Force
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+    $upgraded = @()
     foreach ($c in $Components) {
         $src = Join-Path $tmp "$asset\$c.exe"
         if (-not (Test-Path -LiteralPath $src)) { Fail "$c.exe is not in $archive" }
-        Copy-Item -LiteralPath $src -Destination (Join-Path $InstallDir "$c.exe") -Force
+        # A running .exe cannot be overwritten, but it can be renamed away.
+        $dest = Join-Path $InstallDir "$c.exe"
+        $staged = "$dest.new"
+        Copy-Item -LiteralPath $src -Destination $staged -Force
+        # Copies renamed away by earlier installs; one that still runs stays.
+        Get-ChildItem -LiteralPath $InstallDir -Filter "$c.exe.old-*" |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+        $old = $null
+        if (Test-Path -LiteralPath $dest) {
+            $old = "$dest.old-" + [Guid]::NewGuid().ToString('N')
+            Move-Item -LiteralPath $dest -Destination $old
+            $upgraded += $c
+        }
+        try { Move-Item -LiteralPath $staged -Destination $dest }
+        catch {
+            if ($old) { Move-Item -LiteralPath $old -Destination $dest }
+            throw
+        }
+        if ($old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
         Info "Installed $(Join-Path $InstallDir "$c.exe")"
     }
 }
@@ -95,5 +114,11 @@ if ($env:CHAPPE_INSTALL_HOOKS -eq '1' -and ($Components -contains 'chappe')) {
     & (Join-Path $InstallDir 'chappe.exe') @hookArgs
     if ($LASTEXITCODE -ne 0) { Write-Warning 'could not install the hooks; see docs/hooks.md' }
 }
+
+# The installer does not restart anything: a running program stays on the old version.
+if ($upgraded -contains 'chappe-host') {
+    Write-Warning 'restart chappe-host to run the new version, e.g.: Stop-Process -Name chappe-host; Start-ScheduledTask chappe-host'
+}
+if ($upgraded -contains 'chappe-bus') { Write-Warning 'restart chappe-bus to run the new version' }
 
 Info 'Set CHAPPE_URL and a token (%APPDATA%\chappe\token), then run: chappe doctor'

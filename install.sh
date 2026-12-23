@@ -150,10 +150,18 @@ if ! mkdir -p "$INSTALL_DIR" 2>/dev/null || [ ! -w "$INSTALL_DIR" ]; then
   fi
 fi
 
+upgraded=""
 for c in $COMPONENTS; do
   [ -f "${tmp}/${asset}/${c}" ] || error "${c} is not in ${archive}"
-  chmod +x "${tmp}/${asset}/${c}"
-  $as_root cp "${tmp}/${asset}/${c}" "${INSTALL_DIR}/${c}"
+  # A running binary cannot be written to ("Text file busy"): write next to it and rename.
+  staged="${INSTALL_DIR}/.${c}.new.$$"
+  [ ! -e "${INSTALL_DIR}/${c}" ] || upgraded="${upgraded} ${c}"
+  if ! { $as_root cp "${tmp}/${asset}/${c}" "$staged" \
+    && $as_root chmod 755 "$staged" \
+    && $as_root mv -f "$staged" "${INSTALL_DIR}/${c}"; }; then
+    $as_root rm -f "$staged"
+    error "could not install ${INSTALL_DIR}/${c}"
+  fi
   info "${GREEN}Installed${RESET} ${BOLD}${INSTALL_DIR}/${c}${RESET}"
 done
 
@@ -199,5 +207,20 @@ case ":${PATH}:" in
   *) warn "${INSTALL_DIR} is not on your PATH. Add it, e.g.:
     export PATH=\"${INSTALL_DIR}:\$PATH\"" ;;
 esac
+
+# --- running services -----------------------------------------------------
+# The installer does not manage them: a running one stays on the old version.
+for c in $upgraded; do
+  case "$c" in
+    chappe-host)
+      if [ "$os_part" = macos ]; then
+        how="launchctl kickstart -k gui/$(id -u)/<your chappe-host label>"
+      else
+        how="systemctl --user restart chappe-host"
+      fi
+      warn "restart chappe-host to run the new version, e.g.: ${how}" ;;
+    chappe-bus) warn "restart chappe-bus to run the new version" ;;
+  esac
+done
 
 info "Set ${BOLD}CHAPPE_URL${RESET} and a token, then run ${BOLD}chappe doctor${RESET} to check the setup."
