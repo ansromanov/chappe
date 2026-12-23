@@ -15,7 +15,9 @@ them. A machine without it works: its sessions read messages at their checkpoint
 
 ## Install
 
-`install.sh` and `install.ps1` install `chappe-host` with `chappe` by default. Then:
+`install.sh` and `install.ps1` install `chappe-host` with `chappe` by default. They replace a running
+program but restart nothing: after an upgrade restart the daemon (`chappe-host --version` prints the
+version installed, not the one that runs; the [Hosts page](hosts.md) shows that one). Then:
 
 1. Issue a token for the machine's daemon like for any agent (a file `<machine>.host` in the service's token
    directory) and save it on the machine as `host-token` in the config directory (mode 0600 where the

@@ -52,6 +52,7 @@ fn local_release(root: &Path) -> Option<PathBuf> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+    std::fs::copy(&binary, dist.join("chappe-host")).unwrap();
     let archive = format!("{asset}.tar.gz");
     let status = Command::new("tar")
         .current_dir(&build)
@@ -166,5 +167,66 @@ fn a_mac_without_a_build_of_this_version_keeps_the_installed_one() {
     assert!(!out.status.success(), "{text}");
     assert!(text.contains("not built yet for this version"), "{text}");
     assert_eq!(std::fs::read_to_string(bin.join("chappe")).unwrap(), "old");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+fn text_of(out: &std::process::Output) -> String {
+    format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_installer_replaces_a_running_binary() {
+    let root = temp_dir("busy");
+    let Some(release) = local_release(&root) else {
+        return;
+    };
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::copy("/bin/sleep", bin.join("chappe")).unwrap();
+    let mut running = Command::new(bin.join("chappe")).arg("60").spawn().unwrap();
+    let out = install(&root, &release, &root.join("no-link"));
+    running.kill().unwrap();
+    running.wait().unwrap();
+    assert!(out.status.success(), "{}", text_of(&out));
+    assert_eq!(
+        std::fs::read_to_string(bin.join("chappe")).unwrap(),
+        "#!/bin/sh\necho chappe\n"
+    );
+    // Nothing is left next to the installed binary.
+    assert_eq!(std::fs::read_dir(&bin).unwrap().count(), 1);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn an_upgrade_of_the_host_daemon_says_to_restart_it() {
+    let root = temp_dir("upgrade");
+    let Some(release) = local_release(&root) else {
+        return;
+    };
+    let run = || {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../install.sh");
+        let out = Command::new("sh")
+            .arg(script)
+            .env(
+                "CHAPPE_DOWNLOAD_BASE",
+                format!("file://{}", release.display()),
+            )
+            .env("CHAPPE_COMPONENTS", "chappe-host")
+            .env("CHAPPE_INSTALL_DIR", root.join("bin"))
+            .env("HOME", root.join("home"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text_of(&out));
+        text_of(&out)
+    };
+    let fresh = run();
+    assert!(!fresh.contains("restart"), "{fresh}");
+    let upgrade = run();
+    assert!(upgrade.contains("restart chappe-host"), "{upgrade}");
     std::fs::remove_dir_all(root).unwrap();
 }

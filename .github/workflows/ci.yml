@@ -117,6 +117,15 @@ jobs:
           }
           Get-ScheduledTask -TaskName chappe-host | Out-Null
           Unregister-ScheduledTask -TaskName chappe-host -Confirm:$false
+          # An upgrade replaces a program that is running.
+          $env:CHAPPE_HOST_TASK = ''
+          $env:CHAPPE_URL = 'http://127.0.0.1:9'
+          $env:CHAPPE_HOST_TOKEN = 'made-up'
+          $running = Start-Process (Join-Path $env:CHAPPE_INSTALL_DIR 'chappe-host.exe') -PassThru -NoNewWindow
+          Start-Sleep -Seconds 2
+          if ($running.HasExited) { throw 'chappe-host did not stay running' }
+          try { ./install.ps1 } finally { Stop-Process -Id $running.Id -Force }
+          if (Get-ChildItem $env:CHAPPE_INSTALL_DIR -Filter '*.new') { throw 'a staged file was left' }
           # A checksum that does not match is refused.
           "0000  chappe-windows-x86_64.zip" | Set-Content (Join-Path $rel 'SHA256SUMS')
           $env:CHAPPE_HOST_TASK = ''
