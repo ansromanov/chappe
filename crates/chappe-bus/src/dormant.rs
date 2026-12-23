@@ -10,6 +10,7 @@
 //! request, as the forge's webhooks noted it: it ends when the pull request is merged or
 //! closed, and is not kept for a green one ([`keeps_claim`]).
 
+use crate::policy::globals;
 use crate::registry::{GONE_AFTER_SECS, Session};
 use crate::storage::Tx;
 
@@ -38,7 +39,10 @@ pub fn keeps_claim(pull: Option<BranchPull>) -> bool {
 
 /// When the session ends or ended: when it left, or a day after its last signal.
 pub fn ended_at_of(s: &Session) -> i64 {
-    s.left_at.unwrap_or(s.last_seen + GONE_AFTER_SECS)
+    s.left_at.unwrap_or(match s.process_gone_at {
+        Some(gone) => gone.max(s.last_seen + globals::process_gone_after()),
+        None => s.last_seen + globals::gone_after(),
+    })
 }
 
 /// Whether the host may resume `s` for a message to its branch at `now`: it ended less than
@@ -48,7 +52,7 @@ pub fn resumable(s: &Session, now: i64) -> bool {
         && s.session_id.is_some()
         && s.worktree.is_some()
         && s.ended(now)
-        && now < ended_at_of(s) + DORMANT_SECS
+        && now < ended_at_of(s) + globals::dormant()
 }
 
 /// Whether an ended session is to be resumed for what waits in its queue (`queued_at`: when
@@ -76,7 +80,8 @@ pub fn claim_on(
     branch: &str,
     now: i64,
 ) -> crate::store::Result<Option<Session>> {
-    let history = tx.branch_sessions(project, branch, now - LOOKBACK_SECS)?;
+    let lookback = globals::gone_after() + globals::dormant();
+    let history = tx.branch_sessions(project, branch, now - lookback)?;
     let Some(claim) = claim_of(history, now) else {
         return Ok(None);
     };

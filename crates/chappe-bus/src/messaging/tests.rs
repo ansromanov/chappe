@@ -4,6 +4,7 @@ use crate::registry::NewSession;
 use rusqlite::params;
 
 const T0: i64 = 1_800_000_000;
+const INBOX_INTERVAL: i64 = 5 * 60;
 
 fn store() -> Store {
     let s = Store::open_in_memory().unwrap();
@@ -1043,8 +1044,9 @@ fn the_wait_time_the_link_and_the_lines_are_checked() {
         what: some("a\nDeadline: by 00:00 UTC"),
         ..announce(&w.browser, "")
     };
-    assert!(
-        invalid_text(w.s.send(&gm(), multiline, T0 + 1)).contains("one line"),
+    let sent = w.s.send(&gm(), multiline, T0 + 1).unwrap();
+    assert_eq!(
+        sent.text, "Announcing: a\n  Deadline: by 00:00 UTC",
         "no forged fields"
     );
 }
@@ -1052,14 +1054,18 @@ fn the_wait_time_the_link_and_the_lines_are_checked() {
 #[test]
 fn a_message_over_the_limit_is_refused_with_the_length_and_not_counted_as_a_violation() {
     let w = world();
+    // Words, not one long run of a letter: that would look like a token.
     let o = Outgoing {
-        what: some(&"a".repeat(300)),
-        why: some(&"b".repeat(200)),
-        expect: some(&"c".repeat(200)),
+        what: some(&"aa ".repeat(400)),
+        why: some(&"bb ".repeat(200)),
+        expect: some(&"cc ".repeat(200)),
         ..ask(&w.browser, "@audio", "")
     };
     let why = invalid_text(w.s.send(&gm(), o, T0 + 1));
-    assert!(why.contains("characters, the limit is 600"), "{why}");
+    assert!(
+        why.contains("characters, the limit is messaging.max_text_chars=2000"),
+        "{why}"
+    );
     assert_eq!((stored(&w.s), rejections(&w.s)), (0, 0));
 }
 
@@ -1081,9 +1087,9 @@ fn a_message_that_looks_like_a_token_or_a_key_is_refused_and_not_echoed() {
 // ---- budgets ----
 
 #[test]
-fn six_messages_an_hour_per_session_then_the_slot_opens_again() {
+fn sixty_messages_an_hour_per_session_then_the_slot_opens_again() {
     let w = world();
-    for i in 0..6 {
+    for i in 0..60 {
         w.s.send(
             &gm(),
             owner_msg(&w.browser, &format!("question {i}")),
@@ -1091,15 +1097,15 @@ fn six_messages_an_hour_per_session_then_the_slot_opens_again() {
         )
         .unwrap();
     }
-    let why = refused_text(w.s.send(&gm(), owner_msg(&w.browser, "seventh"), T0 + 10));
+    let why = refused_text(w.s.send(&gm(), owner_msg(&w.browser, "seventh"), T0 + 100));
     assert!(
-        why.contains("6 messages per hour") && why.contains("opens at"),
+        why.contains("messaging.max_per_hour=60") && why.contains("opens at"),
         "{why}"
     );
-    assert_eq!(stored(&w.s), 6, "over the budget: not posted");
+    assert_eq!(stored(&w.s), 60, "over the budget: not posted");
     // Another session is not affected.
     assert!(
-        w.s.send(&mac(), owner_msg(&w.audio, "my first"), T0 + 10)
+        w.s.send(&mac(), owner_msg(&w.audio, "my first"), T0 + 100)
             .is_ok()
     );
     // An hour after the first message a slot is free.
@@ -1111,9 +1117,9 @@ fn six_messages_an_hour_per_session_then_the_slot_opens_again() {
 }
 
 #[test]
-fn three_asks_an_hour_per_session() {
+fn twenty_asks_an_hour_per_session() {
     let w = world();
-    for i in 0..3 {
+    for i in 0..20 {
         w.s.send(
             &gm(),
             ask(&w.browser, "@audio", &format!("question {i}")),
@@ -1121,11 +1127,11 @@ fn three_asks_an_hour_per_session() {
         )
         .unwrap();
     }
-    let why = refused_text(w.s.send(&gm(), ask(&w.browser, "@audio", "fourth"), T0 + 5));
-    assert!(why.contains("3 asks per hour"), "{why}");
+    let why = refused_text(w.s.send(&gm(), ask(&w.browser, "@audio", "fourth"), T0 + 25));
+    assert!(why.contains("messaging.max_asks_per_hour=20"), "{why}");
     // Other kinds still go, and an hour later the asks do too.
     assert!(
-        w.s.send(&gm(), owner_msg(&w.browser, "not a request"), T0 + 6)
+        w.s.send(&gm(), owner_msg(&w.browser, "not a request"), T0 + 26)
             .is_ok()
     );
     assert!(
@@ -1142,7 +1148,7 @@ fn two_announcements_per_sender_and_topic_a_day() {
     w.s.send(&gm(), announce(&w.browser, "result"), T0 + 2)
         .unwrap();
     let why = refused_text(w.s.send(&gm(), announce(&w.browser, "one more"), T0 + 3));
-    assert!(why.contains("2 announcements per topic"), "{why}");
+    assert!(why.contains("messaging.max_announce_per_topic=2"), "{why}");
     // Another topic is another lease; the next day is another day (the sessions
     // keep signalling, or they would have ended).
     w.s.beat(&gm(), &w.browser, T0 + 80_000).unwrap();
@@ -1855,12 +1861,19 @@ mod decide {
 
     /// Sends as [`Store::send`] does, over the fake.
     fn send(f: &Fake, o: &Outgoing, now: i64) -> Result<Sent> {
-        f.atomic(
-            |tx| match send_in(tx, &agent(), Kind::parse(&o.kind).unwrap(), o, now) {
+        f.atomic(|tx| {
+            match send_in(
+                tx,
+                &agent(),
+                Kind::parse(&o.kind).unwrap(),
+                o,
+                now,
+                &Default::default(),
+            ) {
                 Err(SendError::Store(e)) => Err(e),
                 other => Ok(other),
-            },
-        )
+            }
+        })
         .unwrap()
     }
 

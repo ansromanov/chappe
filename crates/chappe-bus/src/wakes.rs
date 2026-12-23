@@ -11,7 +11,6 @@
 //! of Claude Code) is woken through it instead, by the same rules.
 
 use std::collections::HashSet;
-use std::sync::OnceLock;
 
 #[cfg(test)]
 use rusqlite::params;
@@ -19,29 +18,14 @@ use serde::Deserialize;
 
 use crate::dormant::{claim_waits, ended_at_of};
 use crate::messaging::InboxItem;
-use crate::registry::{GONE_AFTER_SECS, Session, SessionError, State, owned_in};
+use crate::policy::{Policy, WAKES_PER_HOUR, globals};
+use crate::registry::{Session, SessionError, State, owned_in};
 use crate::storage::{Tx, WakeState, WakeUpdate};
 use crate::store::{Agent, Store};
 
 mod decide;
 use decide::*;
 pub(crate) use decide::{host_down, inbox_items, rendered};
-
-/// Wakes of one session in an hour, by default. `CHAPPE_WAKES_PER_HOUR` changes it
-/// ([`set_max_wakes_per_hour`]); an answer is not counted against it.
-pub const DEFAULT_WAKES_PER_HOUR: i64 = 2;
-
-static MAX_WAKES: OnceLock<i64> = OnceLock::new();
-
-/// Sets the wakes of one session in an hour, once, at start. Later calls are ignored.
-pub fn set_max_wakes_per_hour(n: i64) {
-    let _ = MAX_WAKES.set(n);
-}
-
-/// Wakes of one session in an hour.
-pub fn max_wakes_per_hour() -> i64 {
-    MAX_WAKES.get().copied().unwrap_or(DEFAULT_WAKES_PER_HOUR)
-}
 
 /// The window the wake budget counts in.
 const WAKES_WINDOW: i64 = 3600;
@@ -75,6 +59,8 @@ pub enum WakeOutcome {
     NoHost,
     /// The session is idle and its waiter asks for messages: it gets this within seconds.
     Waiter,
+    /// A wake of it failed for good: it reads the message at its next checkpoint.
+    CannotWake,
 }
 
 impl WakeOutcome {
@@ -86,6 +72,7 @@ impl WakeOutcome {
             WakeOutcome::Limit => "limit",
             WakeOutcome::NoHost => "no_host",
             WakeOutcome::Waiter => "waiter",
+            WakeOutcome::CannotWake => "cannot_wake",
         }
     }
 }
@@ -98,6 +85,7 @@ pub(crate) fn decide_wake_in(
     now: i64,
     dry_run: bool,
     answer: bool,
+    policy: &Policy,
 ) -> crate::store::Result<WakeOutcome> {
     let handle = receiver.handle.as_str();
     let facts = WakeFacts {
@@ -106,7 +94,8 @@ pub(crate) fn decide_wake_in(
         host_last_poll: tx.host_last_poll(&receiver.machine)?,
         open_wake: tx.open_wake(handle)?.is_some(),
         wakes_lately: tx.wakes_since(handle, now - WAKES_WINDOW)?,
-        max_wakes: max_wakes_per_hour(),
+        max_wakes: policy.get(&receiver.project, WAKES_PER_HOUR),
+        blocked: tx.wake_blocked(handle)?.is_some(),
         answer_waiting: answer,
         // A session that ended is woken only as a dormant claim, once since it ended.
         claim_woken: receiver.ended(now) && tx.wakes_since(handle, ended_at_of(receiver))? > 0,
@@ -126,12 +115,26 @@ pub(crate) fn decide_wake_in(
 /// sessions of its machine that have an ask waiting (or an answer to an ask sent
 /// with `--wait`); the rules of [`decide_wake_in`] (idle only, the wake budget, one
 /// wake at a time) are the same.
-fn request_missed_wakes(tx: &dyn Tx, machine: &str, now: i64) -> crate::store::Result<()> {
+fn request_missed_wakes(
+    tx: &dyn Tx,
+    machine: &str,
+    now: i64,
+    policy: &Policy,
+) -> crate::store::Result<()> {
     let queued = tx.queued_on(machine)?;
     for handle in missed_wakes(&queued, now) {
         if let Some(session) = tx.session(handle)? {
-            let answer = answer_waiting(&tx.queued(handle)?, now);
-            decide_wake_in(tx, &session, now, false, answer)?;
+            let queue = tx.queued(handle)?;
+            // A message gets one missed wake: what was given up stays in the queue, and asking
+            // again at every poll of the host would add and expire wakes for ever.
+            if tx
+                .last_wake_at(handle)?
+                .is_some_and(|woken| newest_worthy(&queue, now).is_some_and(|sent| woken >= sent))
+            {
+                continue;
+            }
+            let answer = answer_waiting(&queue, now);
+            decide_wake_in(tx, &session, now, false, answer, policy)?;
         }
     }
     Ok(())
@@ -230,7 +233,8 @@ impl Store {
         self.atomic(|tx| {
             for (tool, ids) in running {
                 let alive: HashSet<&str> = ids.iter().map(String::as_str).collect();
-                let records = tx.process_records(&host.machine, tool, now - GONE_AFTER_SECS)?;
+                let records =
+                    tx.process_records(&host.machine, tool, now - globals::gone_after())?;
                 for (handle, at) in process_changes(&records, &alive, now) {
                     tx.set_process_gone(&handle, at)?;
                 }
@@ -250,10 +254,11 @@ impl Store {
     /// The wakes the host of a machine should carry out now. A claimed wake is
     /// leased for ten minutes; the host reports with [`Store::finish_wake`].
     pub fn claim_wakes(&self, host: &Agent, now: i64) -> crate::store::Result<Vec<WakeJob>> {
+        let policy = self.policy();
         self.atomic(|tx| {
             tx.host_seen(&host.machine, now)?;
             expire_wakes_in(tx, now)?;
-            request_missed_wakes(tx, &host.machine, now)?;
+            request_missed_wakes(tx, &host.machine, now, &policy)?;
             let mut jobs = Vec::new();
             for wake in tx.due_wakes(&host.machine, now, CLAIM_AT_ONCE)? {
                 let (id, handle) = (wake.id, wake.handle.as_str());
@@ -353,11 +358,12 @@ impl Store {
                     )?;
                 }
                 FinishStep::Unsupported { reason } => {
+                    tx.set_wake_blocked(handle, Some(reason))?;
                     tell_senders(
                         tx,
                         handle,
                         &format!(
-                            "[chappe] Not woken: the machine of session {handle} has no way to wake sessions of its tool ({reason}). The request is in its queue: it will see it at the nearest checkpoint."
+                            "[chappe] Not woken: session {handle} cannot be woken ({reason}). The request will be read at its next checkpoint."
                         ),
                         now,
                     )?;

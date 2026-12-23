@@ -5,9 +5,7 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::{Sqlite, SqliteTx};
-use crate::registry::{
-    Filter, GONE_AFTER_SECS, NewSession, PROCESS_GONE_AFTER_SECS, Session, ephemeral_ttl,
-};
+use crate::registry::{Filter, NewSession, Session, ephemeral_ttl};
 use crate::storage::{RegistryStore, StoredToken};
 use crate::store::{Agent, Result, TokenEntry};
 
@@ -67,9 +65,9 @@ pub(crate) fn live_sessions(
     ))?;
     let rows = stmt.query_map(
         params![
-            now - GONE_AFTER_SECS,
+            now - crate::policy::globals::gone_after(),
             filter.project,
-            now - PROCESS_GONE_AFTER_SECS,
+            now - crate::policy::globals::process_gone_after(),
             filter.branch,
             filter.include_stewards,
             now - ephemeral_ttl()
@@ -191,7 +189,7 @@ pub(crate) fn update_registered(
              worktree = ?6, transcript = ?7, last_seen = ?8,
              name = CASE WHEN ?11 OR NOT name_by_hand THEN COALESCE(?9, name) ELSE name END,
              name_by_hand = ?11 AND ?9 IS NOT NULL OR name_by_hand,
-             process_gone_at = NULL, left_at = NULL, steward = ?10, ephemeral = ?14
+             process_gone_at = NULL, wake_blocked = NULL, left_at = NULL, steward = ?10, ephemeral = ?14
          WHERE handle = ?1",
         params![
             handle,

@@ -4,6 +4,8 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use crate::policy::{EPHEMERAL_TTL, Policy, RETENTION, WAKES_PER_HOUR};
+
 pub struct Config {
     pub listen: SocketAddr,
     /// `CHAPPE_DB`: a SQLite file, or a PostgreSQL URL.
@@ -36,7 +38,7 @@ pub struct Config {
     pub expected_machines: Vec<String>,
     /// How long messages are kept (`CHAPPE_RETENTION`: `48h`, `7d`; `0` keeps them all), in
     /// seconds. Older ones are deleted by the service's periodic tick, their numbers kept
-    /// for `/stats` and `/metrics`. Unset: 48 hours.
+    /// for `/stats` and `/metrics`. Unset: 14 days.
     pub retention_secs: i64,
     /// How long an ephemeral session (a headless run) stays after its last signal
     /// (`CHAPPE_EPHEMERAL_TTL`: `30m`, `2h`), in seconds. Unset: 30 minutes.
@@ -44,6 +46,10 @@ pub struct Config {
     /// Wakes of one session in an hour (`CHAPPE_WAKES_PER_HOUR`). Answers are exempt.
     /// Unset: two.
     pub wakes_per_hour: i64,
+    /// The policy as the environment sets it, the base of the policy file.
+    pub policy: Policy,
+    /// `CHAPPE_POLICY_FILE`: the policy file (JSON), re-read when it changes.
+    pub policy_file: Option<PathBuf>,
 }
 
 impl Config {
@@ -80,14 +86,46 @@ impl Config {
             retention_secs: retention_secs(get("CHAPPE_RETENTION").as_deref())?,
             ephemeral_ttl_secs: ephemeral_ttl_secs(get("CHAPPE_EPHEMERAL_TTL").as_deref())?,
             wakes_per_hour: wakes_per_hour(get("CHAPPE_WAKES_PER_HOUR").as_deref())?,
+            policy: policy_env(&get)?,
+            policy_file: get("CHAPPE_POLICY_FILE")
+                .filter(|v| !v.trim().is_empty())
+                .map(PathBuf::from),
         })
     }
+}
+
+fn default_of(name: &str) -> i64 {
+    Policy::default().global(name)
+}
+
+/// The settings of the policy that the environment sets.
+fn policy_env(get: &impl Fn(&str) -> Option<String>) -> Result<Policy, String> {
+    let set = |k: &str| get(k).filter(|v| !v.trim().is_empty());
+    let mut values = Vec::new();
+    if let Some(v) = set("CHAPPE_WAKES_PER_HOUR") {
+        values.push((
+            WAKES_PER_HOUR,
+            wakes_per_hour(Some(&v))?,
+            "CHAPPE_WAKES_PER_HOUR",
+        ));
+    }
+    if let Some(v) = set("CHAPPE_RETENTION") {
+        values.push((RETENTION, retention_secs(Some(&v))?, "CHAPPE_RETENTION"));
+    }
+    if let Some(v) = set("CHAPPE_EPHEMERAL_TTL") {
+        values.push((
+            EPHEMERAL_TTL,
+            ephemeral_ttl_secs(Some(&v))?,
+            "CHAPPE_EPHEMERAL_TTL",
+        ));
+    }
+    Ok(Policy::with_env(&values))
 }
 
 /// `CHAPPE_WAKES_PER_HOUR`: a whole number, at least 1. Unset or empty: the default.
 fn wakes_per_hour(value: Option<&str>) -> Result<i64, String> {
     let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) else {
-        return Ok(crate::wakes::DEFAULT_WAKES_PER_HOUR);
+        return Ok(default_of(crate::policy::WAKES_PER_HOUR));
     };
     v.parse::<i64>().ok().filter(|n| *n > 0).ok_or_else(|| {
         format!("CHAPPE_WAKES_PER_HOUR {v:?}: expected a whole number of at least 1")
@@ -98,7 +136,7 @@ fn wakes_per_hour(value: Option<&str>) -> Result<i64, String> {
 /// Unset or empty: 30 minutes. Anything else is refused.
 fn ephemeral_ttl_secs(value: Option<&str>) -> Result<i64, String> {
     let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) else {
-        return Ok(crate::registry::DEFAULT_EPHEMERAL_TTL_SECS);
+        return Ok(default_of(EPHEMERAL_TTL));
     };
     let bad =
         || format!("CHAPPE_EPHEMERAL_TTL {v:?}: expected a number of minutes (30m) or hours (2h)");
@@ -116,10 +154,10 @@ fn ephemeral_ttl_secs(value: Option<&str>) -> Result<i64, String> {
 }
 
 /// `CHAPPE_RETENTION` in seconds: a whole number of hours (`48h`) or days (`7d`); `0` is off.
-/// Unset or empty: 48 hours. Anything else is refused, so a typo does not change what is deleted.
+/// Unset or empty: 14 days. Anything else is refused, so a typo does not change what is deleted.
 fn retention_secs(value: Option<&str>) -> Result<i64, String> {
     let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) else {
-        return Ok(crate::retention::DEFAULT_KEEP_SECS);
+        return Ok(default_of(RETENTION));
     };
     let bad =
         || format!("CHAPPE_RETENTION {v:?}: expected 0, or a number of hours (48h) or days (7d)");
@@ -444,9 +482,9 @@ mod tests {
     }
 
     #[test]
-    fn retention_defaults_to_two_days_and_takes_hours_days_or_zero() {
+    fn retention_defaults_to_two_weeks_and_takes_hours_days_or_zero() {
         let hours = |h: i64| h * 3_600;
-        assert_eq!(config(&[]).unwrap().retention_secs, hours(48));
+        assert_eq!(config(&[]).unwrap().retention_secs, hours(14 * 24));
         let with = |v: &str| {
             Config::from_lookup(|k| (k == "CHAPPE_RETENTION").then(|| v.to_string()))
                 .unwrap()
@@ -455,7 +493,7 @@ mod tests {
         assert_eq!(with("12h"), hours(12));
         assert_eq!(with(" 7d "), hours(7 * 24));
         assert_eq!(with("0"), 0, "off");
-        assert_eq!(with(""), hours(48), "empty is unset");
+        assert_eq!(with(""), hours(14 * 24), "empty is unset");
     }
 
     #[test]

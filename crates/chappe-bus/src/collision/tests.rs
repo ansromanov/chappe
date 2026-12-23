@@ -320,3 +320,9 @@ mod over_the_fake {
         assert_eq!(fake.atomic(|tx| tell_in(tx, &me, &new, T0 + 4)).unwrap(), 1);
     }
 }
+
+#[test]
+fn a_told_pair_is_remembered_as_long_as_it_is_not_told_again() {
+    assert_eq!(remember_for(3600), 24 * 3600);
+    assert_eq!(remember_for(48 * 3600), 48 * 3600);
+}

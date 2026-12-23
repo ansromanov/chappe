@@ -136,6 +136,10 @@ fn the_report_of_a_sent_ask_says_what_became_of_the_wake() {
         ("pending", "a wake is already on its way"),
         ("limit", "woken twice in the last hour"),
         ("no_host", "No host daemon is running on its machine"),
+        (
+            "cannot_wake",
+            "will be read at the next checkpoint, cannot be woken",
+        ),
     ] {
         let report = sent_report(&row(Some(wake)), "ask");
         assert!(
@@ -658,4 +662,48 @@ fn register_marks_a_headless_or_flagged_run_ephemeral_and_drops_the_mark_for_an_
     );
     assert_eq!(tries.len(), 2);
     assert_ne!(tries[1]["ephemeral"], true);
+}
+
+#[test]
+fn text_comes_from_standard_input_or_a_file_with_its_quotes_and_lines_intact() {
+    let text = "it's \"quoted\" $(here)\nsecond line\n";
+    let file = std::env::temp_dir().join(format!("chappe-text-{}", std::process::id()));
+    std::fs::write(&file, text).unwrap();
+    let line = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        match args::parse(&args).unwrap() {
+            Command::Message(m) => m,
+            other => panic!("{other:?}"),
+        }
+    };
+    let m = line(&[
+        "notice",
+        "--what",
+        "-",
+        "--why-file",
+        file.to_str().unwrap(),
+    ]);
+    let got = text::resolve_text(m, &mut text.as_bytes()).unwrap();
+    assert_eq!(got.what.as_deref(), Some(text));
+    assert_eq!(got.why.as_deref(), Some(text));
+    std::fs::remove_file(&file).unwrap();
+    let twice = line(&["notice", "--what", "-", "--why", "-"]);
+    assert!(text::resolve_text(twice, &mut "x".as_bytes()).is_err());
+    let both = line(&["answer", "--result", "a", "--result-file", "b"]);
+    assert!(text::resolve_text(both, &mut "".as_bytes()).is_err());
+}
+
+#[test]
+fn a_client_or_daemon_older_than_the_service_is_told_how_to_update() {
+    assert!(version::older("0.16.1", "0.17.0"));
+    assert!(version::older("0.9.0", "0.10.0"));
+    assert!(!version::older("0.17.0", "0.17.0"));
+    assert!(!version::older("1.0.0", "0.17.0"));
+    assert!(!version::older("nonsense", "0.17.0"));
+    let line = version::stale("chappe", "0.1.0", Some("9.0.0")).unwrap();
+    assert!(
+        line.contains("/install.") && line.contains("0.1.0"),
+        "{line}"
+    );
+    assert!(version::stale("chappe", "9.0.0", None).is_none());
 }

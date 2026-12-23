@@ -1,6 +1,7 @@
 //! Building a message from its fields: validation, cleaning and the final text.
 
 use super::*;
+use crate::policy::MAX_TEXT_CHARS;
 
 /// The fields after cleaning.
 pub(super) struct Fields {
@@ -31,6 +32,26 @@ pub(super) fn field(name: &str, value: &Option<String>, max: usize) -> Result<Op
     }
     if v.chars().count() > max {
         return invalid(format!("--{name}: longer than {max} characters"));
+    }
+    Ok(Some(v.to_string()))
+}
+
+/// A text field that may have several lines: trimmed, empty means absent, no control
+/// characters but the line breaks and tabs.
+fn text_field(name: &str, value: &Option<String>, max: usize) -> Result<Option<String>> {
+    let text = value.as_deref().map(|v| v.replace("\r\n", "\n"));
+    let Some(v) = text.as_deref().map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    if v.chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+    {
+        return invalid(format!("--{name}: no control characters"));
+    }
+    if v.chars().count() > max {
+        return invalid(format!(
+            "--{name}: longer than {MAX_TEXT_CHARS}={max} characters"
+        ));
     }
     Ok(Some(v.to_string()))
 }
@@ -89,7 +110,7 @@ pub(super) fn check_allowed(kind: Kind, o: &Outgoing) -> Result<()> {
 }
 
 impl Fields {
-    pub(super) fn clean(kind: Kind, o: &Outgoing) -> Result<Fields> {
+    pub(super) fn clean(kind: Kind, o: &Outgoing, max: usize) -> Result<Fields> {
         check_allowed(kind, o)?;
         let link = field("link", &o.link, 200)?;
         if link
@@ -118,13 +139,13 @@ impl Fields {
             // `branch:<project>/<branch>` is the one form longer than 40 characters.
             to,
             topic,
-            what: field("what", &o.what, 300)?,
-            why: field("why", &o.why, 200)?,
-            expect: field("expect", &o.expect, 200)?,
+            what: text_field("what", &o.what, max)?,
+            why: text_field("why", &o.why, max)?,
+            expect: text_field("expect", &o.expect, max)?,
             by_secs: field("by", &o.by, 8)?.map(|b| parse_by(&b)).transpose()?,
             link,
             ask: o.ask,
-            result: field("result", &o.result, 500)?,
+            result: text_field("result", &o.result, max)?,
             pull: if kind == Kind::Approve {
                 None
             } else {
@@ -242,7 +263,8 @@ pub(super) fn compose(kind: Kind, f: &Fields, now: i64) -> (String, Option<i64>)
     }
     let text = lines
         .iter()
-        .map(|(l, v)| format!("{l}: {v}"))
+        // Continuation lines are indented: no line of a message can pass for a header.
+        .map(|(l, v)| format!("{l}: {}", v.replace('\n', "\n  ")))
         .collect::<Vec<_>>()
         .join("\n");
     (text, reply_by)

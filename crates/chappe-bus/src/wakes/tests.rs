@@ -653,7 +653,7 @@ fn a_tool_without_a_way_to_wake_ends_the_wake_at_once_and_says_so() {
     )
     .unwrap();
     assert_eq!(wakes(&w.s)[0].1, "expired");
-    assert!(notes(&w.s, &w.browser)[0].contains("has no way to wake"));
+    assert!(notes(&w.s, &w.browser)[0].contains("cannot be woken"));
 }
 
 #[test]
@@ -787,20 +787,20 @@ fn audio_listed(w: &World, now: i64) -> bool {
 }
 
 #[test]
-fn a_session_silent_for_two_hours_whose_process_is_gone_is_gone_and_is_not_asked() {
-    use crate::registry::PROCESS_GONE_AFTER_SECS as TWO_HOURS;
+fn a_session_silent_for_ten_minutes_whose_process_is_gone_is_gone_and_is_not_asked() {
+    use crate::registry::PROCESS_GONE_AFTER_SECS as TEN_MINUTES;
     let w = world();
     // The host of the Mac finds no Codex process for the audio session.
-    w.s.note_processes(&mac_host(), &running("codex", &[]), IDLE)
+    w.s.note_processes(&mac_host(), &running("codex", &[]), T0 + 60)
         .unwrap();
-    // Under two hours of silence it is only idle: still asked, and woken.
-    let soon = T0 + TWO_HOURS - 1;
+    // Under ten minutes of silence it is still on the board, and reads at its checkpoint.
+    let soon = T0 + TEN_MINUTES - 1;
     assert!(audio_listed(&w, soon));
     w.s.beat(&gm(), &w.browser, soon).unwrap();
     let sent = send(&w, &gm(), ask(&w.browser, "@audio", "early"), soon);
-    assert_eq!(sent.wake, Some(WakeOutcome::Requested));
-    // At two hours it is gone: off the board and never the receiver of a question to its role.
-    let late = T0 + TWO_HOURS;
+    assert_eq!(sent.wake, Some(WakeOutcome::NotNeeded));
+    // At ten minutes it is gone: off the board and never the receiver of a question to its role.
+    let late = T0 + TEN_MINUTES;
     let session = crate::registry::load(&w.s.conn(), &w.audio)
         .unwrap()
         .unwrap();

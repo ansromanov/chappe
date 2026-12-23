@@ -11,9 +11,9 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
 use serde_json::Value;
 
+use crate::version::{self, HostStatus, WhoAmI};
 use crate::{Client, Env, Reply, hook};
 
 mod agent;
@@ -644,19 +644,6 @@ fn project(report: &mut Report<'_>, env: &Env) {
     }
 }
 
-#[derive(Deserialize)]
-struct WhoAmI {
-    machine: String,
-    tool: String,
-}
-
-#[derive(Deserialize)]
-struct HostStatus {
-    machine: String,
-    up: bool,
-    last_poll_secs_ago: Option<i64>,
-}
-
 fn minutes(secs: i64) -> String {
     match secs {
         s if s < 120 => format!("{s} s ago"),
@@ -670,13 +657,20 @@ fn minutes(secs: i64) -> String {
 fn service(report: &mut Report<'_>, env: &Env, client: &Client) {
     report.heading("Service");
     let url = env.url().unwrap_or_default();
+    let mut service = None;
     match client.get("/v1/whoami") {
         Reply::Ok(body) => match serde_json::from_str::<WhoAmI>(&body) {
-            Ok(me) => report.line(
-                Level::Ok,
-                "token at the service",
-                &format!("{url} accepts it as {}.{}", me.machine, me.tool),
-            ),
+            Ok(me) => {
+                report.line(
+                    Level::Ok,
+                    "token at the service",
+                    &format!("{url} accepts it as {}.{}", me.machine, me.tool),
+                );
+                service = me.version;
+                if let Some(old) = version::stale("chappe", version::VERSION, service.as_deref()) {
+                    report.line(Level::Warn, "version", &old);
+                }
+            }
             Err(_) => report.line(Level::Warn, "token at the service", "an unexpected answer"),
         },
         Reply::Refused { status: 401, .. } => {
@@ -700,7 +694,17 @@ fn service(report: &mut Report<'_>, env: &Env, client: &Client) {
             return;
         }
     }
-    match client.get("/v1/host/status") {
+    let status = client.get("/v1/host/status");
+    let daemon = match &status {
+        Reply::Ok(body) => serde_json::from_str::<HostStatus>(body)
+            .ok()
+            .and_then(|host| host.daemon_version),
+        _ => None,
+    };
+    for (what, old) in version::findings(daemon.as_deref(), service.as_deref()) {
+        report.line(Level::Warn, what, &old);
+    }
+    match status {
         Reply::Ok(body) => match serde_json::from_str::<HostStatus>(&body) {
             Ok(host) if host.up => report.line(
                 Level::Ok,

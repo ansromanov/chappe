@@ -313,7 +313,7 @@ fn take_in(
         Ok(me) => me,
         Err(e) => return Ok(Err(e.into())),
     };
-    if me.ended(now) {
+    if me.closed(now) {
         return Ok(Err(SessionError::Gone.into()));
     }
     let Some(pull) = canonical_pull(req.pull.trim()) else {

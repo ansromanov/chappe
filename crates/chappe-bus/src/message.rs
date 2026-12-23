@@ -6,7 +6,7 @@
 use std::fmt;
 
 /// Longest message text, in characters. Longer material is a link.
-pub const MAX_TEXT_CHARS: usize = 600;
+pub const MAX_TEXT_CHARS: usize = 2000;
 /// Longest topic name, in characters.
 pub const MAX_TOPIC_CHARS: usize = 40;
 /// Longest description of a topic, in characters.

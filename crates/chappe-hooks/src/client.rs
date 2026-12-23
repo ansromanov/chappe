@@ -102,6 +102,13 @@ pub(super) struct ActivityRow {
 }
 
 #[derive(Deserialize)]
+pub(super) struct PolicyRow {
+    pub(super) name: String,
+    pub(super) value: i64,
+    pub(super) source: String,
+}
+
+#[derive(Deserialize)]
 pub(super) struct TopicRow {
     pub(super) project: String,
     pub(super) name: String,
@@ -310,7 +317,10 @@ impl Client {
 
     /// Sends `method` to `path` with the token and, if any, a JSON body.
     fn send(&self, method: Method, path: &str, body: Option<String>) -> Reply {
-        let mut headers = vec![("Authorization".into(), format!("Bearer {}", self.token))];
+        let mut headers = vec![
+            ("Authorization".into(), format!("Bearer {}", self.token)),
+            ("X-Chappe-Version".into(), crate::version::VERSION.into()),
+        ];
         if body.is_some() {
             headers.push(("Content-Type".into(), JSON.into()));
         }

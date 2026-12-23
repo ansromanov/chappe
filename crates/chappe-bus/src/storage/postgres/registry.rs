@@ -8,9 +8,7 @@
 use postgres::{Client, Row};
 
 use super::{OnClient, on_both};
-use crate::registry::{
-    Filter, GONE_AFTER_SECS, NewSession, PROCESS_GONE_AFTER_SECS, Session, ephemeral_ttl,
-};
+use crate::registry::{Filter, NewSession, Session, ephemeral_ttl};
 use crate::storage::{RegistryStore, StoredToken};
 use crate::store::{Agent, Result, TokenEntry};
 
@@ -88,9 +86,9 @@ fn live_sessions(c: &mut Client, filter: &OwnedFilter, now: i64) -> Result<Vec<S
              ORDER BY handle COLLATE \"C\""
         ),
         &[
-            &(now - GONE_AFTER_SECS),
+            &(now - crate::policy::globals::gone_after()),
             &filter.project,
-            &(now - PROCESS_GONE_AFTER_SECS),
+            &(now - crate::policy::globals::process_gone_after()),
             &filter.branch,
             &filter.include_stewards,
             &(now - ephemeral_ttl()),
@@ -216,7 +214,7 @@ fn update_registered(
              name = CASE WHEN $11 OR name_by_hand = 0 THEN COALESCE($9, name) ELSE name END,
              name_by_hand = CASE WHEN ($11 AND $9::text IS NOT NULL) OR name_by_hand <> 0
                                  THEN 1 ELSE 0 END,
-             process_gone_at = NULL, left_at = NULL, steward = $10, ephemeral = $14
+             process_gone_at = NULL, wake_blocked = NULL, left_at = NULL, steward = $10, ephemeral = $14
          WHERE handle = $1",
         &[
             &handle,

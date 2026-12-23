@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use crate::store::{Result, Store};
 
 /// How long messages are kept by default: `CHAPPE_RETENTION` unset.
-pub const DEFAULT_KEEP_SECS: i64 = 48 * 3600;
+pub const DEFAULT_KEEP_SECS: i64 = 14 * 86_400;
 
 /// How many messages go in one statement.
 pub(crate) const BATCH: usize = 500;
@@ -94,6 +94,7 @@ impl Store {
         if keep <= 0 {
             return Ok(Pruned::default());
         }
+        self.wakes().purge_wakes(now.saturating_sub(keep))?;
         self.prune_before(now, now.saturating_sub(keep), BATCH_ROWS)
     }
 

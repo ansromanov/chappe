@@ -1,6 +1,9 @@
 //! Routing a message to a session or topic, and the budgets that keep the chat quiet.
 
 use super::*;
+use crate::policy::{
+    DUPLICATE_WINDOW, MAX_ANNOUNCE_PER_TOPIC, MAX_ASKS_PER_HOUR, MAX_PER_HOUR, Policy,
+};
 
 /// Where a message goes and who gets it.
 pub(super) struct Route {
@@ -164,6 +167,8 @@ pub(super) struct RouteFacts {
     pub(super) session: Option<Session>,
     /// The ask an answer is for.
     pub(super) ask: Option<AskRecord>,
+    /// The sender of an answer was given that ask.
+    pub(super) shown: bool,
 }
 
 /// The role a notice falls back to when nobody on the branch, its issue or among the developers
@@ -290,6 +295,7 @@ pub(super) fn route_facts(
         }
         Address::Answer(id) => {
             facts.ask = tx.ask_record(id)?;
+            facts.shown = tx.delivery_handles(id)?.contains(&me.handle);
             if let Some(ask) = &facts.ask {
                 facts.session = tx.session(&ask.sender)?;
             }
@@ -601,7 +607,8 @@ fn answer_route(me: &Session, id: i64, facts: &RouteFacts, now: i64) -> Result<R
             "message #{id} is not an ask"
         )));
     }
-    if ask.to_handle.as_deref() != Some(me.handle.as_str()) {
+    // Whoever was given the ask may answer it: a successor of its addressee among them.
+    if ask.to_handle.as_deref() != Some(me.handle.as_str()) && !facts.shown {
         return Err(SendError::Unavailable(
             "that ask was not addressed to you".into(),
         ));
@@ -649,6 +656,7 @@ pub(super) fn budget_query<'a>(
     r: &'a Route,
     text: &'a str,
     now: i64,
+    duplicate_window: i64,
 ) -> BudgetQuery<'a> {
     BudgetQuery {
         sender,
@@ -656,42 +664,76 @@ pub(super) fn budget_query<'a>(
         text,
         project: &r.project,
         topic: &r.topic,
-        duplicate_since: now - DUPLICATE_WINDOW,
+        duplicate_since: now - duplicate_window,
         hour_since: now - HOUR,
         day_since: now - DAY,
     }
 }
 
+/// The budgets of a sender's project.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Budget<'a> {
+    pub(super) project: &'a str,
+    pub(super) per_hour: i64,
+    pub(super) asks_per_hour: i64,
+    pub(super) announce_per_topic: i64,
+    pub(super) duplicate_window: i64,
+}
+
+impl<'a> Budget<'a> {
+    pub(super) fn of(policy: &Policy, project: &'a str) -> Budget<'a> {
+        Budget {
+            project,
+            per_hour: policy.get(project, MAX_PER_HOUR),
+            asks_per_hour: policy.get(project, MAX_ASKS_PER_HOUR),
+            announce_per_topic: policy.get(project, MAX_ANNOUNCE_PER_TOPIC),
+            duplicate_window: policy.get(project, DUPLICATE_WINDOW),
+        }
+    }
+
+    /// `messaging.max_per_hour=60 for project demo`.
+    fn named(&self, name: &str, value: i64) -> String {
+        format!("{name}={value} for project {}", self.project)
+    }
+}
+
 /// The first budget or rule the message breaks: a short code for the noise numbers and
-/// the reason for the agent. `approvals` is what an approval request counts.
+/// the reason for the agent, naming the setting. `approvals` is what an approval request
+/// counts.
 pub(super) fn budget_refusal(
     kind: Kind,
     q: &BudgetQuery<'_>,
     facts: &BudgetFacts,
     approvals: Option<ApprovalCounts>,
+    b: &Budget<'_>,
 ) -> Option<(&'static str, String)> {
     if facts.duplicate {
         return Some((
             "duplicate",
-            "the same text was already sent to the same receiver in the last 30 minutes".into(),
+            format!(
+                "the same text was already sent to the same receiver lately ({} seconds)",
+                b.named(DUPLICATE_WINDOW, b.duplicate_window)
+            ),
         ));
     }
     // An answer is exempt from the hour and ask limits: refusing one loses it.
-    if kind != Kind::Answer && facts.sent_in_hour >= MAX_PER_HOUR {
+    if kind != Kind::Answer && facts.sent_in_hour >= b.per_hour {
         let oldest = facts.oldest_in_hour.unwrap_or(q.hour_since);
         return Some((
             "hour",
             format!(
-                "budget: {MAX_PER_HOUR} messages per hour per session, all used; the next slot opens at {} UTC",
+                "budget: {} messages per hour per session, all used; the next slot opens at {} UTC",
+                b.named(MAX_PER_HOUR, b.per_hour),
                 format_hm(oldest + HOUR)
             ),
         ));
     }
-    if kind == Kind::Ask && facts.asks_in_hour >= MAX_ASKS_PER_HOUR {
+    if kind == Kind::Ask && facts.asks_in_hour >= b.asks_per_hour {
         return Some((
             "asks",
             format!(
-                "budget: {MAX_ASKS_PER_HOUR} asks per hour per session, all used; look at the board and the issue before asking"
+                "budget: {} asks per hour per session, all used; look at the board and the issue before asking",
+                b.named(MAX_ASKS_PER_HOUR, b.asks_per_hour)
             ),
         ));
     }
@@ -700,11 +742,12 @@ pub(super) fn budget_refusal(
     {
         return Some(refusal);
     }
-    if kind == Kind::Announce && facts.announced_in_day >= MAX_ANNOUNCE_PER_TOPIC {
+    if kind == Kind::Announce && facts.announced_in_day >= b.announce_per_topic {
         return Some((
             "announce",
             format!(
-                "budget: {MAX_ANNOUNCE_PER_TOPIC} announcements per topic: one when you start, one with the result"
+                "budget: {} announcements per topic: one when you start, one with the result",
+                b.named(MAX_ANNOUNCE_PER_TOPIC, b.announce_per_topic)
             ),
         ));
     }

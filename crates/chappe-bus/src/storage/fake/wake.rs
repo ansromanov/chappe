@@ -110,6 +110,40 @@ macro_rules! wake_over_state {
                 Ok(())
             }
 
+            fn wake_blocked(&self, handle: &str) -> Result<Option<String>> {
+                Ok(self.with(|st| st.sessions.get(handle).and_then(|f| f.wake_blocked.clone())))
+            }
+
+            fn set_wake_blocked(&self, handle: &str, reason: Option<&str>) -> Result<()> {
+                self.with(|st| {
+                    if let Some(f) = st.sessions.get_mut(handle) {
+                        f.wake_blocked = reason.map(str::to_string);
+                    }
+                });
+                Ok(())
+            }
+
+            fn last_wake_at(&self, handle: &str) -> Result<Option<i64>> {
+                Ok(self.with(|st| {
+                    st.wakes
+                        .values()
+                        .filter(|w| w.handle == handle)
+                        .map(|w| w.created_at)
+                        .max()
+                }))
+            }
+
+            fn purge_wakes(&self, before: i64) -> Result<usize> {
+                Ok(self.with(|st| {
+                    let had = st.wakes.len();
+                    st.wakes.retain(|_, w| {
+                        w.created_at >= before
+                            || !matches!(w.state, WakeState::Done | WakeState::Expired)
+                    });
+                    had - st.wakes.len()
+                }))
+            }
+
             fn open_wake(&self, handle: &str) -> Result<Option<StoredWake>> {
                 Ok(self.with(|st| {
                     st.wakes

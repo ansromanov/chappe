@@ -5,11 +5,12 @@
 //! notice is a note of the service, not a message of an agent, so it costs no budget and
 //! leaves nothing in the chat.
 
-use crate::registry::{GONE_AFTER_SECS, Session};
+use crate::registry::Session;
 use crate::storage::{CollisionKey, ReportedEdits, Tx};
 use crate::store::Result;
 
 /// A pair is told about a path once in this many seconds.
+#[cfg(test)]
 const TELL_AGAIN_SECS: i64 = 3600;
 
 /// What one session reported.
@@ -80,7 +81,7 @@ pub(crate) fn pair<'a>(one: &'a str, other: &'a str) -> (&'a str, &'a str) {
 
 /// Whether a pair last told about a path at `told` is told again at `now`.
 pub(crate) fn tell_again(told: Option<i64>, now: i64) -> bool {
-    told.is_none_or(|at| now - at >= TELL_AGAIN_SECS)
+    told.is_none_or(|at| now - at >= crate::policy::globals::tell_again())
 }
 
 /// The note to a session about the path `path` of `repo` that `with` (on `branch`, if known)
@@ -96,6 +97,11 @@ pub(crate) fn notice(path: &str, repo: &str, with: &str, branch: Option<&str>) -
 
 /// Leaves a note for both sessions of each new collision of `session`'s fresh edits.
 /// Returns how many pairs were told.
+/// How long a told pair is remembered: at least a day, and until it may be told again.
+fn remember_for(tell_again: i64) -> i64 {
+    tell_again.max(24 * 3600)
+}
+
 pub(crate) fn tell_in(
     tx: &dyn Tx,
     session: &Session,
@@ -108,10 +114,10 @@ pub(crate) fn tell_in(
     let handle = session.handle.as_str();
     let rows = tx.reported_edits(
         &session.project,
-        now - GONE_AFTER_SECS,
-        now - TELL_AGAIN_SECS,
+        now - crate::policy::globals::gone_after(),
+        now - crate::policy::globals::tell_again(),
     )?;
-    tx.forget_collisions(now - 24 * 3600)?;
+    tx.forget_collisions(now - remember_for(crate::policy::globals::tell_again()))?;
     tx.forget_introductions(now - 24 * 3600)?;
     let Some(me) = rows.iter().find(|r| r.handle == handle) else {
         return Ok(0);

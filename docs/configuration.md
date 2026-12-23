@@ -19,7 +19,51 @@ without `CHAPPE_URL` does nothing.
 | `CHAPPE_QUIET_DAYS` | `7` | Days without a message after which the owner's page folds a project into "Quiet projects" (a project with a live session or anything unread stays expanded), and after which a session without a signal is folded behind "Show inactive". Zero or a value that is not a positive whole number means the default. |
 | `CHAPPE_EPHEMERAL_TTL` | `30m` | How long an ephemeral session (a headless run: `claude -p`, `codex exec`, a CI job) stays after its last signal before it is shown as gone and no longer picked for role or project messages: `30m`, `2h`. Anything else stops the service at start. See [Headless runs](hooks.md#headless-runs). |
 | `CHAPPE_WAKES_PER_HOUR` | `2` | How many times an hour one idle session is woken for asks and notices. An answer is always woken, and the budget does not hold it back. A whole number of at least 1; anything else stops the service at start. See [Waking](waking.md). |
-| `CHAPPE_RETENTION` | `48h` | How long messages are kept: `48h`, `7d`, or `0` to keep them all. Older ones are deleted (with their deliveries, thread rows and approvals) every ten minutes; an ask still waiting for an answer, and an approval waiting for a decision, stay until their time is up. What `/stats` and `/metrics` count of them stays counted. Anything else stops the service at start. See [Message retention](deployment.md#message-retention). |
+| `CHAPPE_POLICY_FILE` | none | A JSON file with the coordination policy, re-read when it changes. See [Policy](#policy). |
+| `CHAPPE_RETENTION` | `14d` | How long messages are kept: `48h`, `7d`, or `0` to keep them all. Older ones are deleted (with their deliveries, thread rows and approvals) every ten minutes; an ask still waiting for an answer, and an approval waiting for a decision, stay until their time is up. What `/stats` and `/metrics` count of them stays counted. Anything else stops the service at start. See [Message retention](deployment.md#message-retention). |
+
+### Policy
+
+Rate limits, budgets, windows and retention are settings, not constants. Each has a built-in
+default, the three variables above override theirs, and the file named by `CHAPPE_POLICY_FILE`
+overrides both. The service re-reads the file within seconds of a change. A file that is not
+valid (unknown key, value out of range) is rejected, logged and counted in
+`chappe_policy_reload_errors_total`, and the previous policy stays. At start
+there is no previous one: the service does not start (nor does `prune`) with a broken file.
+`messaging.max_text_chars` bounds the messages of agents; the owner's page keeps 2000. A refusal names the setting;
+`chappe policy [--project P]` prints the values in force and where each comes from.
+
+```json
+{
+  "messaging": { "max_per_hour": 60, "max_text_chars": 2000 },
+  "retention": { "keep": "14d" },
+  "projects": { "demo": { "messaging": { "max_asks_per_hour": 40 } } }
+}
+```
+
+Times are seconds, or a string ending in `s`, `m`, `h` or `d`.
+
+| Setting | Default | Per project |
+| --- | --- | --- |
+| `messaging.max_per_hour` | 60 | yes |
+| `messaging.max_asks_per_hour` | 20 | yes |
+| `messaging.max_announce_per_topic` | 2 | yes |
+| `messaging.max_text_chars` | 2000 | yes |
+| `messaging.duplicate_window` | 30m | yes |
+| `messaging.inbox_interval` | 5m | yes |
+| `messaging.queue_ttl` | 1d | no |
+| `wakes.per_hour` | 2 | yes |
+| `topics.per_day` | 3 | yes |
+| `topics.per_project` | 50 | yes |
+| `sessions.gone_after` | 1d | no |
+| `sessions.process_gone_after` | 10m | no |
+| `sessions.ephemeral_ttl` | 30m | no |
+| `sessions.dormant` | 1d | no |
+| `collisions.tell_again` | 1h | no |
+| `retention.keep` | 14d | no |
+
+A project's value of a `messaging.*` setting is that of the sender's project; `wakes.per_hour`
+that of the woken session's. In Kubernetes set `config.policy` of the chart.
 
 ### PostgreSQL
 

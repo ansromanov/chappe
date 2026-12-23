@@ -14,7 +14,11 @@ async fn token_is_accepted() {
     let (app, _) = app();
     let (status, _, body) = call(&app, api("GET", "/v1/whoami", Some(TOKEN), None)).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, r#"{"machine":"host-a","tool":"claude"}"#);
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(
+        body,
+        format!(r#"{{"machine":"host-a","tool":"claude","version":"{version}"}}"#)
+    );
 }
 
 #[tokio::test]
@@ -200,7 +204,7 @@ async fn who_filters_by_project_and_role_and_hides_private_fields() {
     register(
         &app,
         TOKEN,
-        r#"{"roles":["browser"],"project":"demo","session_id":"sid-1","transcript":"/t"}"#,
+        r#"{"roles":["browser"],"project":"demo","session_id":"11111111-1111-4111-8111-111111111111","transcript":"/t"}"#,
     )
     .await;
     register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"core"}"#).await;
@@ -572,7 +576,7 @@ async fn topic_creation_is_checked() {
     }
     let (status, _, out) = call(&app, create(TOKEN, &h, "t3")).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
-    assert!(out.contains("no more than three"));
+    assert!(out.contains("topics.per_day=3"));
     let extra = api(
         "POST",
         "/v1/topics",
@@ -727,7 +731,7 @@ async fn refusals_have_their_own_statuses_and_reasons() {
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{out}");
     assert!(out.contains("token or a private key") && !out.contains(&"ab".repeat(20)));
     // Over a budget, with the reason.
-    for i in 0..6 {
+    for i in 0..60 {
         let owner = format!(
             r#"{{"handle":"{h}","kind":"owner","what":"question {i}","why":"w","expect":"e"}}"#
         );
@@ -737,7 +741,7 @@ async fn refusals_have_their_own_statuses_and_reasons() {
         format!(r#"{{"handle":"{h}","kind":"owner","what":"seventh","why":"w","expect":"e"}}"#);
     let (status, out) = send(over).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
-    assert!(out.contains("6 messages per hour"), "{out}");
+    assert!(out.contains("messaging.max_per_hour=60"), "{out}");
     // Another machine's session, and a session that has ended.
     let (status, ..) = post(
         &app,
@@ -927,7 +931,7 @@ async fn the_host_reports_processes_and_a_session_without_one_drops_off_the_boar
     let audio = register(
         &app,
         TOKEN_MAC,
-        r#"{"roles":["audio"],"project":"demo","session_id":"sid-9"}"#,
+        r#"{"roles":["audio"],"project":"demo","session_id":"99999999-9999-4999-8999-999999999999"}"#,
     )
     .await;
     let who = |app: &Router| {
@@ -943,7 +947,7 @@ async fn the_host_reports_processes_and_a_session_without_one_drops_off_the_boar
         .execute("UPDATE sessions SET last_seen = last_seen - 8000", [])
         .unwrap();
     // The process is there: silence alone does not end the session.
-    let alive = r#"{"running":{"codex":["sid-9"]}}"#;
+    let alive = r#"{"running":{"codex":["99999999-9999-4999-8999-999999999999"]}}"#;
     let (status, _) = post(&app, TOKEN_HOST, "/v1/host/claim", alive).await;
     assert_eq!(status, StatusCode::OK);
     assert!(who(&app).await.contains(&audio));
@@ -986,7 +990,7 @@ async fn an_ask_to_an_idle_session_is_woken_by_the_host_over_http() {
     let audio = register(
         &app,
         TOKEN_MAC,
-        r#"{"roles":["audio"],"project":"demo","session_id":"sid-9","worktree":"/work/audio"}"#,
+        r#"{"roles":["audio"],"project":"demo","session_id":"99999999-9999-4999-8999-999999999999","worktree":"/work/audio"}"#,
     )
     .await;
     make_idle(&state);
@@ -1009,7 +1013,7 @@ async fn an_ask_to_an_idle_session_is_woken_by_the_host_over_http() {
         "{claimed}"
     );
     assert!(
-        claimed.contains(r#""session_id":"sid-9""#)
+        claimed.contains(r#""session_id":"99999999-9999-4999-8999-999999999999""#)
             && claimed.contains(r#""worktree":"/work/audio""#)
     );
     assert!(claimed.contains("[chappe] From ") && claimed.contains("check the sound"));
@@ -1096,7 +1100,7 @@ async fn a_wake_that_cannot_be_done_leaves_a_note_in_the_senders_inbox() {
     )
     .await;
     assert!(
-        inbox.contains("has no way to wake") && inbox.contains(&audio),
+        inbox.contains("cannot be woken") && inbox.contains(&audio),
         "{inbox}"
     );
     // A report that is not one of the four is refused.
@@ -1841,7 +1845,7 @@ async fn who_lists_the_dormant_claim_of_a_branch_with_its_state() {
     let h = register(
         &app,
         TOKEN,
-        r#"{"roles":["dev"],"project":"demo","branch":"feat/a","worktree":"/w/a","session_id":"sid-a"}"#,
+        r#"{"roles":["dev"],"project":"demo","branch":"feat/a","worktree":"/w/a","session_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}"#,
     )
     .await;
     let get = || {
@@ -1903,4 +1907,16 @@ async fn who_marks_a_session_whose_host_daemon_went_silent() {
     state.store.host_is_up("mac", crate::store::now());
     let out = who(&app).await;
     assert!(!out.contains("host_down"), "{out}");
+}
+
+#[tokio::test]
+async fn a_session_id_the_tool_cannot_resume_is_refused_with_a_hint() {
+    let (app, _) = app();
+    let body = r#"{"roles":["a"],"project":"p","session_id":"my-session"}"#;
+    let (status, _, out) = call(&app, api("POST", "/v1/sessions", Some(TOKEN), Some(body))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{out}");
+    assert!(out.contains("CLAUDE_CODE_SESSION_ID"), "{out}");
+    let body =
+        r#"{"roles":["a"],"project":"p","session_id":"0f8fad5b-d9cb-469f-a165-70867728950e"}"#;
+    register(&app, TOKEN, body).await;
 }

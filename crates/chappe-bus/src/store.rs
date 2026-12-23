@@ -4,6 +4,10 @@
 //! One connection behind a mutex. The queries are tiny and the service has
 //! one replica, so a blocking call inside a handler costs microseconds.
 
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, RwLock};
+
+use crate::policy::Policy;
 use std::path::Path;
 #[cfg(test)]
 use std::sync::MutexGuard;
@@ -60,6 +64,11 @@ pub struct Store {
     quiet_after_secs: i64,
     /// Machines the Hosts page lists even when none has joined (`CHAPPE_EXPECTED_MACHINES`).
     expected_machines: Vec<String>,
+    /// The coordination policy in force ([`Store::set_policy`]).
+    policy: RwLock<Arc<Policy>>,
+    /// Per machine, the version of the client that last registered there. Not stored: it is
+    /// told again with the next registration.
+    client_versions: Mutex<BTreeMap<String, String>>,
 }
 
 pub fn now() -> i64 {
@@ -94,6 +103,8 @@ impl Store {
             metrics: std::sync::Arc::new(crate::metrics::Metrics::new()),
             quiet_after_secs: crate::nav_view::DEFAULT_QUIET_AFTER_SECS,
             expected_machines: Vec::new(),
+            policy: RwLock::default(),
+            client_versions: Mutex::default(),
         }
     }
 
@@ -143,6 +154,39 @@ impl Store {
     }
 
     /// Sets how long without a message makes a project quiet, and a session inactive, on the page.
+    /// The coordination policy in force.
+    pub fn policy(&self) -> Arc<Policy> {
+        self.policy
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Takes `policy` into force, from the next request on.
+    pub fn set_policy(&self, policy: Policy) {
+        *self
+            .policy
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(policy);
+    }
+
+    /// Notes the version of the client on `machine`.
+    pub fn note_client_version(&self, machine: &str, version: &str) {
+        let version: String = version.chars().take(32).collect();
+        self.client_versions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(machine.to_string(), version);
+    }
+
+    /// Per machine, the version of its client.
+    pub fn client_versions(&self) -> BTreeMap<String, String> {
+        self.client_versions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     pub fn set_quiet_after(&mut self, secs: i64) {
         self.quiet_after_secs = secs;
     }

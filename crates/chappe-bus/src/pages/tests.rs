@@ -272,7 +272,7 @@ async fn invalid_posts_are_refused_inside_the_page_and_not_stored() {
     let (status, _, body) = call(&app, form_req("/p/all/general/post", "text=+", None)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(body.contains("text cannot be empty") && body.contains(r#"id="side""#));
-    let long = format!("text={}", "x".repeat(601));
+    let long = format!("text={}", "x".repeat(2001));
     assert_eq!(
         call(&app, form_req("/p/all/general/post", &long, None))
             .await

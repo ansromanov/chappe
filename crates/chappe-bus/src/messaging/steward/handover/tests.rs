@@ -42,7 +42,7 @@ fn fields(to: &str, reason: &str) -> Fields {
         reason: Some(reason.into()),
         ..Outgoing::default()
     };
-    Fields::clean(Kind::Notice, &o).unwrap()
+    Fields::clean(Kind::Notice, &o, 2000).unwrap()
 }
 
 /// What the route came to: (target, receivers, route field, note), or the refusal.
@@ -70,6 +70,7 @@ fn route(to: &str, reason: &str, facts: &RouteFacts) -> Outcome {
 
 fn facts(sessions: Vec<Session>, session: Option<Session>) -> RouteFacts {
     RouteFacts {
+        shown: false,
         topic_exists: true,
         project_exists: true,
         sessions,

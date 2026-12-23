@@ -2,6 +2,8 @@
 
 use super::*;
 
+const INBOX_INTERVAL: i64 = 5 * 60;
+
 const T0: i64 = 1_800_000_000;
 
 fn item(id: i64, kind: Kind) -> InboxItem {
@@ -25,7 +27,13 @@ fn ids(inbox: &Inbox) -> Vec<i64> {
 
 #[test]
 fn nothing_waiting_hands_over_nothing_but_the_notes() {
-    let inbox = inbox_plan(vec![], Some(T0), vec!["note".into()], T0 + 1);
+    let inbox = inbox_plan(
+        vec![],
+        Some(T0),
+        vec!["note".into()],
+        T0 + 1,
+        INBOX_INTERVAL,
+    );
     assert_eq!(
         inbox,
         Inbox {
@@ -41,12 +49,18 @@ fn nothing_waiting_hands_over_nothing_but_the_notes() {
 #[test]
 fn everything_comes_when_nothing_was_delivered_lately() {
     let waiting = vec![item(1, Kind::Notice), item(2, Kind::Ask)];
-    let inbox = inbox_plan(waiting.clone(), None, vec![], T0);
+    let inbox = inbox_plan(waiting.clone(), None, vec![], T0, INBOX_INTERVAL);
     assert_eq!(
         (ids(&inbox), inbox.waiting, inbox.next_in_secs),
         (vec![1, 2], 0, None)
     );
-    let inbox = inbox_plan(waiting, Some(T0 - INBOX_INTERVAL), vec![], T0);
+    let inbox = inbox_plan(
+        waiting,
+        Some(T0 - INBOX_INTERVAL),
+        vec![],
+        T0,
+        INBOX_INTERVAL,
+    );
     assert_eq!(ids(&inbox), [1, 2], "the interval has passed");
 }
 
@@ -59,7 +73,7 @@ fn inside_the_interval_only_what_waits_for_an_answer_comes() {
         item(4, Kind::Answer),
         item(5, Kind::Owner),
     ];
-    let inbox = inbox_plan(waiting, Some(T0 - 60), vec![], T0);
+    let inbox = inbox_plan(waiting, Some(T0 - 60), vec![], T0, INBOX_INTERVAL);
     assert_eq!(ids(&inbox), [2, 4, 5]);
     assert_eq!(inbox.waiting, 2);
     assert_eq!(inbox.next_in_secs, Some(INBOX_INTERVAL - 60));
@@ -67,7 +81,13 @@ fn inside_the_interval_only_what_waits_for_an_answer_comes() {
 
 #[test]
 fn inside_the_interval_with_nothing_urgent_says_when_to_come_back() {
-    let inbox = inbox_plan(vec![item(1, Kind::Notice)], Some(T0 - 10), vec![], T0);
+    let inbox = inbox_plan(
+        vec![item(1, Kind::Notice)],
+        Some(T0 - 10),
+        vec![],
+        T0,
+        INBOX_INTERVAL,
+    );
     assert!(inbox.messages.is_empty());
     assert_eq!(
         (inbox.waiting, inbox.next_in_secs),
@@ -77,7 +97,13 @@ fn inside_the_interval_with_nothing_urgent_says_when_to_come_back() {
 
 #[test]
 fn inside_the_interval_with_only_urgent_messages_names_no_next_time() {
-    let inbox = inbox_plan(vec![item(1, Kind::Ask)], Some(T0 - 10), vec![], T0);
+    let inbox = inbox_plan(
+        vec![item(1, Kind::Ask)],
+        Some(T0 - 10),
+        vec![],
+        T0,
+        INBOX_INTERVAL,
+    );
     assert_eq!(
         (ids(&inbox), inbox.waiting, inbox.next_in_secs),
         (vec![1], 0, None)
@@ -123,7 +149,7 @@ mod over_the_fake {
     }
 
     fn read(f: &Fake, machine: &str, now: i64) -> std::result::Result<Inbox, SessionError> {
-        f.atomic(|tx| inbox_in(tx, &agent(machine), "audio-1", now))
+        f.atomic(|tx| inbox_in(tx, &agent(machine), "audio-1", now, &Default::default()))
             .unwrap()
     }
 

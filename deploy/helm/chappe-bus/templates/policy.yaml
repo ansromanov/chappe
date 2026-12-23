@@ -1,0 +1,10 @@
+{{- if .Values.config.policy }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "chappe-bus.fullname" . }}-policy
+  labels:
+    {{- include "chappe-bus.labels" . | nindent 4 }}
+data:
+  policy.json: {{ toJson .Values.config.policy | quote }}
+{{- end }}

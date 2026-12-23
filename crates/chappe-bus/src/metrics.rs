@@ -160,6 +160,11 @@ pub const SERIES: &[Series] = &[
         &["reason", "tool"],
     ),
     counter(
+        "chappe_policy_reload_errors_total",
+        "Policy files rejected on reload; the previous policy stays.",
+        &[],
+    ),
+    counter(
         "chappe_collision_notes_total",
         "Collisions told to a pair of sessions (two notes each).",
         &[],

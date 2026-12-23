@@ -10,6 +10,7 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
+mod policy;
 mod pulls;
 mod sent;
 mod threads;
@@ -19,7 +20,9 @@ use std::collections::HashMap;
 
 use crate::auth;
 use crate::messaging::{InboxItem, Outgoing, SendError};
-use crate::registry::{Filter, NewSession, Session, SessionError, State as SessionState};
+use crate::registry::{
+    Filter, NewSession, Session, SessionError, State as SessionState, unresumable_id,
+};
 use crate::store::{Agent, StoreError, now};
 use crate::wakes::{Finish, WakeJob, host_down};
 use crate::web::{Shared, server_error};
@@ -28,6 +31,7 @@ use sent::{SentView, sent_view};
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/v1/whoami", get(whoami))
+        .route("/v1/policy", get(policy::view))
         .route("/v1/sessions", post(register_session).get(list_sessions))
         .route("/v1/sessions/{handle}", delete(leave_session))
         .route("/v1/sessions/{handle}/beat", post(beat_session))
@@ -136,12 +140,15 @@ impl From<SendError> for ApiError {
 struct WhoAmI {
     machine: String,
     tool: String,
+    /// The version of the service, for a client to see that it is older.
+    version: &'static str,
 }
 
 async fn whoami(Authenticated(agent): Authenticated) -> Json<WhoAmI> {
     Json(WhoAmI {
         machine: agent.machine,
         tool: agent.tool,
+        version: env!("CARGO_PKG_VERSION"),
     })
 }
 
@@ -273,10 +280,20 @@ fn view(s: &Session, now: i64) -> SessionView {
 async fn register_session(
     State(state): State<Shared>,
     Authenticated(agent): Authenticated,
+    headers: axum::http::HeaderMap,
     body: Result<Json<NewSession>, JsonRejection>,
 ) -> Result<(StatusCode, Json<SessionView>), ApiError> {
     let Json(new) = body.map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.body_text()))?;
     let now = now();
+    if let Some(why) = unresumable_id(&agent.tool, new.session_id.as_deref()) {
+        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, why));
+    }
+    if let Some(version) = headers
+        .get("x-chappe-version")
+        .and_then(|v| v.to_str().ok())
+    {
+        state.store.note_client_version(&agent.machine, version);
+    }
     let session = state.store.register(&agent, new, now)?;
     state.notify("board".into());
     state.notify("nav".into());
@@ -727,6 +744,8 @@ struct HostStatusView {
     up: bool,
     /// Seconds since its last request; absent when it never asked.
     last_poll_secs_ago: Option<i64>,
+    /// The version the daemon reported.
+    daemon_version: Option<String>,
 }
 
 /// Whether the host daemon of the caller's own machine is answering: what
@@ -740,7 +759,9 @@ async fn host_status(
         .store
         .host_last_poll(&agent.machine)?
         .map(|t| (now - t).max(0));
+    let daemon_version = state.store.daemon_version(&agent.machine)?;
     Ok(Json(HostStatusView {
+        daemon_version,
         machine: agent.machine,
         up: ago.is_some_and(|a| a < crate::store::Store::HOST_ALIVE_SECS),
         last_poll_secs_ago: ago,

@@ -8,8 +8,7 @@ use super::OnConn;
 use crate::chat::{AskInfo, Message, TopicInfo};
 use crate::message::{GENERAL, Kind};
 use crate::messaging::{
-    CLOSE_ASKS_WITHIN, HAND_LEASE, QUEUE_TTL, ThreadState, closed_ask_note, gives_up_unseen,
-    unseen_ask_note,
+    CLOSE_ASKS_WITHIN, HAND_LEASE, ThreadState, closed_ask_note, gives_up_unseen, unseen_ask_note,
 };
 use crate::storage::{
     AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord, QueuedMessage,
@@ -289,7 +288,12 @@ fn queue_role_messages(
          WHERE m.target = ?2 AND m.created_at >= ?3 AND m.sender <> ?1
            AND (?4 IS NULL OR m.project = ?4)
            AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id)",
-        params![handle, format!("@{role}"), now - QUEUE_TTL, project],
+        params![
+            handle,
+            format!("@{role}"),
+            now - crate::policy::globals::queue_ttl(),
+            project
+        ],
     )?;
     Ok(())
 }
@@ -461,7 +465,7 @@ fn expire_queue(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<(
         "UPDATE deliveries SET state = 'expired'
          WHERE handle = ?1 AND state = 'queued' AND message_id IN (
              SELECT id FROM messages WHERE (reply_by IS NOT NULL AND reply_by < ?2) OR created_at < ?3)",
-        params![handle, now, now - QUEUE_TTL],
+        params![handle, now, now - crate::policy::globals::queue_ttl()],
     )?;
     Ok(())
 }
@@ -472,7 +476,7 @@ fn sweep_queue(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
         "UPDATE deliveries SET state = 'expired'
          WHERE state = 'queued' AND message_id IN (
              SELECT id FROM messages WHERE (reply_by IS NOT NULL AND reply_by < ?1) OR created_at < ?2)",
-        params![now, now - QUEUE_TTL],
+        params![now, now - crate::policy::globals::queue_ttl()],
     )?;
     Ok(back + expired)
 }

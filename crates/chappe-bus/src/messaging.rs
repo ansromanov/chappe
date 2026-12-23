@@ -14,9 +14,8 @@ use std::fmt;
 use serde::Deserialize;
 
 use crate::chat::Message;
-use crate::message::{
-    GENERAL, Kind, MAX_TEXT_CHARS, OWNER, clean_topic_name, format_hm, looks_like_secret,
-};
+use crate::message::{GENERAL, Kind, OWNER, clean_topic_name, format_hm, looks_like_secret};
+use crate::policy::{DUPLICATE_WINDOW, MAX_TEXT_CHARS, Policy};
 use crate::registry::{Filter, Session, SessionError, State, owned_in};
 use crate::storage::{
     AnsweredAsk, ApprovalCounts, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewOffer,
@@ -56,20 +55,11 @@ pub use steward::offer::{
 };
 pub use steward::{MAX_STEWARD_PER_HOUR, REASONS};
 
-/// Messages per session per hour.
-pub const MAX_PER_HOUR: i64 = 6;
-/// Asks per session per hour.
-pub const MAX_ASKS_PER_HOUR: i64 = 3;
-/// Announcements per sender and topic in a day. The design counts them per
-/// lease in the forge; until leases arrive (stage 4) this is the stand-in.
-pub const MAX_ANNOUNCE_PER_TOPIC: i64 = 2;
 const HOUR: i64 = 3600;
 const DAY: i64 = 86_400;
-/// The same text to the same receiver within this long is dropped.
-const DUPLICATE_WINDOW: i64 = 30 * 60;
-/// A session gets its inbox at most once in this long.
-pub const INBOX_INTERVAL: i64 = 5 * 60;
-/// A message nobody read for this long is no longer delivered.
+/// A message nobody read for this long is no longer delivered (the default of
+/// `messaging.queue_ttl`).
+#[cfg(test)]
 pub(crate) const QUEUE_TTL: i64 = DAY;
 /// How long a message handed to a waiter's hook waits for its acknowledgement.
 pub(crate) const HAND_LEASE: i64 = 2 * 60;
@@ -379,22 +369,34 @@ fn answer_stats_of(times: Vec<Option<i64>>) -> AnswerStats {
 }
 
 /// Sends a message in `tx`: read, decide, apply. See [`Store::send`].
-fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Result<Sent> {
+fn send_in(
+    tx: &dyn Tx,
+    agent: &Agent,
+    kind: Kind,
+    o: &Outgoing,
+    now: i64,
+    policy: &Policy,
+) -> Result<Sent> {
     let me = owned_in(tx, agent, &o.handle)??;
-    if me.ended(now) {
+    if me.closed(now) {
         return Err(SessionError::Gone.into());
     }
-    let mut fields = Fields::clean(kind, o)?;
+    let limit = |name| policy.get(&me.project, name);
+    let max_text = limit(MAX_TEXT_CHARS) as usize;
+    let too_long = |length: usize, with: &str| {
+        invalid(format!(
+            "the message is {length} characters{with}, the limit is {MAX_TEXT_CHARS}={max_text}: shorten it or give a link"
+        ))
+    };
+    let mut fields = Fields::clean(kind, o, max_text)?;
     if let Some(key) = fields.pull.as_mut() {
         steward::digest::stamp(key, now);
     }
     steward::check_sender(kind, &me, fields.pull.as_ref(), fields.to.as_deref())?;
     let (text, reply_by) = compose(kind, &fields, now);
     let length = text.chars().count();
-    if length > MAX_TEXT_CHARS {
-        return invalid(format!(
-            "the message is {length} characters, the limit is {MAX_TEXT_CHARS}: shorten it or give a link"
-        ));
+    if length > max_text {
+        return too_long(length, "");
     }
     let refuse = |code: &str, reason: String| -> Result<Sent> {
         // A steward that polls repeats itself by design: its refusals are not noise to count.
@@ -428,7 +430,7 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
     // only collect the message in a queue nobody reads: the owner gets it, as without a claim.
     if let (Some(BranchRoute::Dormant), [claim]) = (route.branch_route, route.receivers.as_slice())
         && !matches!(
-            decide_wake_in(tx, claim, now, true, false)?,
+            decide_wake_in(tx, claim, now, true, false, policy)?,
             WakeOutcome::Requested | WakeOutcome::Pending
         )
     {
@@ -438,7 +440,7 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
     let owner_text = format!("{text}\n{}", nobody_works_on(&route.target));
     let with_note = route.note.as_ref().map_or(0, |n| n.chars().count() + 1);
     if route.branch_route == Some(BranchRoute::Developers)
-        && text.chars().count() + with_note > MAX_TEXT_CHARS
+        && text.chars().count() + with_note > max_text
     {
         // The developers' lines do not fit: the owner gets it, as before offers existed.
         route = to_owner_instead(route);
@@ -448,10 +450,8 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
         None => text,
     };
     let length = text.chars().count();
-    if length > MAX_TEXT_CHARS {
-        return invalid(format!(
-            "the message is {length} characters with the address, the limit is {MAX_TEXT_CHARS}: shorten it or give a link"
-        ));
+    if length > max_text {
+        return too_long(length, " with the address");
     }
     let bot = me.agent();
     let verdict = match &fields.pull {
@@ -460,12 +460,13 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
         }
         Some(key) => steward::budget_refusal(key, tx.steward_facts(&key.notice(&bot), now - HOUR)?),
         None => {
-            let q = budget_query(&me.handle, &route, &text, now);
+            let q = budget_query(&me.handle, &route, &text, now, limit(DUPLICATE_WINDOW));
             let approvals = match kind {
                 Kind::Approve => Some(tx.approval_counts(&me.handle, now - HOUR)?),
                 _ => None,
             };
-            budget_refusal(kind, &q, &tx.budget_facts(&q)?, approvals)
+            let budget = Budget::of(policy, &me.project);
+            budget_refusal(kind, &q, &tx.budget_facts(&q)?, approvals, &budget)
         }
     };
     if let Some((code, reason)) = verdict {
@@ -481,7 +482,14 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
         // An offer to the developers: each idle one is woken by the usual rules.
         (true, Some(BranchRoute::Developers), sessions) => {
             for (r, s) in receivers.iter_mut().zip(sessions) {
-                r.wake = Some(decide_wake_in(tx, s, now, o.dry_run, kind == Kind::Answer)?);
+                r.wake = Some(decide_wake_in(
+                    tx,
+                    s,
+                    now,
+                    o.dry_run,
+                    kind == Kind::Answer,
+                    policy,
+                )?);
             }
             None
         }
@@ -491,6 +499,7 @@ fn send_in(tx: &dyn Tx, agent: &Agent, kind: Kind, o: &Outgoing, now: i64) -> Re
             now,
             o.dry_run,
             kind == Kind::Answer,
+            policy,
         )?),
         _ => None,
     };
@@ -586,7 +595,8 @@ impl Store {
     pub fn send(&self, agent: &Agent, o: Outgoing, now: i64) -> Result<Sent> {
         let kind = Kind::parse(&o.kind)
             .ok_or_else(|| SendError::Invalid(format!("unknown kind {:?}", o.kind)))?;
-        self.sending(|tx| send_in(tx, agent, kind, &o, now))
+        let policy = self.policy();
+        self.sending(|tx| send_in(tx, agent, kind, &o, now, &policy))
     }
 
     /// Queues a message of the owner's page for the sessions it concerns: the
@@ -617,7 +627,8 @@ impl Store {
         self.live_session(agent, handle, now)?;
         self.atomic(|tx| approvals::expire_approvals(tx, now))?;
         let swept = self.atomic(|tx| steward::offer::sweep_offers_in(tx, now))?;
-        let inbox = self.atomic(|tx| inbox_in(tx, agent, handle, now))?;
+        let policy = self.policy();
+        let inbox = self.atomic(|tx| inbox_in(tx, agent, handle, now, &policy))?;
         Ok(Inbox { swept, ..inbox? })
     }
 
