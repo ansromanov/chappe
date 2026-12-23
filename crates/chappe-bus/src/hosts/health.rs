@@ -11,6 +11,7 @@ use super::actions::{
     Action, DAEMON, HarnessState, check_action, check_hint, check_problem, harness_state,
 };
 use super::report::{Check, HostReport};
+use super::version;
 use crate::registry::Session;
 use crate::storage::{LastWake, WakeState};
 
@@ -61,6 +62,8 @@ pub struct MachineFacts {
     pub wakes: BTreeMap<String, LastWake>,
     /// The live sessions of the machine.
     pub sessions: Vec<Session>,
+    /// The version of `chappe` that last registered a session on the machine.
+    pub client_version: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -311,6 +314,17 @@ pub fn host_health(f: &MachineFacts, now: i64) -> HostRow {
     let status = daemon_status(f.tokens.contains("host"), f.last_poll, now);
     let mut findings: Vec<(Health, String)> = Vec::new();
     let mut actions: Vec<Action> = Vec::new();
+    let report = f.report.as_ref().map(|(_, r)| r);
+    let os = report.map(|r| r.os.as_str());
+    let daemon = report.and_then(|r| version::stale("chappe-host", &r.version, os));
+    let client = f
+        .client_version
+        .as_deref()
+        .and_then(|v| version::stale("chappe", v, os));
+    for text in daemon.into_iter().chain(client) {
+        findings.push((Health::Degraded, text.clone()));
+        actions.push(Action::new(DAEMON, text));
+    }
     match (status, f.last_poll) {
         (DaemonStatus::Stale, Some(t)) => {
             findings.push((

@@ -639,8 +639,8 @@ fn without_developers_or_for_other_reasons_the_routes_stay_as_they_were() {
     // a notice too long to carry the developers' lines.
     let long = Outgoing {
         pull: Some("acme/app#9".into()),
-        what: Some("x".repeat(300)),
-        why: Some("y".repeat(100)),
+        what: Some("xx ".repeat(500)),
+        why: Some("yy ".repeat(90)),
         ..notice(&steward, nobody, "checks-red")
     };
     let dev = on(&s, &agent("mac", "codex"), "dev", None, now);

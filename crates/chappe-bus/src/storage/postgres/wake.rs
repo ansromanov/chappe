@@ -107,6 +107,38 @@ fn set_process_gone(c: &mut Client, handle: &str, at: Option<i64>) -> Result<()>
     Ok(())
 }
 
+fn wake_blocked(c: &mut Client, handle: &str) -> Result<Option<String>> {
+    let row = c.query_opt(
+        "SELECT wake_blocked FROM sessions WHERE handle = $1",
+        &[&handle],
+    )?;
+    Ok(row.and_then(|r| r.get(0)))
+}
+
+fn set_wake_blocked(c: &mut Client, handle: &str, reason: Option<&str>) -> Result<()> {
+    c.execute(
+        "UPDATE sessions SET wake_blocked = $2 WHERE handle = $1",
+        &[&handle, &reason],
+    )?;
+    Ok(())
+}
+
+fn last_wake_at(c: &mut Client, handle: &str) -> Result<Option<i64>> {
+    let row = c.query_one(
+        "SELECT MAX(created_at) FROM wakes WHERE handle = $1",
+        &[&handle],
+    )?;
+    Ok(row.get(0))
+}
+
+fn purge_wakes(c: &mut Client, before: i64) -> Result<usize> {
+    let n = c.execute(
+        "DELETE FROM wakes WHERE created_at < $1 AND state IN ('done', 'expired')",
+        &[&before],
+    )?;
+    Ok(n as usize)
+}
+
 const WAKE_COLUMNS: &str = "w.id, w.handle, w.state, w.attempts";
 
 /// A wake state read from its text; a text that is not a state is an error of the row, not
@@ -273,6 +305,21 @@ on_both! {
         fn set_process_gone(&self, handle: &str, at: Option<i64>) -> Result<()> {
             let handle = handle.to_owned();
             self.on(move |c| set_process_gone(c, &handle, at))
+        }
+        fn wake_blocked(&self, handle: &str) -> Result<Option<String>> {
+            let handle = handle.to_owned();
+            self.on(move |c| wake_blocked(c, &handle))
+        }
+        fn set_wake_blocked(&self, handle: &str, reason: Option<&str>) -> Result<()> {
+            let (handle, reason) = (handle.to_owned(), reason.map(str::to_owned));
+            self.on(move |c| set_wake_blocked(c, &handle, reason.as_deref()))
+        }
+        fn last_wake_at(&self, handle: &str) -> Result<Option<i64>> {
+            let handle = handle.to_owned();
+            self.on(move |c| last_wake_at(c, &handle))
+        }
+        fn purge_wakes(&self, before: i64) -> Result<usize> {
+            self.on(move |c| purge_wakes(c, before))
         }
         fn open_wake(&self, handle: &str) -> Result<Option<StoredWake>> {
             let handle = handle.to_owned();

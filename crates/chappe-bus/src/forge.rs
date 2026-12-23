@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 
 use crate::message::{FORGE, Kind, day_of, format_date};
 use crate::messaging::{PullEvent, introduce_in, pull_follow_up_in, pushed_by};
+use crate::policy::Policy;
 use crate::storage::{DueDigest, ForgeActivity, ForgeHorizon, NewLease, NewRecord, Tx};
 use crate::store::{Result, Store};
 use crate::tasks::facts::TaskChange;
@@ -348,6 +349,7 @@ impl Store {
         task: Option<&TaskChange>,
         now: i64,
     ) -> Result<Refresh> {
+        let policy = self.policy();
         self.atomic(|tx| {
             tx.forget_forge_before(&horizon(now))?;
             let fresh = tx.note_delivery(delivery, now)?;
@@ -361,7 +363,7 @@ impl Store {
             let tx: &dyn Tx = tx;
             match event {
                 ForgeEvent::Comment(e) => issue_comment(tx, e, &project, now, &mut out)?,
-                ForgeEvent::Merged(e) => pull_request(tx, e, &project, now, &mut out)?,
+                ForgeEvent::Merged(e) => pull_request(tx, e, &project, now, &mut out, &policy)?,
                 ForgeEvent::Closed(e) => {
                     let event = PullEvent::Closed;
                     if let Some(branch) = e.branch.as_deref() {
@@ -548,6 +550,7 @@ fn pull_request(
     project: &str,
     now: i64,
     out: &mut Posted,
+    policy: &Policy,
 ) -> Result<()> {
     let repo = merged.repo.as_str();
     if let Some(number) = merged.number {
@@ -566,8 +569,9 @@ fn pull_request(
     {
         let (number, branch) = (merged.number, merged.branch.as_deref());
         let head = merged.head.as_deref();
-        out.pages
-            .extend(introduce_in(tx, repo, number, branch, head, project, now)?);
+        out.pages.extend(introduce_in(
+            tx, repo, number, branch, head, project, now, policy,
+        )?);
     }
     // The work of the branch is done: the board says so next to its issue.
     if let Some(branch) = merged.branch.as_deref() {

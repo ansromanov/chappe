@@ -23,6 +23,10 @@ config:
   # Machines you expect (lower-case names as in the token keys, for example [host-a, host-b]).
   # One with no token and no signal shows on the Hosts page as never joined. Empty: none.
   expectedMachines: []
+  # The coordination policy (docs/configuration.md#policy), for example
+  # {messaging: {max_per_hour: 120}, projects: {demo: {wakes: {per_hour: 4}}}}.
+  # A change is taken up without a restart. Empty: the built-in defaults.
+  policy: {}
   # More environment variables for the service (a list of `name` and `value`).
   extraEnv: []
 

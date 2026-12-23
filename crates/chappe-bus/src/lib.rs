@@ -8,6 +8,8 @@ pub mod auth;
 pub mod chat;
 pub mod collision;
 pub mod config;
+#[cfg(test)]
+mod delivery_tests;
 pub mod dormant;
 pub mod forge;
 pub mod hooks;
@@ -21,6 +23,7 @@ pub mod migrate;
 pub mod nav_view;
 pub mod notifications;
 pub mod pages;
+pub mod policy;
 pub mod registry;
 pub mod retention;
 pub mod session_label;

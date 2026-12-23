@@ -460,7 +460,7 @@ mod decide {
             },
             _ => o,
         };
-        Fields::clean(kind, &o).unwrap()
+        Fields::clean(kind, &o, 2000).unwrap()
     }
 
     fn facts(sessions: Vec<Session>) -> RouteFacts {
@@ -1192,7 +1192,7 @@ mod decide {
     }
 
     fn query<'a>(_kind: Kind, r: &'a Route) -> BudgetQuery<'a> {
-        budget_query("audio-1", r, "text", T0)
+        budget_query("audio-1", r, "text", T0, DUPLICATE_WINDOW)
     }
 
     fn route_to(peer: Option<&str>) -> Route {
@@ -1215,7 +1215,7 @@ mod decide {
         approvals: Option<ApprovalCounts>,
     ) -> Option<&'static str> {
         let r = route_to(Some("kernel-1"));
-        budget_refusal(kind, &query(kind, &r), &facts, approvals).map(|(c, _)| c)
+        default_budget_refusal(kind, &query(kind, &r), &facts, approvals).map(|(c, _)| c)
     }
 
     #[test]
@@ -1352,10 +1352,26 @@ mod decide {
             ..BudgetFacts::default()
         };
         let (_, why) =
-            budget_refusal(Kind::Notice, &query(Kind::Notice, &r), &facts, None).unwrap();
+            default_budget_refusal(Kind::Notice, &query(Kind::Notice, &r), &facts, None).unwrap();
         assert!(
             why.ends_with(&format!("opens at {} UTC", format_hm(T0 - 600 + HOUR))),
             "{why}"
         );
+    }
+
+    const MAX_PER_HOUR: i64 = 60;
+    const MAX_ASKS_PER_HOUR: i64 = 20;
+    const MAX_ANNOUNCE_PER_TOPIC: i64 = 2;
+    const DUPLICATE_WINDOW: i64 = 30 * 60;
+
+    /// [`budget_refusal`] with the default budgets.
+    fn default_budget_refusal(
+        kind: Kind,
+        q: &BudgetQuery<'_>,
+        facts: &BudgetFacts,
+        approvals: Option<ApprovalCounts>,
+    ) -> Option<(&'static str, String)> {
+        let policy = crate::policy::Policy::default();
+        budget_refusal(kind, q, facts, approvals, &Budget::of(&policy, "demo"))
     }
 }

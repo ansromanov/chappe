@@ -9,15 +9,12 @@
 #[cfg(test)]
 use crate::message::GENERAL;
 use crate::message::{Kind, clean_about, clean_text, clean_topic_name};
+use crate::policy::{Policy, TOPICS_PER_DAY, TOPICS_PER_PROJECT};
 use crate::registry::{Filter, State};
 use crate::storage::{NewRecord, TopicFacts};
 use crate::store::{Result, Store, StoreError, now};
 
-/// Topics a session may create in a day (the owner is not limited).
-const TOPICS_PER_DAY: i64 = 3;
-/// Topics in one project.
-const TOPICS_PER_PROJECT: i64 = 50;
-/// The window [`TOPICS_PER_DAY`] counts in.
+/// The window `topics.per_day` counts in.
 const DAY: i64 = 86_400;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,20 +150,29 @@ pub struct NewMessage<'a> {
 
 /// Why a topic may not be created, or `Ok` when it may. `by_owner`: the owner is not
 /// limited per day.
-pub(crate) fn topic_refusal(facts: &TopicFacts, by_owner: bool) -> Result<()> {
+pub(crate) fn topic_refusal(
+    facts: &TopicFacts,
+    by_owner: bool,
+    project: &str,
+    policy: &Policy,
+) -> Result<()> {
     if !facts.project_exists {
         return Err(StoreError::NoSuchProject);
     }
     if facts.exists {
         return Err(StoreError::TopicExists);
     }
-    if !by_owner && facts.created_lately >= TOPICS_PER_DAY {
-        return Err(StoreError::TopicLimit(
-            "no more than three new topics a day: use an existing one",
-        ));
+    let per_day = policy.get(project, TOPICS_PER_DAY);
+    if !by_owner && facts.created_lately >= per_day {
+        return Err(StoreError::TopicLimit(format!(
+            "no more than {TOPICS_PER_DAY}={per_day} new topics a day: use an existing one"
+        )));
     }
-    if facts.in_project >= TOPICS_PER_PROJECT {
-        return Err(StoreError::TopicLimit("the project already has 50 topics"));
+    let most = policy.get(project, TOPICS_PER_PROJECT);
+    if facts.in_project >= most {
+        return Err(StoreError::TopicLimit(format!(
+            "the project already has {most} topics ({TOPICS_PER_PROJECT})"
+        )));
     }
     Ok(())
 }
@@ -247,9 +253,15 @@ impl Store {
     ) -> Result<TopicInfo> {
         let name = clean_topic_name(name)?;
         let about = clean_about(about)?;
+        let policy = self.policy();
         self.atomic(|tx| {
             let facts = tx.topic_facts(project, &name, created_by, now - DAY)?;
-            topic_refusal(&facts, created_by == crate::message::OWNER)?;
+            topic_refusal(
+                &facts,
+                created_by == crate::message::OWNER,
+                project,
+                &policy,
+            )?;
             tx.add_topic(project, &name, about.as_deref(), created_by, now)
         })?;
         Ok(TopicInfo {
@@ -579,7 +591,7 @@ mod tests {
             Err(StoreError::Invalid(_))
         ));
         assert!(matches!(
-            post(&s, "all", "general", &"x".repeat(601)),
+            post(&s, "all", "general", &"x".repeat(2001)),
             Err(StoreError::Invalid(_))
         ));
         assert!(s.recent_messages("all", "general", 10).unwrap().is_empty());
@@ -665,25 +677,44 @@ mod tests {
 
     #[test]
     fn topic_refusal_names_the_first_rule_broken() {
-        assert!(topic_refusal(&facts(true, false, 2, 49), false).is_ok());
+        assert!(
+            topic_refusal(
+                &facts(true, false, 2, 49),
+                false,
+                "demo",
+                &Policy::default()
+            )
+            .is_ok()
+        );
         assert!(matches!(
-            topic_refusal(&facts(false, true, 9, 99), false),
+            topic_refusal(
+                &facts(false, true, 9, 99),
+                false,
+                "demo",
+                &Policy::default()
+            ),
             Err(StoreError::NoSuchProject)
         ));
         assert!(matches!(
-            topic_refusal(&facts(true, true, 9, 99), false),
+            topic_refusal(&facts(true, true, 9, 99), false, "demo", &Policy::default()),
             Err(StoreError::TopicExists)
         ));
         assert!(matches!(
-            topic_refusal(&facts(true, false, 3, 99), false),
-            Err(StoreError::TopicLimit(why)) if why.contains("three")
+            topic_refusal(&facts(true, false, 3, 99), false, "demo", &Policy::default()),
+            Err(StoreError::TopicLimit(why)) if why.contains("topics.per_day=3")
         ));
         assert!(matches!(
-            topic_refusal(&facts(true, false, 3, 50), true),
-            Err(StoreError::TopicLimit(why)) if why.contains("50")
+            topic_refusal(&facts(true, false, 3, 50), true, "demo", &Policy::default()),
+            Err(StoreError::TopicLimit(why)) if why.contains("topics.per_project")
         ));
         assert!(
-            topic_refusal(&facts(true, false, 30, 10), true).is_ok(),
+            topic_refusal(
+                &facts(true, false, 30, 10),
+                true,
+                "demo",
+                &Policy::default()
+            )
+            .is_ok(),
             "the owner has no daily limit"
         );
     }

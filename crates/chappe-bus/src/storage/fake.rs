@@ -91,6 +91,7 @@ struct FakeSession {
     project_by_hand: bool,
     idle_since: Option<i64>,
     waiter_seen: Option<i64>,
+    wake_blocked: Option<String>,
 }
 
 #[derive(Clone, Debug)]

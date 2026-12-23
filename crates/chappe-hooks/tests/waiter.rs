@@ -157,7 +157,10 @@ fn an_ask_wakes_the_waiting_session_within_seconds() {
         DEVBOX,
         &state,
         &[
-            ("CLAUDE_CODE_SESSION_ID", "sid-idle"),
+            (
+                "CLAUDE_CODE_SESSION_ID",
+                "00000000-0000-4000-8000-000000000203",
+            ),
             ("CLAUDE_PID", &claude_pid()),
         ],
     );
@@ -167,13 +170,16 @@ fn an_ask_wakes_the_waiting_session_within_seconds() {
         &bus,
         MAC,
         &mac_state,
-        &[("CLAUDE_CODE_SESSION_ID", "sid-mac")],
+        &[(
+            "CLAUDE_CODE_SESSION_ID",
+            "00000000-0000-4000-8000-000000000205",
+        )],
     );
     let asker = register(&mac, "audio");
 
     let waiter = std::thread::spawn(move || {
         let started = Instant::now();
-        let (code, err) = run_wait(&idle_env, "sid-idle", fast());
+        let (code, err) = run_wait(&idle_env, "00000000-0000-4000-8000-000000000203", fast());
         (code, err, started.elapsed())
     });
     std::thread::sleep(Duration::from_millis(1500));
@@ -231,14 +237,25 @@ fn an_ask_wakes_the_waiting_session_within_seconds() {
 fn with_nothing_to_deliver_the_waiter_ends_quietly() {
     let bus = Bus::start();
     let state = StateDir::new("quiet");
-    let e = env(&bus, DEVBOX, &state, &[("CLAUDE_CODE_SESSION_ID", "sid-q")]);
+    let e = env(
+        &bus,
+        DEVBOX,
+        &state,
+        &[(
+            "CLAUDE_CODE_SESSION_ID",
+            "00000000-0000-4000-8000-000000000214",
+        )],
+    );
     register(&e, "browser");
     let limits = WaitLimits {
         lifetime: Duration::from_secs(2),
         ..fast()
     };
     let started = Instant::now();
-    assert_eq!(run_wait(&e, "sid-q", limits), (0, String::new()));
+    assert_eq!(
+        run_wait(&e, "00000000-0000-4000-8000-000000000214", limits),
+        (0, String::new())
+    );
     assert!(started.elapsed() < Duration::from_secs(6));
 }
 
@@ -251,7 +268,10 @@ fn a_newer_waiter_of_the_same_claude_process_takes_over() {
         DEVBOX,
         &state,
         &[
-            ("CLAUDE_CODE_SESSION_ID", "sid-n"),
+            (
+                "CLAUDE_CODE_SESSION_ID",
+                "00000000-0000-4000-8000-000000000210",
+            ),
             ("CLAUDE_PID", &claude_pid()),
         ],
     );
@@ -259,7 +279,7 @@ fn a_newer_waiter_of_the_same_claude_process_takes_over() {
     let e2 = e.clone();
     let older = std::thread::spawn(move || {
         let started = Instant::now();
-        let r = run_wait(&e2, "sid-n", fast());
+        let r = run_wait(&e2, "00000000-0000-4000-8000-000000000210", fast());
         (r, started.elapsed())
     });
     std::thread::sleep(Duration::from_millis(1200));
@@ -293,11 +313,20 @@ fn the_owner_can_keep_a_session_quiet() {
         &bus,
         DEVBOX,
         &state,
-        &[("CLAUDE_CODE_SESSION_ID", "sid-o"), ("CHAPPE_WAKE", "off")],
+        &[
+            (
+                "CLAUDE_CODE_SESSION_ID",
+                "00000000-0000-4000-8000-000000000212",
+            ),
+            ("CHAPPE_WAKE", "off"),
+        ],
     );
     register(&e, "browser");
     let started = Instant::now();
-    assert_eq!(run_wait(&e, "sid-o", fast()), (0, String::new()));
+    assert_eq!(
+        run_wait(&e, "00000000-0000-4000-8000-000000000212", fast()),
+        (0, String::new())
+    );
     assert!(started.elapsed() < Duration::from_secs(1));
 }
 
@@ -307,13 +336,19 @@ fn an_unregistered_session_or_an_older_service_ends_the_waiter() {
     let state = StateDir::new("none");
     let e = env(&bus, DEVBOX, &state, &[]);
     let started = Instant::now();
-    assert_eq!(run_wait(&e, "sid-unknown", fast()), (0, String::new()));
+    assert_eq!(
+        run_wait(&e, "00000000-0000-4000-8000-000000000202", fast()),
+        (0, String::new())
+    );
     // A service without /v1/wait answers 404.
     let registered = env(
         &bus,
         DEVBOX,
         &state,
-        &[("CLAUDE_CODE_SESSION_ID", "sid-old")],
+        &[(
+            "CLAUDE_CODE_SESSION_ID",
+            "00000000-0000-4000-8000-000000000204",
+        )],
     );
     register(&registered, "browser");
     let mut old = registered.clone();
@@ -321,7 +356,10 @@ fn an_unregistered_session_or_an_older_service_ends_the_waiter() {
         "CHAPPE_URL".into(),
         format!("http://{}/no-such-prefix", bus.addr),
     );
-    assert_eq!(run_wait(&old, "sid-old", fast()), (0, String::new()));
+    assert_eq!(
+        run_wait(&old, "00000000-0000-4000-8000-000000000204", fast()),
+        (0, String::new())
+    );
     assert!(started.elapsed() < Duration::from_secs(3));
 }
 
@@ -336,13 +374,19 @@ fn a_waiter_whose_claude_code_is_gone_ends() {
         DEVBOX,
         &state,
         &[
-            ("CLAUDE_CODE_SESSION_ID", "sid-x"),
+            (
+                "CLAUDE_CODE_SESSION_ID",
+                "00000000-0000-4000-8000-000000000211",
+            ),
             ("CLAUDE_PID", "1999999999"),
         ],
     );
     register(&e, "browser");
     let started = Instant::now();
-    assert_eq!(run_wait(&e, "sid-x", fast()), (0, String::new()));
+    assert_eq!(
+        run_wait(&e, "00000000-0000-4000-8000-000000000211", fast()),
+        (0, String::new())
+    );
     assert!(started.elapsed() < Duration::from_secs(2));
 }
 
@@ -364,14 +408,33 @@ fn locks_left_by_waiters_that_were_killed_are_cleared() {
         .unwrap();
     let fresh = dir.join("waiter-67890");
     std::fs::write(&fresh, "2\n").unwrap();
-    let e = env(&bus, DEVBOX, &state, &[("CLAUDE_CODE_SESSION_ID", "sid-s")]);
-    assert_eq!(run_wait(&e, "sid-s", fast()), (0, String::new()));
+    let e = env(
+        &bus,
+        DEVBOX,
+        &state,
+        &[(
+            "CLAUDE_CODE_SESSION_ID",
+            "00000000-0000-4000-8000-000000000213",
+        )],
+    );
+    assert_eq!(
+        run_wait(&e, "00000000-0000-4000-8000-000000000213", fast()),
+        (0, String::new())
+    );
     assert!(!stale.exists(), "older than any waiter can live");
     assert!(fresh.exists(), "a live waiter's lock is kept");
 }
 
 fn ask_from_mac(bus: &Bus, state: &StateDir, to: &str) -> String {
-    let mac = env(bus, MAC, state, &[("CLAUDE_CODE_SESSION_ID", "sid-mac")]);
+    let mac = env(
+        bus,
+        MAC,
+        state,
+        &[(
+            "CLAUDE_CODE_SESSION_ID",
+            "00000000-0000-4000-8000-000000000205",
+        )],
+    );
     let asker = register(&mac, "audio");
     chappe(
         &mac,
@@ -399,11 +462,18 @@ fn ask_from_mac(bus: &Bus, state: &StateDir, to: &str) -> String {
 fn a_waiter_started_by_a_compaction_does_not_mark_a_working_session_idle() {
     let bus = Bus::start();
     let state = StateDir::new("compact");
-    let e = env(&bus, DEVBOX, &state, &[("CLAUDE_CODE_SESSION_ID", "sid-c")]);
+    let e = env(
+        &bus,
+        DEVBOX,
+        &state,
+        &[(
+            "CLAUDE_CODE_SESSION_ID",
+            "00000000-0000-4000-8000-000000000209",
+        )],
+    );
     let me = register(&e, "browser");
     let waiter = std::thread::spawn(move || {
-        let payload =
-            json!({"session_id": "sid-c", "hook_event_name": "SessionStart", "source": "compact"});
+        let payload = json!({"session_id": "00000000-0000-4000-8000-000000000209", "hook_event_name": "SessionStart", "source": "compact"});
         let limits = WaitLimits {
             lifetime: Duration::from_secs(3),
             ..fast()
@@ -431,7 +501,13 @@ fn a_waiter_whose_parent_is_a_shell_keeps_waiting() {
         &bus,
         DEVBOX,
         &state,
-        &[("CLAUDE_CODE_SESSION_ID", "sid-sh"), ("CLAUDE_PID", &alive)],
+        &[
+            (
+                "CLAUDE_CODE_SESSION_ID",
+                "00000000-0000-4000-8000-000000000208",
+            ),
+            ("CLAUDE_PID", &alive),
+        ],
     );
     register(&e, "browser");
     let limits = WaitLimits {
@@ -439,7 +515,10 @@ fn a_waiter_whose_parent_is_a_shell_keeps_waiting() {
         ..fast()
     };
     let started = Instant::now();
-    assert_eq!(run_wait(&e, "sid-sh", limits), (0, String::new()));
+    assert_eq!(
+        run_wait(&e, "00000000-0000-4000-8000-000000000208", limits),
+        (0, String::new())
+    );
     assert!(
         started.elapsed() >= Duration::from_secs(2),
         "it did not give up at once"
@@ -455,7 +534,10 @@ fn a_lock_that_cannot_be_written_does_not_stop_the_waiter() {
         DEVBOX,
         &state,
         &[
-            ("CLAUDE_CODE_SESSION_ID", "sid-ro"),
+            (
+                "CLAUDE_CODE_SESSION_ID",
+                "00000000-0000-4000-8000-000000000207",
+            ),
             ("CLAUDE_PID", &claude_pid()),
         ],
     );
@@ -467,7 +549,8 @@ fn a_lock_that_cannot_be_written_does_not_stop_the_waiter() {
         .join("handles")
         .join(format!("waiter-{}", claude_pid()));
     std::fs::create_dir_all(&lock).unwrap();
-    let waiter = std::thread::spawn(move || run_wait(&e, "sid-ro", fast()));
+    let waiter =
+        std::thread::spawn(move || run_wait(&e, "00000000-0000-4000-8000-000000000207", fast()));
     std::thread::sleep(Duration::from_millis(1500));
     let mac_state = StateDir::new("rolock-mac");
     ask_from_mac(&bus, &mac_state, &me);
@@ -484,7 +567,10 @@ fn without_claude_pid_the_lock_is_kept_per_parent_process() {
         &bus,
         DEVBOX,
         &state,
-        &[("CLAUDE_CODE_SESSION_ID", "sid-np")],
+        &[(
+            "CLAUDE_CODE_SESSION_ID",
+            "00000000-0000-4000-8000-000000000206",
+        )],
     );
     register(&e, "browser");
     let waiter = std::thread::spawn(move || {
@@ -492,7 +578,7 @@ fn without_claude_pid_the_lock_is_kept_per_parent_process() {
             lifetime: Duration::from_secs(2),
             ..fast()
         };
-        run_wait(&e, "sid-np", limits)
+        run_wait(&e, "00000000-0000-4000-8000-000000000206", limits)
     });
     std::thread::sleep(Duration::from_millis(800));
     let lock = state
@@ -513,13 +599,16 @@ fn a_headless_run_is_never_held_by_the_waiter() {
         DEVBOX,
         &state,
         &[
-            ("CLAUDE_CODE_SESSION_ID", "sid-headless"),
+            (
+                "CLAUDE_CODE_SESSION_ID",
+                "00000000-0000-4000-8000-000000000201",
+            ),
             ("CLAUDE_CODE_ENTRYPOINT", "sdk-cli"),
         ],
     );
     register(&e, "browser");
     let started = Instant::now();
-    let (code, err) = run_wait(&e, "sid-headless", fast());
+    let (code, err) = run_wait(&e, "00000000-0000-4000-8000-000000000201", fast());
     assert_eq!((code, err.as_str()), (0, ""));
     assert!(
         started.elapsed() < Duration::from_secs(1),

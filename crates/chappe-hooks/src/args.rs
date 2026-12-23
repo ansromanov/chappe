@@ -27,6 +27,9 @@ usage: chappe <command> [flags]
   topics [--project PROJECT] [--all]
       The topics of the projects that have messages; --all also lists the empty ones
       (a topic you just made is empty until someone writes to it).
+  policy [--project PROJECT]
+      The limits in force (messages an hour, text length, retention, ...) and where each
+      comes from.
   doctor
       Why this session or machine is not on the bus: the commands as a hook sees
       them, the tokens, the project of this directory, the host daemon. Prints no token.
@@ -36,7 +39,9 @@ usage: chappe <command> [flags]
       has the hooks is left alone, and a changed one is copied to settings.json.bak first.
 
 Messages, only for a real need. Each is built from fields; there is no free text,
-and no way to greet, thank, acknowledge or report progress. Add --handle HANDLE
+and no way to greet, thank, acknowledge or report progress. A text of several lines, or one
+with quotes: give `-` to read --what, --why, --expect or --result from standard input, or
+--what-file PATH (and so on) to read it from a file. Add --handle HANDLE
 (or set CHAPPE_HANDLE) and, if not `general`, --topic NAME.
 
   announce --what TEXT [--why TEXT] [--link URL] [--topic NAME]
@@ -140,6 +145,8 @@ pub struct Message {
     pub target: Option<String>,
     /// `ask` only: really send, after looking.
     pub send: bool,
+    /// The text fields to read from a file: `(field, path)`.
+    pub files: Vec<(&'static str, String)>,
     /// `ask` only: the answer may wake the sender, if it is idle by then.
     pub wait: bool,
 }
@@ -148,6 +155,10 @@ pub struct Message {
 pub const KINDS: [&str; 6] = ["announce", "ask", "answer", "notice", "owner", "approve"];
 
 #[derive(Debug, PartialEq, Eq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one command is parsed in a run: its size does not matter"
+)]
 pub enum Command {
     Message(Message),
     Inbox {
@@ -193,6 +204,10 @@ pub enum Command {
         project: Option<String>,
         /// Also the topics without messages.
         all: bool,
+    },
+    /// The effective coordination policy.
+    Policy {
+        project: Option<String>,
     },
     Doctor,
     InstallHooks {
@@ -318,6 +333,15 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             reason: take(&mut pairs, "reason")?,
             action: take(&mut pairs, "action")?,
             target: take(&mut pairs, "target")?,
+            files: {
+                let mut files = Vec::new();
+                for field in ["what", "why", "expect", "result"] {
+                    if let Some(path) = take(&mut pairs, &format!("{field}-file"))? {
+                        files.push((field, path));
+                    }
+                }
+                files
+            },
             send: take(&mut pairs, "send")?.is_some(),
             wait: take(&mut pairs, "wait")?.is_some(),
         }),
@@ -368,6 +392,9 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             all: take(&mut pairs, "all")?.is_some(),
         },
         "doctor" => Command::Doctor,
+        "policy" => Command::Policy {
+            project: take(&mut pairs, "project")?,
+        },
         "install-hooks" => Command::InstallHooks {
             config_dir: take(&mut pairs, "config-dir")?,
         },

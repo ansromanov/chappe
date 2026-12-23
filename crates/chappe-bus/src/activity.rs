@@ -208,7 +208,7 @@ impl Store {
         let cleaned = clean(update)?;
         let (changed, told) = self.atomically(|tx| {
             let session = match owned_in(tx, agent, handle)? {
-                Ok(s) if s.ended(now) => return Ok(Err(SessionError::Gone)),
+                Ok(s) if s.closed(now) => return Ok(Err(SessionError::Gone)),
                 Ok(s) => s,
                 Err(e) => return Ok(Err(e)),
             };

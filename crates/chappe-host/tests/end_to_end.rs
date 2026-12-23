@@ -264,7 +264,7 @@ fn a_session_of_a_tool_without_an_adapter_is_not_woken_and_the_sender_is_told() 
     assert_eq!(h.work_once(0).unwrap(), 1);
     let inbox = bus.call(DEVBOX, "/v1/inbox", &format!(r#"{{"handle":"{browser}"}}"#));
     assert!(
-        inbox.contains("has no way to wake")
+        inbox.contains("cannot be woken")
             && inbox.contains(&audio)
             && inbox.contains("no adapter for codex"),
         "{inbox}"

@@ -12,6 +12,7 @@
 use super::*;
 use crate::dormant::claim_on;
 use crate::message::{CHAPPE, MAX_TEXT_CHARS};
+use crate::policy::Policy;
 use crate::storage::ToldCollision;
 
 /// Paths named in a notice.
@@ -175,6 +176,10 @@ fn is_candidate(tx: &dyn Tx, other: &Session, now: i64) -> crate::store::Result<
 /// Writes the introductions a merged pull request earns, once each, and asks to wake the idle
 /// receivers (the wake budget decides). Returns the topics that got a message, as
 /// `msg:<project>/<topic>`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the facts of one merge, and the policy"
+)]
 pub(crate) fn introduce_in(
     tx: &dyn Tx,
     repo: &str,
@@ -183,6 +188,7 @@ pub(crate) fn introduce_in(
     head: Option<&str>,
     project: &str,
     now: i64,
+    policy: &Policy,
 ) -> crate::store::Result<Vec<String>> {
     let key = head
         .map(str::to_ascii_lowercase)
@@ -234,7 +240,7 @@ pub(crate) fn introduce_in(
         tx.queue_message(id, &intro.to)?;
         for handle in &intro.to {
             if let Some(receiver) = tx.session(handle)?.filter(|s| !s.ended(now)) {
-                decide_wake_in(tx, &receiver, now, false, false)?;
+                decide_wake_in(tx, &receiver, now, false, false, policy)?;
             }
         }
         let page = format!("msg:{project}/{GENERAL}");

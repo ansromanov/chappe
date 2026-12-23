@@ -98,6 +98,39 @@ fn set_process_gone(conn: &Connection, handle: &str, at: Option<i64>) -> rusqlit
     Ok(())
 }
 
+fn wake_blocked(conn: &Connection, handle: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT wake_blocked FROM sessions WHERE handle = ?1",
+        [handle],
+        |r| r.get::<_, Option<String>>(0),
+    )
+    .optional()
+    .map(Option::flatten)
+}
+
+fn set_wake_blocked(conn: &Connection, handle: &str, reason: Option<&str>) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE sessions SET wake_blocked = ?2 WHERE handle = ?1",
+        params![handle, reason],
+    )?;
+    Ok(())
+}
+
+fn last_wake_at(conn: &Connection, handle: &str) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT MAX(created_at) FROM wakes WHERE handle = ?1",
+        [handle],
+        |r| r.get(0),
+    )
+}
+
+fn purge_wakes(conn: &Connection, before: i64) -> rusqlite::Result<usize> {
+    conn.execute(
+        "DELETE FROM wakes WHERE created_at < ?1 AND state IN ('done', 'expired')",
+        [before],
+    )
+}
+
 const WAKE_COLUMNS: &str = "w.id, w.handle, w.state, w.attempts";
 
 fn row_to_wake(r: &Row<'_>) -> rusqlite::Result<StoredWake> {
@@ -223,6 +256,18 @@ impl<T: OnConn> WakeStore for T {
     }
     fn set_process_gone(&self, handle: &str, at: Option<i64>) -> Result<()> {
         self.on(|c| set_process_gone(c, handle, at))
+    }
+    fn wake_blocked(&self, handle: &str) -> Result<Option<String>> {
+        self.on(|c| wake_blocked(c, handle))
+    }
+    fn set_wake_blocked(&self, handle: &str, reason: Option<&str>) -> Result<()> {
+        self.on(|c| set_wake_blocked(c, handle, reason))
+    }
+    fn last_wake_at(&self, handle: &str) -> Result<Option<i64>> {
+        self.on(|c| last_wake_at(c, handle))
+    }
+    fn purge_wakes(&self, before: i64) -> Result<usize> {
+        self.on(|c| purge_wakes(c, before))
     }
     fn open_wake(&self, handle: &str) -> Result<Option<StoredWake>> {
         self.on(|c| open_wake(c, handle))

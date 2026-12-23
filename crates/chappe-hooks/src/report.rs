@@ -55,6 +55,9 @@ pub(super) fn sent_report(row: &SentRow, kind: &str) -> String {
             Some("no_host") => {
                 "No host daemon is running on its machine: the session sees this at its next checkpoint.\n"
             }
+            Some("cannot_wake") => {
+                "This session will be read at the next checkpoint, cannot be woken (an earlier wake failed for good; registering again clears it).\n"
+            }
             _ => "",
         };
         let fallback = match row.route.as_deref() {
@@ -129,4 +132,29 @@ pub(super) fn taken_report(t: &TakenRow) -> String {
         "took {} at {short} ({}, message #{}): it is yours now; the others no longer get it",
         t.pull, t.reason, t.id
     )
+}
+
+pub(super) fn policy_table(rows: &[PolicyRow]) -> String {
+    let mut cells = vec![["SETTING", "VALUE", "FROM"].map(String::from).to_vec()];
+    for r in rows {
+        cells.push(vec![r.name.clone(), r.value.to_string(), r.source.clone()]);
+    }
+    table(&cells)
+}
+
+pub(super) fn topics_table(rows: &[TopicRow]) -> String {
+    let mut cells = vec![
+        ["PROJECT", "TOPIC", "MESSAGES", "ABOUT"]
+            .map(String::from)
+            .to_vec(),
+    ];
+    for r in rows {
+        cells.push(vec![
+            r.project.clone(),
+            r.name.clone(),
+            r.messages.to_string(),
+            r.about.clone().unwrap_or_default(),
+        ]);
+    }
+    table(&cells)
 }

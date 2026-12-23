@@ -272,7 +272,8 @@ fn registering_again_with_the_same_session_id_returns_the_same_handle() {
     // A tool whose start hook fires twice must not appear twice on the board.
     let bus = Bus::start();
     let env = bus.env(Some(DEVBOX));
-    let line = "register --role audio --project demo --session-id s-1";
+    let line =
+        "register --role audio --project demo --session-id 00000000-0000-4000-8000-000000000101";
     let first = chappe(&env, line).out;
     let second = chappe(&env, line).out;
     assert_eq!(first, second);
@@ -600,8 +601,8 @@ fn what_the_rules_turn_away_is_explained_to_the_agent() {
         no_topic.err
     );
 
-    // Six messages an hour, then the reason.
-    for i in 0..6 {
+    // Sixty messages an hour, then the reason.
+    for i in 0..60 {
         let r = chappe(
             &devbox,
             &format!("owner --what \"question {i}\" --why w --expect e --handle {browser}"),
@@ -619,12 +620,12 @@ fn what_the_rules_turn_away_is_explained_to_the_agent() {
     assert_eq!(over.code, 1);
     assert!(
         over.err
-            .contains("refused: budget: 6 messages per hour per session"),
+            .contains("refused: budget: messaging.max_per_hour=60 for project demo"),
         "{}",
         over.err
     );
     assert!(
-        get(&bus, "/board").contains("messages 6 · requests 0 (answered 0) · rejected 2"),
+        get(&bus, "/board").contains("messages 60 · requests 0 (answered 0) · rejected 2"),
         "the board counts what was turned away"
     );
 
@@ -687,7 +688,11 @@ fn in_session(mut env: Env, name: &str, session_id: &str) -> Env {
 #[test]
 fn a_session_is_found_by_the_id_its_tool_gives_it_so_no_flags_are_needed() {
     let bus = Bus::start();
-    let env = in_session(bus.env(Some(DEVBOX)), "noflags", "c1d2e3f4-0001");
+    let env = in_session(
+        bus.env(Some(DEVBOX)),
+        "noflags",
+        "c1d2e3f4-0000-4000-8000-000000000001",
+    );
     let handle = register(&env, "audio", "demo");
     assert_eq!(chappe(&env, "beat").out, "ok\n", "no --handle");
     assert!(chappe(&env, "who").out.contains(&handle));
@@ -717,7 +722,11 @@ fn a_session_is_found_by_the_id_its_tool_gives_it_so_no_flags_are_needed() {
     assert_eq!(register(&env, "audio", "demo"), handle);
     assert_eq!(chappe(&env, "beat").out, "ok\n");
     // Another tool session on the same machine has its own name.
-    let other = in_session(bus.env(Some(DEVBOX)), "noflags-2", "c1d2e3f4-0002");
+    let other = in_session(
+        bus.env(Some(DEVBOX)),
+        "noflags-2",
+        "c1d2e3f4-0000-4000-8000-000000000002",
+    );
     assert_ne!(register(&other, "kernel", "demo"), handle);
 }
 
@@ -748,7 +757,11 @@ fn payload(session: &str, event: &str) -> String {
 #[test]
 fn the_hooks_of_claude_code_register_deliver_and_leave() {
     let bus = Bus::start();
-    let mut browser = in_session(bus.env(Some(DEVBOX)), "hooks", "sess-browser");
+    let mut browser = in_session(
+        bus.env(Some(DEVBOX)),
+        "hooks",
+        "00000000-0000-4000-8000-000000000002",
+    );
     browser.vars.insert("CHAPPE_PROJECT".into(), "demo".into());
     browser.vars.insert("CHAPPE_ROLES".into(), "browser".into());
     let mac = bus.env(Some(MAC));
@@ -758,7 +771,7 @@ fn the_hooks_of_claude_code_register_deliver_and_leave() {
     let start = hook(
         &browser,
         "SessionStart",
-        &payload("sess-browser", "SessionStart"),
+        &payload("00000000-0000-4000-8000-000000000002", "SessionStart"),
     );
     assert_eq!(start.code, 0, "{}", start.err);
     assert!(
@@ -788,7 +801,7 @@ fn the_hooks_of_claude_code_register_deliver_and_leave() {
         hook(
             &browser,
             "PostToolBatch",
-            &payload("sess-browser", "PostToolBatch")
+            &payload("00000000-0000-4000-8000-000000000002", "PostToolBatch")
         )
         .out,
         ""
@@ -815,7 +828,7 @@ fn the_hooks_of_claude_code_register_deliver_and_leave() {
         hook(
             &browser,
             "PostToolBatch",
-            &payload("sess-browser", "PostToolBatch")
+            &payload("00000000-0000-4000-8000-000000000002", "PostToolBatch")
         )
         .out,
         ""
@@ -824,7 +837,7 @@ fn the_hooks_of_claude_code_register_deliver_and_leave() {
     let prompt = hook(
         &browser,
         "UserPromptSubmit",
-        &payload("sess-browser", "UserPromptSubmit"),
+        &payload("00000000-0000-4000-8000-000000000002", "UserPromptSubmit"),
     );
     assert_eq!(prompt.code, 0);
     assert!(
@@ -844,7 +857,7 @@ fn the_hooks_of_claude_code_register_deliver_and_leave() {
     let end = hook(
         &browser,
         "SessionEnd",
-        &payload("sess-browser", "SessionEnd"),
+        &payload("00000000-0000-4000-8000-000000000002", "SessionEnd"),
     );
     assert_eq!((end.code, end.out.as_str()), (0, ""));
     assert!(chappe(&mac, "who").out.contains(&handle));
@@ -852,7 +865,7 @@ fn the_hooks_of_claude_code_register_deliver_and_leave() {
     let again = hook(
         &browser,
         "SessionStart",
-        &payload("sess-browser", "SessionStart"),
+        &payload("00000000-0000-4000-8000-000000000002", "SessionStart"),
     );
     assert!(again.out.contains(&handle), "{}", again.out);
     // The work ends with `chappe leave`.
@@ -863,9 +876,17 @@ fn the_hooks_of_claude_code_register_deliver_and_leave() {
 #[test]
 fn a_hook_never_gets_in_the_agents_way() {
     let bus = Bus::start();
-    let mut env = in_session(bus.env(Some(DEVBOX)), "quiet", "sess-q");
+    let mut env = in_session(
+        bus.env(Some(DEVBOX)),
+        "quiet",
+        "00000000-0000-4000-8000-000000000010",
+    );
     // A project that is not set up for chappe-bus: nothing happens.
-    let start = hook(&env, "SessionStart", &payload("sess-q", "SessionStart"));
+    let start = hook(
+        &env,
+        "SessionStart",
+        &payload("00000000-0000-4000-8000-000000000010", "SessionStart"),
+    );
     assert_eq!((start.code, start.out.as_str()), (0, ""));
     assert_eq!(chappe(&env, "who").out, "nobody is registered\n");
     env.vars.insert("CHAPPE_PROJECT".into(), "demo".into());
@@ -880,7 +901,15 @@ fn a_hook_never_gets_in_the_agents_way() {
         let r = hook(&env, "SessionStart", line);
         assert_eq!((r.code, r.out.as_str()), (0, ""), "{line}");
     }
-    assert_eq!(hook(&env, "Nope", &payload("sess-q", "Nope")).code, 0);
+    assert_eq!(
+        hook(
+            &env,
+            "Nope",
+            &payload("00000000-0000-4000-8000-000000000010", "Nope")
+        )
+        .code,
+        0
+    );
     let args = ["hook", "codex", "SessionStart"].map(String::from).to_vec();
     let (mut sink, mut sink2) = (Vec::new(), Vec::new());
     assert_eq!(
@@ -920,7 +949,11 @@ fn a_hook_never_gets_in_the_agents_way() {
         "UserPromptSubmit",
         "SessionEnd",
     ] {
-        let r = hook(&env, event, &payload("sess-q", event));
+        let r = hook(
+            &env,
+            event,
+            &payload("00000000-0000-4000-8000-000000000010", event),
+        );
         assert_eq!((r.code, r.out.as_str()), (0, ""), "{event}");
     }
 }
@@ -1044,7 +1077,11 @@ fn the_doctor_checks_the_token_the_service_and_the_host_daemon_and_prints_no_tok
 #[test]
 fn what_the_hooks_report_shows_in_who_without_output_or_secrets() {
     let bus = Bus::start();
-    let mut browser = in_session(bus.env(Some(DEVBOX)), "activity", "sess-act");
+    let mut browser = in_session(
+        bus.env(Some(DEVBOX)),
+        "activity",
+        "00000000-0000-4000-8000-000000000007",
+    );
     browser.vars.insert("CHAPPE_PROJECT".into(), "demo".into());
     browser.vars.insert("CHAPPE_ROLES".into(), "dev".into());
     let mac = bus.env(Some(MAC));
@@ -1052,14 +1089,14 @@ fn what_the_hooks_report_shows_in_who_without_output_or_secrets() {
         hook(
             &browser,
             "SessionStart",
-            &payload("sess-act", "SessionStart")
+            &payload("00000000-0000-4000-8000-000000000007", "SessionStart")
         )
         .code,
         0
     );
     assert!(!chappe(&mac, "who --project demo").out.contains("DOING"));
 
-    let batch = r#"{"session_id":"sess-act","cwd":"/work/tree","hook_event_name":"PostToolBatch","tool_calls":[
+    let batch = r#"{"session_id":"00000000-0000-4000-8000-000000000007","cwd":"/work/tree","hook_event_name":"PostToolBatch","tool_calls":[
         {"tool_name":"Edit","tool_input":{"file_path":"/work/tree/src/a.rs"}},
         {"tool_name":"Bash","tool_input":{"command":"API_KEY=hunter2 cargo test"},"tool_response":{"stdout":"OUTPUT-NOT-SENT"}}]}"#;
     assert_eq!(hook(&browser, "PostToolBatch", batch).code, 0);
@@ -1102,7 +1139,10 @@ fn two_sessions_editing_one_path_of_one_repository_are_told_once() {
         env.vars.insert("CHAPPE_ROLES".into(), "dev".into());
         env
     };
-    let (a, b) = (start("collide-a", "sess-ca"), start("collide-b", "sess-cb"));
+    let (a, b) = (
+        start("collide-a", "00000000-0000-4000-8000-000000000008"),
+        start("collide-b", "00000000-0000-4000-8000-000000000009"),
+    );
     // JSON built by a serializer: a Windows directory has backslashes.
     let batch = |session: &str, dir: &str| {
         serde_json::json!({
@@ -1113,15 +1153,30 @@ fn two_sessions_editing_one_path_of_one_repository_are_told_once() {
         })
         .to_string()
     };
-    for (env, session, dir) in [(&a, "sess-ca", &one), (&b, "sess-cb", &two)] {
+    for (env, session, dir) in [
+        (&a, "00000000-0000-4000-8000-000000000008", &one),
+        (&b, "00000000-0000-4000-8000-000000000009", &two),
+    ] {
         let payload =
             serde_json::json!({"session_id": session, "cwd": dir, "hook_event_name": "SessionStart"})
                 .to_string();
         assert_eq!(hook(env, "SessionStart", &payload).code, 0);
     }
-    assert_eq!(hook(&a, "PostToolBatch", &batch("sess-ca", &one)).out, "");
+    assert_eq!(
+        hook(
+            &a,
+            "PostToolBatch",
+            &batch("00000000-0000-4000-8000-000000000008", &one)
+        )
+        .out,
+        ""
+    );
     // The second editor of the path hears about the first at once.
-    let told = hook(&b, "PostToolBatch", &batch("sess-cb", &two));
+    let told = hook(
+        &b,
+        "PostToolBatch",
+        &batch("00000000-0000-4000-8000-000000000009", &two),
+    );
     assert!(
         told.out
             .contains("Collision: the path `src/a.rs` of github.com/acme/core"),
@@ -1132,7 +1187,7 @@ fn two_sessions_editing_one_path_of_one_repository_are_told_once() {
     let prompt = hook(
         &a,
         "UserPromptSubmit",
-        &payload("sess-ca", "UserPromptSubmit"),
+        &payload("00000000-0000-4000-8000-000000000008", "UserPromptSubmit"),
     );
     assert!(
         prompt.out.contains("Collision: the path `src/a.rs`"),
@@ -1142,7 +1197,7 @@ fn two_sessions_editing_one_path_of_one_repository_are_told_once() {
     let again = hook(
         &a,
         "UserPromptSubmit",
-        &payload("sess-ca", "UserPromptSubmit"),
+        &payload("00000000-0000-4000-8000-000000000008", "UserPromptSubmit"),
     );
     assert!(!again.out.contains("Collision"), "{}", again.out);
 }
@@ -1150,7 +1205,11 @@ fn two_sessions_editing_one_path_of_one_repository_are_told_once() {
 #[test]
 fn a_name_given_with_register_survives_the_hooks_and_who_shows_the_branch() {
     let bus = Bus::start();
-    let mut env = in_session(bus.env(Some(DEVBOX)), "named", "sess-named");
+    let mut env = in_session(
+        bus.env(Some(DEVBOX)),
+        "named",
+        "00000000-0000-4000-8000-000000000006",
+    );
     env.vars.insert("CHAPPE_PROJECT".into(), "demo".into());
     env.vars.insert("CHAPPE_ROLES".into(), "dev".into());
     let reg = chappe(
@@ -1161,11 +1220,11 @@ fn a_name_given_with_register_survives_the_hooks_and_who_shows_the_branch() {
     // The tool calls its session something else; the hook sends that title with every call.
     env.vars.insert("CHAPPE_NAME".into(), "Tool title".into());
     let payload =
-        serde_json::json!({"session_id": "sess-named", "hook_event_name": "SessionStart"})
+        serde_json::json!({"session_id": "00000000-0000-4000-8000-000000000006", "hook_event_name": "SessionStart"})
             .to_string();
     assert_eq!(hook(&env, "SessionStart", &payload).code, 0);
     let prompt =
-        serde_json::json!({"session_id": "sess-named", "hook_event_name": "UserPromptSubmit"})
+        serde_json::json!({"session_id": "00000000-0000-4000-8000-000000000006", "hook_event_name": "UserPromptSubmit"})
             .to_string();
     assert_eq!(hook(&env, "UserPromptSubmit", &prompt).code, 0);
     let who = chappe(&env, "who --project demo");
@@ -1207,7 +1266,11 @@ fn the_hooks_of_antigravity_register_and_hand_over_the_inbox_as_injected_steps()
     let mac = bus.env(Some(MAC));
     let audio = register(&mac, "audio", "demo");
 
-    let start = agy_hook(&env, "SessionStart", &agy_payload("conv-1", "SessionStart"));
+    let start = agy_hook(
+        &env,
+        "SessionStart",
+        &agy_payload("00000000-0000-4000-9000-000000000003", "SessionStart"),
+    );
     assert_eq!(start.code, 0, "{}", start.err);
     let reply: serde_json::Value = serde_json::from_str(start.out.trim()).unwrap();
     let text = reply["injectSteps"][0]["systemMessage"]["systemMessage"]
@@ -1229,7 +1292,7 @@ fn the_hooks_of_antigravity_register_and_hand_over_the_inbox_as_injected_steps()
     let quiet = agy_hook(
         &env,
         "PreInvocation",
-        &agy_payload("conv-1", "PreInvocation"),
+        &agy_payload("00000000-0000-4000-9000-000000000003", "PreInvocation"),
     );
     assert_eq!((quiet.code, quiet.out.as_str()), (0, ""), "{}", quiet.err);
     let ask = chappe(
@@ -1242,7 +1305,7 @@ fn the_hooks_of_antigravity_register_and_hand_over_the_inbox_as_injected_steps()
     let call = agy_hook(
         &env,
         "PreInvocation",
-        &agy_payload("conv-1", "PreInvocation"),
+        &agy_payload("00000000-0000-4000-9000-000000000003", "PreInvocation"),
     );
     let reply: serde_json::Value = serde_json::from_str(call.out.trim()).unwrap();
     let text = reply["injectSteps"][0]["systemMessage"]["systemMessage"]
@@ -1252,7 +1315,11 @@ fn the_hooks_of_antigravity_register_and_hand_over_the_inbox_as_injected_steps()
 
     // Events chappe has nothing to do at stay silent; rubbish and a down service too.
     for event in ["Stop", "PostToolUse", "PostInvocation", "Wait"] {
-        let r = agy_hook(&env, event, &agy_payload("conv-1", event));
+        let r = agy_hook(
+            &env,
+            event,
+            &agy_payload("00000000-0000-4000-9000-000000000003", event),
+        );
         assert_eq!((r.code, r.out.as_str()), (0, ""), "{event}");
     }
     let r = agy_hook(&env, "SessionStart", "not json");
@@ -1292,7 +1359,10 @@ fn a_resumed_antigravity_conversation_registers_at_its_first_model_call() {
     let call = agy_hook(
         &env,
         "PreInvocation",
-        &agy_observed_payload("conv-r", "conv-r"),
+        &agy_observed_payload(
+            "00000000-0000-4000-9000-000000000004",
+            "00000000-0000-4000-9000-000000000004",
+        ),
     );
     assert_eq!(call.code, 0, "{}", call.err);
     let reply: serde_json::Value = serde_json::from_str(call.out.trim()).unwrap();
@@ -1307,7 +1377,10 @@ fn a_resumed_antigravity_conversation_registers_at_its_first_model_call() {
     let quiet = agy_hook(
         &env,
         "PreInvocation",
-        &agy_observed_payload("conv-r", "conv-r"),
+        &agy_observed_payload(
+            "00000000-0000-4000-9000-000000000004",
+            "00000000-0000-4000-9000-000000000004",
+        ),
     );
     assert_eq!((quiet.code, quiet.out.as_str()), (0, ""), "{}", quiet.err);
 }
@@ -1320,7 +1393,14 @@ fn the_hooks_of_an_antigravity_subagent_neither_register_nor_take_the_inbox() {
     env.vars.insert("CHAPPE_PROJECT".into(), "demo".into());
     env.vars.insert("CHAPPE_ROLES".into(), "browser".into());
     for event in ["SessionStart", "PreInvocation"] {
-        let r = agy_hook(&env, event, &agy_observed_payload("conv-sub", "conv-main"));
+        let r = agy_hook(
+            &env,
+            event,
+            &agy_observed_payload(
+                "00000000-0000-4000-9000-000000000002",
+                "00000000-0000-4000-9000-000000000001",
+            ),
+        );
         assert_eq!((r.code, r.out.as_str()), (0, ""), "{event}: {}", r.err);
     }
     let mac = bus.env(Some(MAC));
@@ -1385,12 +1465,16 @@ fn a_session_that_moves_to_a_worktree_is_found_on_its_branch() {
         return;
     };
     let bus = Bus::start();
-    let mut env = in_session(bus.env(Some(DEVBOX)), "follow-state", "sess-follow");
+    let mut env = in_session(
+        bus.env(Some(DEVBOX)),
+        "follow-state",
+        "00000000-0000-4000-8000-000000000004",
+    );
     env.vars.insert("CHAPPE_PROJECT".into(), "demo".into());
     env.vars.insert("CHAPPE_ROLES".into(), "dev".into());
     let event = |name: &str, calls: serde_json::Value| {
         let payload = serde_json::json!({
-            "session_id": "sess-follow", "cwd": repo, "hook_event_name": name, "tool_calls": calls
+            "session_id": "00000000-0000-4000-8000-000000000004", "cwd": repo, "hook_event_name": name, "tool_calls": calls
         });
         let out = hook(&env, name, &payload.to_string());
         assert_eq!(out.code, 0, "{}", out.err);
@@ -1415,7 +1499,7 @@ fn a_session_that_moves_to_a_worktree_is_found_on_its_branch() {
         "PostToolBatch",
         serde_json::json!([{"tool_name": "Bash", "tool_input": {"command": "cargo test"}}]),
     );
-    let prompt = serde_json::json!({"session_id": "sess-follow", "cwd": repo, "hook_event_name": "UserPromptSubmit"});
+    let prompt = serde_json::json!({"session_id": "00000000-0000-4000-8000-000000000004", "cwd": repo, "hook_event_name": "UserPromptSubmit"});
     assert_eq!(hook(&env, "UserPromptSubmit", &prompt.to_string()).code, 0);
     assert!(on("feat/x"), "no flapping back to the start directory");
     // An edited file of another worktree moves it there; the most recent branch wins.
@@ -1490,8 +1574,8 @@ fn a_session_that_moves_into_a_repository_is_found_in_its_project() {
         assert_eq!(out.code, 0, "{}", out.err);
     };
     let cd = |dir: &str| serde_json::json!([{"tool_name": "Bash", "tool_input": {"command": format!("cd {parent}/{dir} && cargo test")}}]);
-    let env = session("project-state", "sess-project", &[]);
-    let id = "sess-project";
+    let env = session("project-state", "00000000-0000-4000-8000-000000000003", &[]);
+    let id = "00000000-0000-4000-8000-000000000003";
     let found = |filter: &str| chappe(&env, &format!("who {filter}")).out.contains("dev-");
     event(&env, id, "SessionStart", serde_json::json!([]));
     assert!(found("--project parent"), "registered where it started");
@@ -1514,12 +1598,12 @@ fn a_session_that_moves_into_a_repository_is_found_in_its_project() {
     for (state, sid, extra) in [
         (
             "explicit-state",
-            "sess-explicit",
+            "00000000-0000-4000-8000-000000000001",
             &[("CHAPPE_PROJECT", "lab"), ("CHAPPE_ROLES", "dev")][..],
         ),
         (
             "mapped-state",
-            "sess-mapped",
+            "00000000-0000-4000-8000-000000000005",
             &[("CHAPPE_PROJECT_MAP", "parent=lab")][..],
         ),
     ] {

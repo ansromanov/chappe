@@ -3,17 +3,18 @@
 //! `chappe-bus migrate-db --from <file>` copies a SQLite database into PostgreSQL.
 //! `chappe-bus prune [--all]` deletes old messages, keeping their numbers for the stats.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use chappe_bus::auth;
 use chappe_bus::config::Config;
+use chappe_bus::policy::{PolicyFile, RETENTION};
 use chappe_bus::store::Store;
 use chappe_bus::web::{AppState, serve as serve_web};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-const USAGE: &str = "usage: chappe-bus            run the service (settings in CHAPPE_* variables)\n       chappe-bus backup FILE  copy the database to FILE, which must not exist\n       chappe-bus migrate-db --from SQLITE_FILE [--to URL | --to-env VAR]\n                               copy a SQLite database into an empty PostgreSQL database\n                               (URL by default from CHAPPE_MIGRATE_TO)\n       chappe-bus prune [--all]\n                               delete the messages older than CHAPPE_RETENTION (default 48h), or with\n                               --all every message nobody waits on; the numbers of /stats and /metrics stay";
+const USAGE: &str = "usage: chappe-bus            run the service (settings in CHAPPE_* variables)\n       chappe-bus backup FILE  copy the database to FILE, which must not exist\n       chappe-bus migrate-db --from SQLITE_FILE [--to URL | --to-env VAR]\n                               copy a SQLite database into an empty PostgreSQL database\n                               (URL by default from CHAPPE_MIGRATE_TO)\n       chappe-bus prune [--all]\n                               delete the messages older than CHAPPE_RETENTION (default 14d), or with\n                               --all every message nobody waits on; the numbers of /stats and /metrics stay";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -54,10 +55,14 @@ fn backup(dest: &Path) -> Result<(), Box<dyn std::error::Error>> {
 fn prune(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
     let store = Store::open_db(&config.db)?;
+    store.set_policy(config.policy.clone());
+    if let Some(path) = &config.policy_file {
+        PolicyFile::new(config.policy.clone()).reload(path, &store);
+    }
     let out = chappe_bus::retention::run(
         args,
         &store,
-        config.retention_secs,
+        store.policy().global(RETENTION),
         chappe_bus::store::now(),
     )?;
     print!("{out}");
@@ -69,8 +74,12 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let mut store = Store::open_db(&config.db)?;
     store.set_steward_tools(&config.steward_tools, chappe_bus::store::now())?;
     store.set_quiet_after(config.quiet_after_secs);
-    chappe_bus::registry::set_ephemeral_ttl(config.ephemeral_ttl_secs);
-    chappe_bus::wakes::set_max_wakes_per_hour(config.wakes_per_hour);
+    config.policy.apply_globals();
+    store.set_policy(config.policy.clone());
+    let mut policy_file = PolicyFile::new(config.policy.clone());
+    if let Some(path) = &config.policy_file {
+        policy_file.reload(path, &store);
+    }
     store.set_expected_machines(&config.expected_machines);
     store.ensure_projects(&config.projects)?;
     let tokens = match &config.tokens_dir {
@@ -109,7 +118,10 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
-    tokio::spawn(digests(state.clone(), config.retention_secs));
+    tokio::spawn(digests(state.clone()));
+    if let Some(path) = config.policy_file.clone() {
+        tokio::spawn(reload_policy(state.clone(), path, policy_file));
+    }
     serve_web(listener, state, async move {
         wait_for_signal().await;
         eprintln!("chappe-bus: shutting down");
@@ -119,9 +131,18 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Takes a changed policy file into force, without a restart.
+async fn reload_policy(state: chappe_bus::web::Shared, path: PathBuf, mut file: PolicyFile) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+    loop {
+        tick.tick().await;
+        file.reload(&path, &state.store);
+    }
+}
+
 /// The service's periodic work: queue and offer sweeps, the digest of a finished day (once, a
 /// few minutes into the next one) and the deletion of messages past their retention.
-async fn digests(state: chappe_bus::web::Shared, retention_secs: i64) {
+async fn digests(state: chappe_bus::web::Shared) {
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
     loop {
         tick.tick().await;
@@ -141,9 +162,10 @@ async fn digests(state: chappe_bus::web::Shared, retention_secs: i64) {
         // transactions are short, but they must not hold up this runtime.
         let pruning = state.clone();
         let result = tokio::task::spawn_blocking(move || {
-            pruning
-                .store
-                .prune_messages(chappe_bus::store::now(), retention_secs)
+            pruning.store.prune_messages(
+                chappe_bus::store::now(),
+                pruning.store.policy().global(RETENTION),
+            )
         })
         .await;
         match result {

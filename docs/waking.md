@@ -18,6 +18,14 @@ one (every `Stop` starts one) takes over, and one whose Claude Code is gone ends
 says whether the waiter is configured. Set `CHAPPE_WAKE=off` in a session's environment to keep it
 quiet.
 
+A wake that fails for good (a session id the tool cannot resume, no adapter for the tool, a gone
+worktree) is not repeated: the session is marked, and `ask` says it "will be read at the next
+checkpoint, cannot be woken" until the session registers again. A message gets one missed wake, so
+what was given up is not asked for again at every poll. A session whose process the host daemon
+does not find ends after ten minutes of silence (`sessions.process_gone_after`); it keeps its
+handle and queue for when it registers again. `chappe doctor` and the hosts page say when a client
+or daemon is older than the service and how to update it.
+
 A session that is not open anywhere (a closed terminal, a Codex session) is woken by the host
 daemon `chappe-host`, one per machine, through the adapter of its tool; its templates are in
 [adapters/host](https://github.com/ansromanov/chappe/tree/main/adapters/host).

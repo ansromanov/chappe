@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::message::CHAPPE;
+use crate::policy::{INBOX_INTERVAL, Policy};
 use crate::registry::owned_in;
 use crate::storage::Tx;
 use crate::wakes::{expire_wakes_in, inbox_items};
@@ -121,7 +122,7 @@ pub(crate) fn percentile(sorted: &[i64], percent: usize) -> Option<i64> {
 }
 
 /// What an inbox hands over of the `waiting` messages (rendered, oldest first), given
-/// when the session was last delivered a message. Inside [`INBOX_INTERVAL`] of that, only
+/// when the session was last delivered a message. Inside `interval` of that, only
 /// what waits for an answer comes at once (an ask, an answer, a message of the owner);
 /// notices and announcements are held back until it has passed.
 pub(crate) fn inbox_plan(
@@ -129,17 +130,16 @@ pub(crate) fn inbox_plan(
     last_delivered: Option<i64>,
     notes: Vec<String>,
     now: i64,
+    interval: i64,
 ) -> Inbox {
-    let held = last_delivered.filter(|l| now - l < INBOX_INTERVAL);
+    let held = last_delivered.filter(|l| now - l < interval);
     let mut held_back = 0;
     if held.is_some() {
         let before = waiting.len();
         waiting.retain(|i| matches!(i.kind, Kind::Ask | Kind::Answer | Kind::Owner));
         held_back = before - waiting.len();
     }
-    let next_in_secs = held
-        .map(|l| l + INBOX_INTERVAL - now)
-        .filter(|_| held_back > 0);
+    let next_in_secs = held.map(|l| l + interval - now).filter(|_| held_back > 0);
     Inbox {
         notes,
         messages: waiting,
@@ -156,12 +156,13 @@ pub(crate) fn inbox_in(
     agent: &Agent,
     handle: &str,
     now: i64,
+    policy: &Policy,
 ) -> crate::store::Result<std::result::Result<Inbox, SessionError>> {
     let me = match owned_in(tx, agent, handle)? {
         Ok(me) => me,
         Err(e) => return Ok(Err(e)),
     };
-    if me.ended(now) {
+    if me.closed(now) {
         return Ok(Err(SessionError::Gone));
     }
     tx.touch(handle, now)?;
@@ -173,7 +174,8 @@ pub(crate) fn inbox_in(
         true => None,
         false => tx.last_delivered(handle)?,
     };
-    let mut inbox = inbox_plan(waiting, last, notes, now);
+    let interval = policy.get(&me.project, INBOX_INTERVAL);
+    let mut inbox = inbox_plan(waiting, last, notes, now, interval);
     // Only what is handed over is rendered, not what is held back.
     for item in &mut inbox.messages {
         item.rendered = render(item);

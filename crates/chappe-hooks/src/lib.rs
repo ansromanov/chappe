@@ -24,6 +24,8 @@ mod http;
 mod install_hooks;
 mod project;
 mod report;
+mod text;
+mod version;
 mod workdir;
 mod wrap;
 use client::*;
@@ -350,23 +352,6 @@ fn on_branch(mut rows: Vec<Row>, branch: Option<&str>) -> Vec<Row> {
     rows
 }
 
-fn topics_table(rows: &[TopicRow]) -> String {
-    let mut cells = vec![
-        ["PROJECT", "TOPIC", "MESSAGES", "ABOUT"]
-            .map(String::from)
-            .to_vec(),
-    ];
-    for r in rows {
-        cells.push(vec![
-            r.project.clone(),
-            r.name.clone(),
-            r.messages.to_string(),
-            r.about.clone().unwrap_or_default(),
-        ]);
-    }
-    table(&cells)
-}
-
 fn query(project: Option<&str>, role: Option<&str>, branch: Option<&str>) -> String {
     let encode = |s: &str| -> String {
         s.bytes()
@@ -449,6 +434,7 @@ fn refuses_manual_flags(reply: &Reply) -> bool {
 /// the service who would get it and shows that, so that the agent can see
 /// whether the answer is on the board already.
 fn message(client: &Client, m: Message, env: &Env) -> Result<Reply, String> {
+    let m = text::resolve_text(m, &mut std::io::stdin())?;
     let handle = handle_of(m.handle.clone(), env)?;
     let body = MessageBody {
         handle: &handle,
@@ -567,6 +553,10 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
             Ok(client.get(&format!("/v1/topics{q}")))
         }
         Command::Message(m) => message(&client, m, env),
+        Command::Policy { project } => Ok(client.get(&format!(
+            "/v1/policy{}",
+            query(project.as_deref(), None, None)
+        ))),
         Command::Inbox { handle } => handle_of(handle, env).map(|h| {
             client.post_json(
                 "/v1/inbox",
@@ -656,6 +646,12 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                     Ok(rows) => {
                         let rows = on_branch(rows, who_branch.as_deref());
                         let _ = write!(out, "{}", who_table(&rows));
+                    }
+                    Err(_) => return unexpected(err),
+                },
+                Some("policy") => match serde_json::from_str::<Vec<PolicyRow>>(&body) {
+                    Ok(rows) => {
+                        let _ = write!(out, "{}", policy_table(&rows));
                     }
                     Err(_) => return unexpected(err),
                 },

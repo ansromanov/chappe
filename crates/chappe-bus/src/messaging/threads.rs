@@ -192,7 +192,7 @@ impl Store {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         self.sending(|tx| {
             let me = owned_in(tx, agent, handle)??;
-            if me.ended(now) {
+            if me.closed(now) {
                 return Err(SessionError::Gone.into());
             }
             let thread = thread_in(tx, id)?.ok_or_else(|| no_message(id))?;

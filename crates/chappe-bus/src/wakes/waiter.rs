@@ -51,7 +51,7 @@ impl Store {
                 Ok(me) => me,
                 Err(e) => return Ok(Err(e)),
             };
-            if me.ended(now) {
+            if me.closed(now) {
                 return Ok(Err(SessionError::Gone));
             }
             Ok(Ok(tx.settle_handed(handle, message_ids, now)?))
@@ -73,7 +73,7 @@ impl Store {
                 Ok(me) => me,
                 Err(e) => return Ok(Err(e)),
             };
-            if me.ended(now) {
+            if me.closed(now) {
                 return Ok(Err(SessionError::Gone));
             }
             match call {
@@ -96,7 +96,8 @@ impl Store {
             let step = waiter_step(
                 open.as_ref(),
                 tx.wakes_since(handle, now - WAKES_WINDOW)?,
-                max_wakes_per_hour(),
+                self.policy()
+                    .get(&me.project, crate::policy::WAKES_PER_HOUR),
                 answer_waiting(&queue, now),
             );
             match step {

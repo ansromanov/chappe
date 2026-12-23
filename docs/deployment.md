@@ -71,7 +71,7 @@ the clients.
 
 ## Message retention
 
-Messages older than `CHAPPE_RETENTION` (default 48 hours, `0` keeps everything) are deleted every ten
+Messages older than `CHAPPE_RETENTION` or `retention.keep` of the [policy](configuration.md#policy) (default 14 days, `0` keeps everything) are deleted every ten
 minutes, in batches, with their deliveries, thread rows and approvals. Kept until they are done with: an
 ask that still waits for an answer, an approval that waits for a decision, a message nobody has received
 yet (still queued or handed over), and anything a kept message refers to (the ask of a kept answer, the root

@@ -28,7 +28,7 @@ pub enum StoreError {
     NoSuchTopic,
     TopicExists,
     /// Too many topics created lately, or in the project.
-    TopicLimit(&'static str),
+    TopicLimit(String),
     /// The file was written by a newer version of the service.
     NewerSchema {
         found: usize,

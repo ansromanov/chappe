@@ -104,6 +104,14 @@ pub trait WakeStore {
     ) -> Result<Vec<ProcessRecord>>;
     /// Sets when the process of the session was found missing (`None`: it is there).
     fn set_process_gone(&self, handle: &str, at: Option<i64>) -> Result<()>;
+    /// Why the session cannot be woken, if a wake of it failed for good.
+    fn wake_blocked(&self, handle: &str) -> Result<Option<String>>;
+    /// Marks the session as one that cannot be woken (`None`: it can again).
+    fn set_wake_blocked(&self, handle: &str, reason: Option<&str>) -> Result<()>;
+    /// When the newest wake of the session was added, in any state.
+    fn last_wake_at(&self, handle: &str) -> Result<Option<i64>>;
+    /// Deletes the finished wakes (done, expired) added before `before`; says how many.
+    fn purge_wakes(&self, before: i64) -> Result<usize>;
     /// The oldest wake of the session that is pending or claimed.
     fn open_wake(&self, handle: &str) -> Result<Option<StoredWake>>;
     /// Wakes of the session created after `since` that are pending, claimed or done.
@@ -134,6 +142,10 @@ pub(crate) const METHODS: &[&str] = &[
     "end_idle",
     "process_records",
     "set_process_gone",
+    "wake_blocked",
+    "set_wake_blocked",
+    "last_wake_at",
+    "purge_wakes",
     "open_wake",
     "wakes_since",
     "add_wake",

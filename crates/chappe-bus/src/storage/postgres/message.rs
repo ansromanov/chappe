@@ -16,8 +16,7 @@ use super::{OnClient, on_both};
 use crate::chat::{AskInfo, Message, TopicInfo};
 use crate::message::{GENERAL, Kind};
 use crate::messaging::{
-    CLOSE_ASKS_WITHIN, HAND_LEASE, QUEUE_TTL, ThreadState, closed_ask_note, gives_up_unseen,
-    unseen_ask_note,
+    CLOSE_ASKS_WITHIN, HAND_LEASE, ThreadState, closed_ask_note, gives_up_unseen, unseen_ask_note,
 };
 use crate::storage::{
     AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord, QueuedMessage,
@@ -351,7 +350,12 @@ fn queue_role_messages(
            AND ($4::text IS NULL OR m.project = $4)
            AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id)
          ON CONFLICT DO NOTHING",
-        &[&handle, &format!("@{role}"), &(now - QUEUE_TTL), &project],
+        &[
+            &handle,
+            &format!("@{role}"),
+            &(now - crate::policy::globals::queue_ttl()),
+            &project,
+        ],
     )?;
     Ok(())
 }
@@ -519,7 +523,7 @@ fn expire_queue(c: &mut Client, handle: &str, now: i64) -> Result<()> {
         "UPDATE deliveries SET state = 'expired'
          WHERE handle = $1 AND state = 'queued' AND message_id IN (
              SELECT id FROM messages WHERE (reply_by IS NOT NULL AND reply_by < $2) OR created_at < $3)",
-        &[&handle, &now, &(now - QUEUE_TTL)],
+        &[&handle, &now, &(now - crate::policy::globals::queue_ttl())],
     )?;
     Ok(())
 }
@@ -530,7 +534,7 @@ fn sweep_queue(c: &mut Client, now: i64) -> Result<usize> {
         "UPDATE deliveries SET state = 'expired'
          WHERE state = 'queued' AND message_id IN (
              SELECT id FROM messages WHERE (reply_by IS NOT NULL AND reply_by < $1) OR created_at < $2)",
-        &[&now, &(now - QUEUE_TTL)],
+        &[&now, &(now - crate::policy::globals::queue_ttl())],
     )?;
     Ok(back + expired as usize)
 }

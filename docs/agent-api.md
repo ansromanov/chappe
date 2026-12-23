@@ -23,7 +23,7 @@ the branch an issue claim in the forge names.
 
 Response `200`: a JSON array, active sessions first, then by the latest signal. An empty array
 means nobody works there now. Ended sessions (left, or silent for a day) and sessions silent for
-two hours whose process the host daemon did not find are not listed. With both `project` and
+ten minutes whose process the host daemon did not find are not listed. With both `project` and
 `branch`, the session holding the dormant claim on that branch (see below) is listed after the
 live ones, with `"state": "dormant"`: its session will be resumed when a message comes for the
 branch.
@@ -61,6 +61,20 @@ turn (at most 8, the latest). The hook asks at most every 3 seconds, so a batch 
 `DOING` column (a record older than ten minutes is not shown), and so does the board.
 
 From the command line: `chappe who [--project P] [--role R] [--branch NAME]`.
+
+## Sessions that cannot be resumed, and policy
+
+`POST /v1/sessions` answers `422` when `session_id` is not one the tool can resume (Claude Code
+and Codex resume by UUID only). Leave it out, or pass the tool's own id. The header
+`X-Chappe-Version` of the client is noted for the hosts page. `GET /v1/whoami` and
+`GET /v1/host/status` also give `version` (the service) and `daemon_version`.
+
+A wake that failed for good (no such session to resume, no adapter, the worktree gone) marks the
+session: a later `ask` answers `"wake": "cannot_wake"` until it registers again.
+
+`GET /v1/policy?project=<name>` lists the effective settings as `{"name", "value", "source"}`.
+
+Whoever was given an ask may answer it, a successor of its addressee included.
 
 ## Stewards: bots that follow pull requests
 
@@ -168,7 +182,7 @@ hourly ceiling. For example:
 
 Budget: one notice per (bot, `pull`, `head`, `reason`), for good; a new head commit or another
 reason is a new key, so a hand-over after a `not-merging` notice to the author about the same head
-is still taken. At most 60 notices an hour per bot. The ordinary budgets (6 messages an hour, 3
+is still taken. At most 60 notices an hour per bot. The ordinary budgets (messages and
 asks an hour, the same text twice; answers are exempt from the hour and ask limits) do not apply
 to a steward. A dry run (`"dry_run":
 true`) checks everything and does not use the key up. A repeat of a used key is refused but not

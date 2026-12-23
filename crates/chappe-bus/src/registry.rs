@@ -9,40 +9,29 @@
 use std::collections::hash_map::RandomState;
 use std::fmt;
 use std::hash::{BuildHasher, Hasher};
-use std::sync::OnceLock;
 
 use serde::Deserialize;
 
 use crate::message::looks_like_secret;
+use crate::policy::globals;
 use crate::storage::Tx;
 use crate::store::{Agent, Result as StoreResult, Store, StoreError};
 
 /// A signal this recent makes a session `active`.
 pub const ACTIVE_WINDOW_SECS: i64 = 10 * 60;
-/// Without a signal for this long a session is `gone`.
+/// Without a signal for this long a session is `gone` (the default of `sessions.gone_after`).
 pub const GONE_AFTER_SECS: i64 = 24 * 60 * 60;
-/// A session silent for this long whose process is gone (the host daemon says so) is
-/// `gone` too: it is not picked as the receiver of a question to a role or a project.
-pub const PROCESS_GONE_AFTER_SECS: i64 = 2 * 60 * 60;
+/// A session silent for this long whose process is gone (the host daemon says so) has
+/// ended (the default of `sessions.process_gone_after`).
+pub const PROCESS_GONE_AFTER_SECS: i64 = 10 * 60;
 /// An ephemeral session (a headless run: `claude -p`, `codex exec`, a CI job) silent for this
 /// long is `gone` by default: it is not picked for role or project messages. Its next signal
-/// brings it back. `CHAPPE_EPHEMERAL_TTL` changes it ([`set_ephemeral_ttl`]).
+/// brings it back. `sessions.ephemeral_ttl` changes it.
 pub const DEFAULT_EPHEMERAL_TTL_SECS: i64 = 30 * 60;
-
-static EPHEMERAL_TTL: OnceLock<i64> = OnceLock::new();
-
-/// Sets how long an ephemeral session lives after its last signal, once, at start. Later
-/// calls are ignored.
-pub fn set_ephemeral_ttl(secs: i64) {
-    let _ = EPHEMERAL_TTL.set(secs);
-}
 
 /// How long an ephemeral session lives after its last signal.
 pub fn ephemeral_ttl() -> i64 {
-    EPHEMERAL_TTL
-        .get()
-        .copied()
-        .unwrap_or(DEFAULT_EPHEMERAL_TTL_SECS)
+    crate::policy::globals::ephemeral_ttl()
 }
 
 /// Records of finished sessions are deleted after this long.
@@ -82,7 +71,7 @@ impl State {
 /// The state of a session at `now`.
 pub fn state(last_seen: i64, left_at: Option<i64>, now: i64) -> State {
     let age = now - last_seen;
-    if left_at.is_some() || age >= GONE_AFTER_SECS {
+    if left_at.is_some() || age >= globals::gone_after() {
         State::Gone
     } else if age < ACTIVE_WINDOW_SECS {
         State::Active
@@ -95,7 +84,7 @@ pub fn state(last_seen: i64, left_at: Option<i64>, now: i64) -> State {
 /// session cannot send, read or be written to; a session that is only `gone` because
 /// its process disappeared can (its next signal brings it back).
 pub fn ended(last_seen: i64, left_at: Option<i64>, now: i64) -> bool {
-    left_at.is_some() || now - last_seen >= GONE_AFTER_SECS
+    left_at.is_some() || now - last_seen >= globals::gone_after()
 }
 
 /// What a session tells about itself when it registers.
@@ -166,7 +155,7 @@ impl Session {
                 (None, false) => State::Idle,
             };
         }
-        if self.process_gone_at.is_some() && now - self.last_seen >= PROCESS_GONE_AFTER_SECS {
+        if self.process_gone(now) {
             return State::Gone;
         }
         if self.ephemeral && now - self.last_seen >= ephemeral_ttl() {
@@ -175,8 +164,22 @@ impl Session {
         state(self.last_seen, self.left_at, now)
     }
 
-    /// See [`ended`].
+    /// The host daemon found no process for it, and it was silent long enough.
+    fn process_gone(&self, now: i64) -> bool {
+        !self.steward
+            && self.process_gone_at.is_some()
+            && now - self.last_seen >= globals::process_gone_after()
+    }
+
+    /// Ended, as others see it: it left, was silent for a day, or its process is gone. It
+    /// gets no messages (they wait for its successor) until it registers or signals again.
     pub fn ended(&self, now: i64) -> bool {
+        self.closed(now) || self.process_gone(now)
+    }
+
+    /// Ended for its own requests too ([`ended`]). A session that only lost its process
+    /// signals again and is back.
+    pub fn closed(&self, now: i64) -> bool {
         if self.steward {
             return self.left_at.is_some();
         }
@@ -314,6 +317,27 @@ impl NewSession {
     }
 }
 
+/// Why `session_id` cannot be resumed by `tool`, if it cannot: Claude Code and Codex resume a
+/// session by its UUID only, so a name given by hand would fail every wake.
+pub fn unresumable_id(tool: &str, session_id: Option<&str>) -> Option<String> {
+    let id = session_id.map(str::trim).filter(|id| !id.is_empty())?;
+    let variable = match tool {
+        "claude" => "CLAUDE_CODE_SESSION_ID",
+        "codex" => "CODEX_THREAD_ID",
+        _ => return None,
+    };
+    let uuid = id.len() == 36
+        && id.char_indices().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        });
+    (!uuid).then(|| {
+        format!(
+            "session_id: {tool} cannot resume it; pass the id of the tool itself (a UUID, ${variable}) or leave --session-id out"
+        )
+    })
+}
+
 /// Four random hex digits; collisions are handled by the caller.
 fn short_id(extra: usize) -> String {
     let n = RandomState::new().build_hasher().finish();
@@ -432,7 +456,7 @@ impl Store {
         let steward = steward_role(&new.roles, &agent.tool, self.is_steward_tool(&agent.tool))?;
         let mut replaced = Vec::new();
         let session = self.atomic(|tx| {
-            tx.purge_sessions(now - KEEP_GONE_SECS, now - GONE_AFTER_SECS)?;
+            tx.purge_sessions(now - KEEP_GONE_SECS, now - globals::gone_after())?;
             tx.ensure_project(&new.project)?;
             let existing = tx.find_registered(agent, &new, now - KEEP_GONE_SECS)?;
             let handle = match existing {
@@ -490,7 +514,7 @@ impl Store {
                 Ok(s) => s,
                 Err(e) => return Ok(Err(e)),
             };
-            if session.ended(now) {
+            if session.closed(now) {
                 return Ok(Err(SessionError::Gone));
             }
             match clean_field("name", Some(name.to_string()), MAX_NAME) {
@@ -554,7 +578,7 @@ impl Store {
                 Err(e) => return Ok(Err(e)),
             };
             // A session that is `gone` only because its process vanished comes back with its signal.
-            if session.ended(now) {
+            if session.closed(now) {
                 return Ok(Err(SessionError::Gone));
             }
             let before = session.state(now);
@@ -592,7 +616,7 @@ impl Store {
     /// The session, if it belongs to `agent` and has not ended.
     pub fn live_session(&self, agent: &Agent, handle: &str, now: i64) -> Result<Session> {
         let session = check_owner(self.registry().session(handle)?, agent)?;
-        if session.ended(now) {
+        if session.closed(now) {
             return Err(SessionError::Gone);
         }
         Ok(session)

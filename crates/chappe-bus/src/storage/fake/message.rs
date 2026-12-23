@@ -4,8 +4,7 @@ use super::{Fake, FakeNote, FakeTopic, FakeTx, State};
 use crate::chat::{AskInfo, Message, TopicInfo};
 use crate::message::{GENERAL, Kind, OWNER};
 use crate::messaging::{
-    CLOSE_ASKS_WITHIN, HAND_LEASE, QUEUE_TTL, ThreadState, closed_ask_note, gives_up_unseen,
-    unseen_ask_note,
+    CLOSE_ASKS_WITHIN, HAND_LEASE, ThreadState, closed_ask_note, gives_up_unseen, unseen_ask_note,
 };
 use crate::storage::{
     AnsweredAsk, AskRecord, BudgetFacts, BudgetQuery, MessageStore, NewRecord, QueuedMessage,
@@ -232,10 +231,10 @@ fn page_message(st: &State, m: &FakeMessage) -> Message {
 /// A queued delivery of a message that nobody can read in time any more.
 fn too_late(st: &State, d: &FakeDelivery, now: i64) -> bool {
     d.state == "queued"
-        && st
-            .messages
-            .get(&d.message_id)
-            .is_some_and(|m| m.reply_by.is_some_and(|b| b < now) || m.created_at < now - QUEUE_TTL)
+        && st.messages.get(&d.message_id).is_some_and(|m| {
+            m.reply_by.is_some_and(|b| b < now)
+                || m.created_at < now - crate::policy::globals::queue_ttl()
+        })
 }
 
 /// Moves the queue of the sessions `which` picks on: lost handovers back, late
@@ -498,7 +497,7 @@ macro_rules! message_over_state {
                         .values()
                         .filter(|m| {
                             m.target.as_deref() == Some(target.as_str())
-                                && m.created_at >= now - QUEUE_TTL
+                                && m.created_at >= now - crate::policy::globals::queue_ttl()
                                 && m.sender != handle
                                 && project.is_none_or(|p| m.project == p)
                                 && !st.deliveries.iter().any(|d| d.message_id == m.id)

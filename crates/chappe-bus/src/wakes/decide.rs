@@ -43,6 +43,15 @@ pub(crate) fn wake_worthy(queue: &[QueuedMessage], now: i64) -> bool {
     queue.iter().any(|m| is_wake_worthy(m, now))
 }
 
+/// When the newest message that wakes was sent.
+pub(crate) fn newest_worthy(queue: &[QueuedMessage], now: i64) -> Option<i64> {
+    queue
+        .iter()
+        .filter(|m| is_wake_worthy(m, now))
+        .map(|m| m.created_at)
+        .max()
+}
+
 /// Whether an answer waits in the queue. An answer ends an exchange the asker started, so
 /// it is not held back by the wake budget.
 pub(crate) fn answer_waiting(queue: &[QueuedMessage], now: i64) -> bool {
@@ -70,6 +79,8 @@ pub(crate) struct WakeFacts {
     pub answer_waiting: bool,
     /// The receiver ended and its dormant claim was woken already: a claim is resumed once.
     pub claim_woken: bool,
+    /// A wake of it failed for good.
+    pub blocked: bool,
 }
 
 /// What becomes of the wish to wake a receiver. `Requested` means a pending wake is to be
@@ -83,6 +94,7 @@ pub(crate) fn wake_decision(f: &WakeFacts, now: i64) -> WakeOutcome {
         Some(true) if !f.open_wake && limit => WakeOutcome::Limit,
         Some(true) => WakeOutcome::Waiter,
         _ if f.active => WakeOutcome::NotNeeded,
+        _ if f.blocked => WakeOutcome::CannotWake,
         _ if !f.host_last_poll.is_some_and(|t| now - t < HOST_ALIVE) => WakeOutcome::NoHost,
         _ if f.open_wake => WakeOutcome::Pending,
         _ if limit || f.claim_woken => WakeOutcome::Limit,
@@ -133,6 +145,20 @@ pub(crate) fn outcome_label(finish: &Finish) -> &'static str {
     }
 }
 
+/// Failures that another attempt cannot fix, as the tools and the host daemon word them. Hosts
+/// older than the service report them as plain failures.
+pub(crate) fn is_permanent(reason: &str) -> bool {
+    [
+        "requires a valid session ID",
+        "No conversation found with session ID",
+        "no rollout found",
+        "an odd session id",
+        "the worktree of the session is gone",
+    ]
+    .iter()
+    .any(|known| reason.contains(known))
+}
+
 /// How long a wake waits before its next attempt, after `attempts` of them.
 pub(crate) fn retry_backoff(attempts: i64) -> i64 {
     (60 * attempts).min(300)
@@ -165,6 +191,7 @@ pub(crate) fn finish_step(finish: &Finish, attempts: i64, now: i64) -> FinishSte
     match finish {
         Finish::Delivered { message_ids } => FinishStep::Delivered(message_ids),
         Finish::Deferred { reason } => retry(reason),
+        Finish::Failed { reason } if is_permanent(reason) => FinishStep::Unsupported { reason },
         Finish::Failed { reason } if attempts + 1 >= MAX_FAILURES => FinishStep::GiveUp {
             attempts: attempts + 1,
             reason,

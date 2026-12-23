@@ -273,6 +273,32 @@ contract_tests! {
         });
     }
 
+    a_session_is_marked_as_one_that_cannot_be_woken => |s| {
+        s.both_ways(one_session, |r_, w| {
+            let _ = r_;
+            assert_eq!(w.wake_blocked("audio-1").unwrap(), None);
+            assert_eq!(w.wake_blocked("nobody").unwrap(), None);
+            w.set_wake_blocked("audio-1", Some("why")).unwrap();
+            assert_eq!(w.wake_blocked("audio-1").unwrap().as_deref(), Some("why"));
+            w.set_wake_blocked("audio-1", None).unwrap();
+            assert_eq!(w.wake_blocked("audio-1").unwrap(), None);
+        });
+    }
+
+    the_newest_wake_is_known_and_old_finished_ones_are_purged => |s| {
+        s.both_ways(one_session, |_, w| {
+            assert_eq!(w.last_wake_at("audio-1").unwrap(), None);
+            w.add_wake("audio-1", WakeState::Done, None, T0).unwrap();
+            w.add_wake("audio-1", WakeState::Expired, None, T0 + 10).unwrap();
+            w.add_wake("audio-1", WakeState::Pending, None, T0 + 5).unwrap();
+            assert_eq!(w.last_wake_at("audio-1").unwrap(), Some(T0 + 10));
+            assert_eq!(w.purge_wakes(T0 + 8).unwrap(), 1);
+            assert_eq!(w.purge_wakes(T0 + 20).unwrap(), 1);
+            assert_eq!(w.purge_wakes(T0 + 20).unwrap(), 0, "a pending one stays");
+            assert!(w.open_wake("audio-1").unwrap().is_some());
+        });
+    }
+
     wakes_are_added_counted_and_found => |s| {
         s.both_ways(one_session, |_, w| {
             assert_eq!(w.open_wake("audio-1").unwrap(), None);

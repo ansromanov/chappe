@@ -654,6 +654,16 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     ALTER TABLE messages ADD COLUMN meant_for TEXT;
 ",
     },
+    Migration {
+        sqlite: "
+    -- Why a session cannot be woken: set by a wake that failed for good, cleared when the
+    -- session registers again (#306).
+    ALTER TABLE sessions ADD COLUMN wake_blocked TEXT;
+",
+        postgres: "
+    ALTER TABLE sessions ADD COLUMN wake_blocked TEXT;
+",
+    },
 ];
 
 /// The index of the first step whose PostgreSQL side is not [`BEFORE_POSTGRES`].

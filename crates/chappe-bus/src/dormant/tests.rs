@@ -114,12 +114,17 @@ fn a_steward_holds_no_claim_and_nobody_on_the_branch_means_none() {
 
 #[test]
 fn a_session_that_may_come_back_is_not_a_claim() {
-    // Not ended: only its process is gone, its next signal brings it back.
+    // A process just found gone: not ended for ten minutes. After them it is, and its branch
+    // is claimed as that of a session that left.
     let quiet = Session {
         process_gone_at: Some(T0 + 10),
         ..session("a-1", T0)
     };
-    assert_eq!(claim_handle(vec![quiet], T0 + 3 * 3600), None);
+    assert_eq!(claim_handle(vec![quiet.clone()], T0 + 599), None);
+    assert_eq!(
+        claim_handle(vec![quiet], T0 + 3 * 3600).as_deref(),
+        Some("a-1")
+    );
 }
 
 #[test]

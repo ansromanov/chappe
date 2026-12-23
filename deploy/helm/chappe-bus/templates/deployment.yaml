@@ -88,6 +88,10 @@ spec:
                   name: {{ include "chappe-bus.webhookSecret" . }}
                   key: {{ .Values.webhook.secretKey }}
             {{- end }}
+            {{- if .Values.config.policy }}
+            - name: CHAPPE_POLICY_FILE
+              value: /etc/chappe/policy/policy.json
+            {{- end }}
             {{- if .Values.database.rootCert.existingSecret }}
             - name: PGSSLROOTCERT
               value: /etc/chappe/db-ca/ca.crt
@@ -103,6 +107,12 @@ spec:
             - name: tokens
               mountPath: /etc/chappe/tokens
               readOnly: true
+            {{- if .Values.config.policy }}
+            # The whole directory, not a subPath: a changed ConfigMap reaches the file.
+            - name: policy
+              mountPath: /etc/chappe/policy
+              readOnly: true
+            {{- end }}
             {{- if .Values.database.rootCert.existingSecret }}
             - name: db-ca
               mountPath: /etc/chappe/db-ca
@@ -139,6 +149,11 @@ spec:
           secret:
             secretName: {{ include "chappe-bus.tokensSecret" . }}
             defaultMode: 0440
+        {{- if .Values.config.policy }}
+        - name: policy
+          configMap:
+            name: {{ include "chappe-bus.fullname" . }}-policy
+        {{- end }}
         {{- if .Values.database.rootCert.existingSecret }}
         - name: db-ca
           secret:

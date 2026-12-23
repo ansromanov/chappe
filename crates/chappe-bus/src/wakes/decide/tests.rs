@@ -1,5 +1,5 @@
 use super::*;
-use crate::wakes::DEFAULT_WAKES_PER_HOUR;
+const DEFAULT_WAKES_PER_HOUR: i64 = 2;
 
 const T0: i64 = 1_800_000_000;
 
@@ -30,6 +30,7 @@ fn facts() -> WakeFacts {
         max_wakes: DEFAULT_WAKES_PER_HOUR,
         answer_waiting: false,
         claim_woken: false,
+        blocked: false,
     }
 }
 
@@ -377,6 +378,7 @@ fn a_dormant_claim_is_woken_once() {
     assert_eq!(wake_decision(&facts(), T0 + 1), WakeOutcome::Requested);
     let woken = WakeFacts {
         claim_woken: true,
+        blocked: false,
         ..facts()
     };
     assert_eq!(wake_decision(&woken, T0 + 1), WakeOutcome::Limit);
@@ -429,6 +431,7 @@ fn an_answer_is_woken_even_when_the_wake_budget_is_used() {
     assert_eq!(wake_decision(&waiter, T0 + 1), WakeOutcome::Waiter);
     let ended_claim = WakeFacts {
         claim_woken: true,
+        blocked: false,
         ..answer
     };
     assert_eq!(

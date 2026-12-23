@@ -8,6 +8,7 @@ pub mod actions;
 pub mod expected;
 pub mod health;
 pub mod report;
+pub mod version;
 
 use std::collections::BTreeMap;
 
@@ -38,6 +39,17 @@ impl Store {
         self.host_area().put_host_report(machine, &body, now)
     }
 
+    /// The version the daemon of `machine` reported, if it sent a report.
+    pub fn daemon_version(&self, machine: &str) -> Result<Option<String>> {
+        Ok(self
+            .host_area()
+            .host_reports()?
+            .into_iter()
+            .find(|r| r.machine == machine)
+            .and_then(|r| serde_json::from_str::<HostReport>(&r.body).ok())
+            .map(|r| r.version))
+    }
+
     /// The facts of every machine known from the tokens, by machine.
     fn machine_facts(&self, now: i64) -> Result<Vec<MachineFacts>> {
         let mut machines: BTreeMap<String, MachineFacts> = BTreeMap::new();
@@ -57,6 +69,11 @@ impl Store {
             let parsed = serde_json::from_str::<HostReport>(&r.body).ok();
             if let (Some(f), Some(report)) = (machines.get_mut(&r.machine), parsed) {
                 f.report = Some((r.reported_at, report));
+            }
+        }
+        for (machine, version) in self.client_versions() {
+            if let Some(f) = machines.get_mut(&machine) {
+                f.client_version = Some(version);
             }
         }
         for s in area.tool_signals()? {
