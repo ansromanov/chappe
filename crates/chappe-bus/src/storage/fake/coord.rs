@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Fake, FakeTx};
 use crate::storage::coord::{
-    BusLease, CoordStore, LeaseWait, PullSeen, Quiet, QuietMember, WebhookUse,
+    BusLease, CoordStore, LeaseWait, PullSeen, Quiet, QuietMember, RepoFileRow, WebhookUse,
 };
 use crate::store::Result;
 
@@ -18,6 +18,7 @@ pub(super) struct CoordState {
     members: BTreeMap<(i64, String), QuietMember>,
     pulls: BTreeMap<(String, i64), PullSeen>,
     watches: BTreeMap<(String, i64, String), i64>,
+    repos: BTreeMap<(String, String), RepoFileRow>,
     told: BTreeMap<String, i64>,
 }
 
@@ -148,6 +149,24 @@ macro_rules! coord_over_state {
             }
             fn forget_told(&self, key: &str) -> Result<()> {
                 self.with(|st| st.coord.told.remove(key));
+                Ok(())
+            }
+            fn repo_files(&self) -> Result<Vec<RepoFileRow>> {
+                Ok(self.with(|st| st.coord.repos.values().cloned().collect()))
+            }
+            fn put_repo_file(&self, row: &RepoFileRow) -> Result<()> {
+                self.with(|st| {
+                    let key = (row.forge.clone(), row.repo.clone());
+                    st.coord.repos.insert(key, row.clone());
+                });
+                Ok(())
+            }
+            fn drop_repo_file(&self, forge: &str, repo: &str) -> Result<()> {
+                self.with(|st| {
+                    st.coord
+                        .repos
+                        .remove(&(forge.to_string(), repo.to_string()));
+                });
                 Ok(())
             }
             fn purge_coord(&self, before: i64) -> Result<()> {

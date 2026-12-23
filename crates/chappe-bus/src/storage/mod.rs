@@ -51,7 +51,9 @@ mod contract;
 
 pub use activity::{ActivityStore, CollisionKey, ReportedEdits, ToldCollision};
 pub use approval::{ApprovalCounts, ApprovalStore, NewApproval};
-pub use coord::{BusLease, CoordStore, LeaseWait, Mode, PullSeen, Quiet, QuietMember, WebhookUse};
+pub use coord::{
+    BusLease, CoordStore, LeaseWait, Mode, PullSeen, Quiet, QuietMember, RepoFileRow, WebhookUse,
+};
 pub use engine::Engine;
 pub use error::{Result, StoreError};
 pub use forge::{

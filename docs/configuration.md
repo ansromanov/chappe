@@ -69,6 +69,7 @@ Times are seconds, or a string ending in `s`, `m`, `h` or `d`.
 | `quiet.tell_after` | 1h | no |
 | `webhooks.window` | 7d | no |
 | `webhooks.unused_after` | 20 | no |
+| `repositories.max_messages_per_hour` | 60 | no |
 
 The top-level key `resources` names the [shared resources](coordination.md#leases) of each project.
 | `review.cache_factor` | 3 | no |
@@ -85,6 +86,29 @@ The top-level key `resources` names the [shared resources](coordination.md#lease
 
 A project's value of a `messaging.*` setting is that of the sender's project; `wakes.per_hour`
 that of the woken session's. In Kubernetes set `config.policy` of the chart.
+
+### Forges and repositories
+
+See [.chappe.yaml and connecting the forges](repositories.md). A wrong value stops the service at start with the name of the variable.
+
+| Variable | Default | What it is |
+| --- | --- | --- |
+| `CHAPPE_REPOSITORIES` | `all` | Whether a repository without a `.chappe.yaml` is taken: `all`, or `opt-in`. |
+| `CHAPPE_HOOKS_LISTEN` | none | A second listener that serves `/hooks/*` and nothing else, for the internet. |
+| `CHAPPE_HOOKS_URL` | none | The https address under which the forges reach the receiver. |
+| `CHAPPE_HOOKS_MAX_BODY` | 1048576 | The largest webhook body, in bytes. |
+| `CHAPPE_GITHUB_APP_DIR` | none | Directory with `app-id`, `private-key.pem`, `webhook-secret` of the GitHub App. |
+| `CHAPPE_GITHUB_MODE` | `webhook` | `poll`: nothing reaches the service, it asks for the App's deliveries. |
+| `CHAPPE_GITHUB_POLL_EVERY` | 1m | How often it asks in `poll` mode. |
+| `CHAPPE_GITHUB_API_URL` | `https://api.github.com` | The API of GitHub. |
+| `CHAPPE_GITHUB_WEB_URL` | `https://github.com` | The pages of GitHub, for `github-app create`. |
+| `CHAPPE_GITEA_URL` | none | A Gitea to sync with. Needs the next variable, `CHAPPE_HOOKS_URL` and the webhook secret. |
+| `CHAPPE_GITEA_TOKEN_FILE` | none | File with the token of the bot account. |
+| `CHAPPE_FORGES_SYNC_EVERY` | 5m | How often the service runs `forges sync`. |
+| `CHAPPE_FORGES_TIMEOUT` | 20s | How long one call to a forge may take. |
+
+Times are written `30s`, `5m`, `1h` or `1d`. Fixed safety limits in the code, not settings: a `.chappe.yaml` of
+at most 16 KB, 20 pages of 100 in a GitHub list and 40 pages of 50 repositories of a Gitea.
 
 ### PostgreSQL
 

@@ -39,6 +39,10 @@ pub struct AppState {
     pub shutdown: watch::Receiver<bool>,
     /// The secret of the forge webhooks; without it `/hooks/*` answers 404.
     pub webhook_secret: Option<String>,
+    /// The secret of the GitHub App, for `/hooks/github` alone.
+    pub github_secret: Option<String>,
+    /// The largest webhook body (`CHAPPE_HOOKS_MAX_BODY`); zero is the default.
+    max_hook_body: std::sync::atomic::AtomicUsize,
 }
 
 impl AppState {
@@ -48,6 +52,8 @@ impl AppState {
             events: broadcast::channel(64).0,
             shutdown,
             webhook_secret: None,
+            github_secret: None,
+            max_hook_body: Default::default(),
         })
     }
 
@@ -57,11 +63,23 @@ impl AppState {
         shutdown: watch::Receiver<bool>,
         secret: Option<String>,
     ) -> Arc<AppState> {
+        AppState::with_secrets(store, shutdown, secret, None)
+    }
+
+    /// With the secret of a GitHub App next to the general one.
+    pub fn with_secrets(
+        store: Store,
+        shutdown: watch::Receiver<bool>,
+        secret: Option<String>,
+        github: Option<String>,
+    ) -> Arc<AppState> {
         Arc::new(AppState {
             store,
             events: broadcast::channel(64).0,
             shutdown,
             webhook_secret: secret,
+            github_secret: github,
+            max_hook_body: Default::default(),
         })
     }
 
@@ -73,11 +91,34 @@ impl AppState {
 
 pub type Shared = Arc<AppState>;
 
+impl AppState {
+    /// Takes effect with the next router built.
+    pub fn set_max_hook_body(&self, bytes: usize) {
+        let order = std::sync::atomic::Ordering::Relaxed;
+        self.max_hook_body.store(bytes, order);
+    }
+
+    fn max_hook_body(&self) -> usize {
+        match self
+            .max_hook_body
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            0 => hooks::MAX_BODY,
+            bytes => bytes,
+        }
+    }
+}
+
+/// The receiver alone, for the listener that faces the internet.
+pub fn hooks_router(state: Shared) -> Router {
+    hooks::routes(state.max_hook_body()).with_state(state)
+}
+
 pub fn router(state: Shared) -> Router {
     Router::new()
         .merge(pages::routes())
         .merge(api::routes())
-        .merge(hooks::routes())
+        .merge(hooks::routes(state.max_hook_body()))
         .route("/events", get(events))
         .route("/healthz", get(healthz))
         .route(

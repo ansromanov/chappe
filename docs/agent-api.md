@@ -79,6 +79,10 @@ posts counters to `POST /v1/host/usage`.
 
 `GET /v1/policy?project=<name>` lists the effective settings as `{"name", "value", "source"}`.
 
+`GET /v1/repository?repo=OWNER/NAME` answers `{"repo", "joined", "project", "rows": [{"name", "value",
+"source"}], "errors": [{"forge", "repo", "file", "error"}]}`: what is in force for a repository, from its
+[`.chappe.yaml`](repositories.md).
+
 Whoever was given an ask may answer it, a successor of its addressee included.
 
 ## Leases, quiet requests and watched pull requests

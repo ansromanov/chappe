@@ -4,7 +4,7 @@
 //! the webhooks: what a forge does not send is not known.
 
 use super::*;
-use crate::forge::{ForgeEvent, RunOutcome, project_of};
+use crate::forge::{ForgeEvent, RunOutcome};
 use crate::messaging::canonical_pull;
 use crate::storage::PullSeen;
 
@@ -98,7 +98,14 @@ impl Facts<'_> {
         what: Happened,
         pages: &mut Pages,
     ) -> StoreResult<()> {
-        if matches!(branch, "main" | "master" | "HEAD") || what == Happened::Closed {
+        let notify = self.policy.notify(&self.repo);
+        let wanted = match what {
+            Happened::Merged => notify.merged(),
+            Happened::Red => notify.red(),
+            Happened::Conflicting => notify.conflict(),
+            Happened::Closed => false,
+        };
+        if matches!(branch, "main" | "master" | "HEAD") || !wanted {
             return Ok(());
         }
         let since = self.now - AUTHOR_SEEN_SECS;
@@ -157,7 +164,7 @@ pub(crate) fn on_forge_in(
     now: i64,
     policy: &Policy,
 ) -> StoreResult<Vec<String>> {
-    let Some(project) = project_of(event.repo()) else {
+    let Some(project) = policy.project_of(event.repo()) else {
         return Ok(vec![]);
     };
     let f = Facts {

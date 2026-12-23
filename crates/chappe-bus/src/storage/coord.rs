@@ -124,6 +124,25 @@ pub trait CoordStore {
     fn purge_coord(&self, before: i64) -> Result<()>;
     /// The webhooks of the deliveries after `since`, by repository.
     fn webhook_uses(&self, since: i64) -> Result<Vec<WebhookUse>>;
+    /// The repositories with a file, by forge and name.
+    fn repo_files(&self) -> Result<Vec<RepoFileRow>>;
+    fn put_repo_file(&self, row: &RepoFileRow) -> Result<()>;
+    fn drop_repo_file(&self, forge: &str, repo: &str) -> Result<()>;
+}
+
+/// The `.chappe.yaml` of a repository as the service took it from the default branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoFileRow {
+    pub forge: String,
+    /// `owner/name`, in lower case.
+    pub repo: String,
+    /// The name of the file.
+    pub file: String,
+    /// The text of the last version that was accepted; `None` when none was yet.
+    pub good: Option<String>,
+    /// Why the current version is refused.
+    pub error: Option<String>,
+    pub at: i64,
 }
 
 /// The methods of [`CoordStore`]; the contract suite checks each has a test.
@@ -150,4 +169,7 @@ pub(crate) const METHODS: &[&str] = &[
     "forget_told",
     "purge_coord",
     "webhook_uses",
+    "repo_files",
+    "put_repo_file",
+    "drop_repo_file",
 ];

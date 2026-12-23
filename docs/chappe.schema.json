@@ -1,0 +1,41 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ansromanov.github.io/chappe/chappe.schema.json",
+  "title": ".chappe.yaml",
+  "description": "How a repository uses chappe. Every key is optional.",
+  "type": ["object", "null"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "project": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+      "not": { "const": "all" },
+      "description": "Default: the name of the repository."
+    },
+    "events": {
+      "type": "array",
+      "items": { "enum": ["pull_request", "workflow_run", "issues", "issue_comment", "release"] },
+      "description": "Default: all of these; [] is none."
+    },
+    "resources": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,40}$" },
+      "description": "Names that can be leased, added to those of the installation."
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "messages_per_hour": { "type": "integer", "minimum": 1, "maximum": 10000 } }
+    },
+    "notify": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "merged": { "enum": ["author", "none"] },
+        "red": { "enum": ["author", "none"] },
+        "conflict": { "enum": ["author", "none"] }
+      }
+    }
+  }
+}

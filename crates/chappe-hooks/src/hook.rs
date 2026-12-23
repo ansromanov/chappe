@@ -188,6 +188,7 @@ pub(crate) fn placement(env: &Env, worktree: Option<&str>) -> Result<Placement, 
             let map = env.get("CHAPPE_PROJECT_MAP").unwrap_or("");
             let repo = repo_below(root, worktree);
             let choice = crate::project::choose(&dir, repo.as_deref(), map);
+            let choice = crate::project::named_by_file(choice, file_project(worktree));
             derived = choice.project;
             // The area of the directory first (`wifi`), then `dev`, which every session has.
             derived_roles = match (env.get("CHAPPE_ROLES"), choice.area) {
@@ -354,7 +355,7 @@ fn repo_below(root: &str, cwd: &str) -> Option<String> {
 }
 
 /// The address of the `origin` remote of the repository that holds `dir`.
-fn git_remote(dir: &str) -> Option<String> {
+pub(crate) fn git_remote(dir: &str) -> Option<String> {
     git_output(dir, &["config", "--get", "remote.origin.url"])
 }
 
@@ -562,7 +563,13 @@ fn followed_project(env: &Env, dir: &str) -> Option<String> {
     let below = (!explicit).then(|| project_below_root(root, dir)).flatten();
     let repo = below.as_ref().and_then(|_| repo_below(root, dir));
     let map = env.get("CHAPPE_PROJECT_MAP").unwrap_or("");
-    crate::project::followed(explicit, below.as_deref(), repo.as_deref(), map)
+    let followed = crate::project::followed(explicit, below.as_deref(), repo.as_deref(), map);
+    followed.map(|p| file_project(dir).unwrap_or(p))
+}
+
+/// The project the `.chappe.yaml` of the checkout that holds `dir` names.
+fn file_project(dir: &str) -> Option<String> {
+    crate::repo_file::project_in(std::path::Path::new(&git_toplevel(dir)?))
 }
 
 /// The worktree that holds `dir` and its branch; none outside a repository.

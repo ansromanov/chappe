@@ -36,6 +36,7 @@ fn page(machines: Vec<MachineFacts>) -> String {
     let hosts: Vec<HostRow> = machines.iter().map(|f| host_health(f, NOW)).collect();
     let view = HostsView {
         webhooks: Vec::new(),
+        repositories: vec![],
         now: NOW,
         summary: summary(&hosts),
         hosts,
@@ -120,6 +121,7 @@ fn an_expected_machine_that_never_joined_is_a_row_and_an_action() {
     );
     let view = HostsView {
         webhooks: Vec::new(),
+        repositories: vec![],
         now: NOW,
         summary: summary(&hosts),
         hosts,
@@ -177,4 +179,24 @@ fn only_a_detail_that_the_action_tells_is_left_out() {
     let html = page(vec![f]);
     assert!(!html.contains("see above"), "{html}");
     assert!(html.contains("<td>work</td>"), "{html}");
+}
+
+#[test]
+fn a_refused_file_of_a_repository_is_listed_with_its_line_and_reason() {
+    let view = HostsView {
+        webhooks: Vec::new(),
+        repositories: vec![crate::repos::RepoError {
+            forge: "github".into(),
+            repo: "acme/<b>".into(),
+            file: ".chappe.yaml".into(),
+            error: "line 2: unknown field `<i>`".into(),
+        }],
+        now: NOW,
+        summary: summary(&[]),
+        hosts: Vec::new(),
+    };
+    let html = hosts_page(&Nav::from(vec![]), &view);
+    let item = "<li><b>acme/&lt;b&gt;</b> (github): .chappe.yaml: line 2: unknown field `&lt;i&gt;` \
+                → the last good version stays in force; test it with chappe config check</li>";
+    assert!(html.contains(item), "{html}");
 }

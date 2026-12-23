@@ -24,6 +24,7 @@ mod headless;
 mod http;
 mod install_hooks;
 mod project;
+mod repo_file;
 mod report;
 mod stats_cmd;
 mod text;
@@ -446,6 +447,9 @@ fn message(client: &Client, m: Message, env: &Env) -> Result<Reply, String> {
 
 /// Runs one command; returns the exit status.
 pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    if let Some(code) = repo_file::dispatch(args, env, out, err) {
+        return code;
+    }
     if let Some(code) = stats_cmd::dispatch(args, env, out, err) {
         return code;
     }

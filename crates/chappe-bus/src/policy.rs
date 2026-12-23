@@ -6,9 +6,12 @@
 //! registry) stay in code.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use serde_json::Value;
+
+use crate::repos::Repositories;
 
 /// How a value is written: a plain count, or seconds (also `"10m"`, `"48h"`, `"14d"`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +85,9 @@ pub const QUIET_TELL_AFTER: &str = "quiet.tell_after";
 pub const WEBHOOK_WINDOW: &str = "webhooks.window";
 pub const WEBHOOK_UNUSED_AFTER: &str = "webhooks.unused_after";
 
+/// How far a repository's file may loosen a limit of messages.
+pub const REPO_MAX_PER_HOUR: &str = "repositories.max_messages_per_hour";
+
 pub const REVIEW_CACHE_FACTOR: &str = "review.cache_factor";
 pub const REVIEW_CACHE_MIN_CALLS: &str = "review.cache_min_calls";
 pub const REVIEW_ANSWER_PERCENT: &str = "review.answer_percent";
@@ -97,6 +103,7 @@ pub const REVIEW_WAIT_AFTER: &str = "review.wait_after";
 pub const SETTINGS: &[Setting] = &[
     count(MAX_PER_HOUR, 60, 1, 10_000),
     count(MAX_ASKS_PER_HOUR, 20, 1, 10_000),
+    global_count(REPO_MAX_PER_HOUR, 60, 1, 10_000),
     count(MAX_ANNOUNCE_PER_TOPIC, 2, 1, 10_000),
     count(MAX_TEXT_CHARS, 2000, 200, 8000),
     secs(DUPLICATE_WINDOW, 30 * 60, 0, true),
@@ -144,6 +151,8 @@ pub enum Source {
     Env(&'static str),
     File,
     Project(String),
+    /// The `.chappe.yaml` of the repository.
+    Repo(String),
 }
 
 impl Source {
@@ -153,6 +162,7 @@ impl Source {
             Source::Env(name) => format!("env {name}"),
             Source::File => "policy file".into(),
             Source::Project(p) => format!("policy file, projects.{p}"),
+            Source::Repo(r) => format!(".chappe.yaml of {r}"),
         }
     }
 }
@@ -165,6 +175,8 @@ pub struct Policy {
     projects: BTreeMap<String, BTreeMap<&'static str, i64>>,
     /// Per project, the names of its shared resources (`resources` in the file).
     resources: BTreeMap<String, Vec<String>>,
+    /// The files of the repositories ([`Policy::with_repositories`]).
+    repositories: Arc<Repositories>,
 }
 
 impl Policy {
@@ -176,8 +188,21 @@ impl Policy {
         }
     }
 
-    /// The value of `name` for `project`, and where it came from.
+    /// The value of `name` for `project`, and where it came from. A repository's file makes
+    /// a limit tighter freely, and looser only up to the maximum of the service.
     pub fn lookup(&self, project: Option<&str>, name: &str) -> (i64, Source) {
+        let service = self.service_lookup(project, name);
+        if name == MAX_PER_HOUR
+            && let Some(p) = project
+            && let Some((wanted, repo)) = self.repositories.per_hour(p)
+        {
+            let ceiling = self.service_lookup(None, REPO_MAX_PER_HOUR).0;
+            return (wanted.min(ceiling.max(service.0)), Source::Repo(repo));
+        }
+        service
+    }
+
+    fn service_lookup(&self, project: Option<&str>, name: &str) -> (i64, Source) {
         if let Some(p) = project
             && let Some(v) = self.projects.get(p).and_then(|m| m.get(name))
         {
@@ -248,9 +273,41 @@ impl Policy {
         Ok(next)
     }
 
-    /// The shared resources `project` declares.
-    pub fn resources(&self, project: &str) -> &[String] {
-        self.resources.get(project).map_or(&[], Vec::as_slice)
+    /// The shared resources of `project`: those of the service, and those its repositories'
+    /// files add.
+    pub fn resources(&self, project: &str) -> Vec<String> {
+        let mut out = self.resources.get(project).cloned().unwrap_or_default();
+        for name in self.repositories.resources(project) {
+            if !out.contains(&name) {
+                out.push(name);
+            }
+        }
+        out
+    }
+
+    pub fn repositories(&self) -> &Arc<Repositories> {
+        &self.repositories
+    }
+
+    /// The project of a repository (`owner/name`).
+    pub fn project_of(&self, repo: &str) -> Option<String> {
+        self.repositories.project_of(repo)
+    }
+
+    /// Whether this kind of event of the repository is taken.
+    pub fn accepts(&self, repo: &str, event: chappe_repo::Event) -> bool {
+        self.repositories.accepts(repo, event)
+    }
+
+    /// Who is told of the repository's pull requests.
+    pub fn notify(&self, repo: &str) -> chappe_repo::Notify {
+        self.repositories.notify(repo)
+    }
+
+    /// This policy with these files of repositories.
+    pub fn with_repositories(mut self, repositories: Arc<Repositories>) -> Policy {
+        self.repositories = repositories;
+        self
     }
 
     /// Puts the settings without a project into the places that read them without a store.

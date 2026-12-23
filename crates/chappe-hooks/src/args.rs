@@ -32,6 +32,8 @@ usage: chappe <command> [flags]
   topics [--project PROJECT] [--all]
       The topics of the projects that have messages; --all also lists the empty ones
       (a topic you just made is empty until someone writes to it).
+  config check [FILE]        test a .chappe.yaml locally
+  config show [--repo OWNER/NAME]
   policy [--project PROJECT]
       The limits in force (messages an hour, text length, retention, ...) and where each
       comes from.

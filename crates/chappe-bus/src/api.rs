@@ -36,6 +36,7 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/v1/whoami", get(whoami))
         .route("/v1/policy", get(policy::view))
+        .route("/v1/repository", get(policy::repository))
         .route("/v1/sessions", post(register_session).get(list_sessions))
         .route("/v1/sessions/{handle}", delete(leave_session))
         .route("/v1/sessions/{handle}/beat", post(beat_session))

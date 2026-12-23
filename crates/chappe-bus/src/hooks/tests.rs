@@ -56,6 +56,8 @@ async fn send(
     let res = router(state.clone()).oneshot(req).await.unwrap();
     let status = res.status();
     let _ = res.into_body().collect().await;
+    // The receiver answers first and works after: let it work.
+    tokio::task::yield_now().await;
     status
 }
 
@@ -80,6 +82,8 @@ async fn post_to(state: &Shared, path: &str, headers: &[(&str, &str)], body: &[u
     let res = router(state.clone()).oneshot(req).await.unwrap();
     let status = res.status();
     let _ = res.into_body().collect().await;
+    // The receiver answers first and works after: let it work.
+    tokio::task::yield_now().await;
     status
 }
 
@@ -540,4 +544,98 @@ async fn a_signed_issues_event_of_gitea_puts_its_issue_in_the_task_cache() {
             "Login page breaks on narrow screens".to_string()
         )]
     );
+}
+
+#[tokio::test]
+async fn the_receiver_answers_before_it_works() {
+    let s = state(Some(SECRET));
+    let body = lease_body();
+    let req = Request::builder()
+        .method("POST")
+        .uri("/hooks/gitea")
+        .header("x-gitea-signature", sign(SECRET, &body))
+        .header("x-gitea-event", "issue_comment")
+        .header("x-gitea-delivery", "d1")
+        .body(Body::from(body))
+        .unwrap();
+    let res = router(s.clone()).oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(
+        s.store
+            .recent_messages("demo", EVENTS, 10)
+            .unwrap()
+            .is_empty(),
+        "not yet"
+    );
+    tokio::task::yield_now().await;
+    assert_eq!(
+        s.store.recent_messages("demo", EVENTS, 10).unwrap().len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_body_over_a_megabyte_is_refused() {
+    let s = state(Some(SECRET));
+    let body = vec![b' '; 1024 * 1024 + 1];
+    let status = send(&s, Some(&sign(SECRET, &body)), Some("push"), "d1", &body).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn the_largest_body_is_a_setting() {
+    let store = Store::open_in_memory().unwrap();
+    let s = AppState::with_webhook_secret(store, watch::channel(false).1, Some(SECRET.into()));
+    s.set_max_hook_body(10);
+    let body = vec![b' '; 11];
+    let status = send(&s, Some(&sign(SECRET, &body)), Some("push"), "d1", &body).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn github_is_checked_with_the_secret_of_its_app_and_the_other_forges_are_not() {
+    let store = Store::open_in_memory().unwrap();
+    let app = "secret-of-the-app-0123456789";
+    let shutdown = watch::channel(false).1;
+    let s = AppState::with_secrets(store, shutdown, Some(SECRET.into()), Some(app.into()));
+    let body = lease_body();
+    for (delivery, secret, want) in [
+        ("g1", SECRET, StatusCode::UNAUTHORIZED),
+        ("g2", app, StatusCode::OK),
+    ] {
+        let signature = format!("sha256={}", sign(secret, &body));
+        let headers = [
+            ("x-hub-signature-256", signature.as_str()),
+            ("x-github-event", "issue_comment"),
+            ("x-github-delivery", delivery),
+        ];
+        assert_eq!(post_to(&s, "/hooks/github", &headers, &body).await, want);
+    }
+    let gitea = send(
+        &s,
+        Some(&sign(SECRET, &body)),
+        Some("issue_comment"),
+        "d2",
+        &body,
+    )
+    .await;
+    assert_eq!(gitea, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_listener_of_the_hooks_serves_nothing_else() {
+    let s = state(Some(SECRET));
+    for (path, want) in [
+        ("/", StatusCode::NOT_FOUND),
+        ("/v1/whoami", StatusCode::NOT_FOUND),
+        ("/healthz", StatusCode::NOT_FOUND),
+        ("/hooks/github", StatusCode::METHOD_NOT_ALLOWED),
+    ] {
+        let req = Request::builder().uri(path).body(Body::empty()).unwrap();
+        let res = crate::web::hooks_router(s.clone())
+            .oneshot(req)
+            .await
+            .unwrap();
+        assert_eq!(res.status(), want, "{path}");
+    }
 }

@@ -18,8 +18,9 @@ ENV CC_x86_64_unknown_linux_musl=musl-gcc \
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
-# The tests read the templates of the adapters.
+# The tests read the templates of the adapters and the published schema of `.chappe.yaml`.
 COPY adapters adapters
+COPY docs/chappe.schema.json docs/
 
 FROM base AS check
 RUN cargo fmt --check \

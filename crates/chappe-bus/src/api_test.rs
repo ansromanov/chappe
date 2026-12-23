@@ -1920,3 +1920,30 @@ async fn a_session_id_the_tool_cannot_resume_is_refused_with_a_hint() {
         r#"{"roles":["a"],"project":"p","session_id":"0f8fad5b-d9cb-469f-a165-70867728950e"}"#;
     register(&app, TOKEN, body).await;
 }
+
+#[tokio::test]
+async fn the_effective_values_of_a_repository_are_told_to_an_agent() {
+    let (app, state) = app();
+    state
+        .store
+        .put_repo_file(&crate::storage::RepoFileRow {
+            forge: "github".into(),
+            repo: "acme/web".into(),
+            file: ".chappe.yaml".into(),
+            good: Some("project: shop".into()),
+            error: Some("line 3: unknown field".into()),
+            at: 1,
+        })
+        .unwrap();
+    state.store.reload_repositories().unwrap();
+    let get = |token| api("GET", "/v1/repository?repo=Acme/Web", token, None);
+    assert_eq!(call(&app, get(None)).await.0, StatusCode::UNAUTHORIZED);
+    let (status, _, body) = call(&app, get(Some(TOKEN))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(r#""project":"shop""#) && body.contains("line 3: unknown field"),
+        "{body}"
+    );
+    let bad = api("GET", "/v1/repository?repo=nope", Some(TOKEN), None);
+    assert_eq!(call(&app, bad).await.0, StatusCode::BAD_REQUEST);
+}

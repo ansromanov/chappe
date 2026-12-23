@@ -191,6 +191,20 @@ impl ForgeEvent {
         }
     }
 
+    /// The kind of event a repository's file asks for.
+    pub fn event(&self) -> chappe_repo::Event {
+        use chappe_repo::Event;
+        match self {
+            ForgeEvent::Comment(_) => Event::IssueComment,
+            ForgeEvent::Merged(_)
+            | ForgeEvent::Closed(_)
+            | ForgeEvent::Pushed(_)
+            | ForgeEvent::Pull(_) => Event::PullRequest,
+            ForgeEvent::Release(_) => Event::Release,
+            ForgeEvent::Run(_) => Event::WorkflowRun,
+        }
+    }
+
     pub fn repo(&self) -> &str {
         match self {
             ForgeEvent::Comment(e) => &e.repo,
@@ -325,9 +339,13 @@ fn horizon(now: i64) -> ForgeHorizon {
 
 /// The event to act on and its project: none for a delivery seen before, for what the
 /// service does not use, or for a repository that names no project.
-fn to_handle(fresh: bool, event: Option<&ForgeEvent>) -> Option<(&ForgeEvent, String)> {
+fn to_handle<'a>(
+    fresh: bool,
+    event: Option<&'a ForgeEvent>,
+    policy: &Policy,
+) -> Option<(&'a ForgeEvent, String)> {
     let event = event.filter(|_| fresh)?;
-    Some((event, project_of(event.repo())?))
+    Some((event, policy.project_of(event.repo())?))
 }
 
 impl Store {
@@ -353,13 +371,16 @@ impl Store {
         now: i64,
     ) -> Result<Refresh> {
         let policy = self.policy();
+        // What the repository's file does not ask for is not taken (#313).
+        let event = event.filter(|e| policy.accepts(e.repo(), e.event()));
+        let task = task.filter(|t| policy.accepts(t.repo(), t.event()));
         self.atomic(|tx| {
             tx.forget_forge_before(&horizon(now))?;
             let fresh = tx.note_delivery(delivery, now)?;
             if fresh && let Some(task) = task {
                 crate::tasks::keep(&*tx, task, now)?;
             }
-            let Some((event, project)) = to_handle(fresh, event) else {
+            let Some((event, project)) = to_handle(fresh, event, &policy) else {
                 return Ok(vec![]);
             };
             let mut out = Posted::default();

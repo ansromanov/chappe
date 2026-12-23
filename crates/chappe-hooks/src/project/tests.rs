@@ -217,3 +217,57 @@ fn the_project_follows_the_repository_by_the_rules_of_the_root() {
     assert_eq!(followed(false, None, Some("repo"), ""), None);
     assert_eq!(followed(false, Some("group"), None, ""), None);
 }
+
+#[test]
+fn an_origin_address_gives_owner_and_repository() {
+    for (url, want) in [
+        ("git@forge.example:Owner/Repo.git", Some("owner/repo")),
+        (
+            "https://user@forge.example/group/sub/repo",
+            Some("sub/repo"),
+        ),
+        (
+            "ssh://git@forge.example:2222/owner/repo.git/",
+            Some("owner/repo"),
+        ),
+        ("/srv/repo.git", Some("srv/repo")),
+        ("repo.git", None),
+        ("https://forge.example", None),
+    ] {
+        assert_eq!(full_name_from_remote(url).as_deref(), want, "{url}");
+    }
+}
+
+#[test]
+fn the_project_a_file_names_wins_over_the_remote_and_the_map() {
+    let by_remote = choose("web-checkout", Some("web"), "");
+    let named = named_by_file(by_remote, Some("shop".into()));
+    assert_eq!((named.project.as_str(), named.area), ("shop", None));
+    assert!(named.rule.contains(".chappe.yaml"), "{}", named.rule);
+    let mapped = choose("web", Some("web"), "web=all-web");
+    assert_eq!(named_by_file(mapped, None).project, "all-web");
+}
+
+#[test]
+fn a_session_takes_the_project_the_file_of_its_checkout_names() {
+    use crate::Env;
+    let root = temp_root("named");
+    let checkout = root.join("web");
+    if !git_repo(&checkout, Some("git@forge.example:owner/web.git")) {
+        eprintln!("git is not available: skipped");
+        return;
+    }
+    std::fs::write(checkout.join(".chappe.yaml"), "project: shop\n").unwrap();
+    std::fs::create_dir_all(checkout.join("src")).unwrap();
+    let vars = [(
+        "CHAPPE_PROJECTS_ROOT".to_string(),
+        root.display().to_string(),
+    )];
+    let env = Env {
+        vars: vars.into_iter().collect(),
+        cwd: None,
+    };
+    let place = crate::hook::placement(&env, checkout.join("src").to_str()).unwrap();
+    assert_eq!(place.project, "shop", "{}", place.why);
+    std::fs::remove_dir_all(root).unwrap();
+}

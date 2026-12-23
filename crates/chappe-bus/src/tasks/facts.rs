@@ -101,6 +101,18 @@ pub enum TaskChange {
 }
 
 impl TaskChange {
+    /// The kind of event a repository's file asks for.
+    pub fn event(&self) -> chappe_repo::Event {
+        let kind = match self {
+            TaskChange::Seen(f) => f.kind,
+            TaskChange::Gone { kind, .. } => *kind,
+        };
+        match kind {
+            TaskKind::Issue => chappe_repo::Event::Issues,
+            TaskKind::Pull => chappe_repo::Event::PullRequest,
+        }
+    }
+
     pub fn repo(&self) -> &str {
         match self {
             TaskChange::Seen(f) => &f.repo,

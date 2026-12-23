@@ -13,7 +13,7 @@ use crate::forge::project_of;
 use crate::registry::Filter;
 use crate::storage::Tx;
 use crate::store::{Result, Store};
-use board::{ProjectTasks, board};
+use board::{ProjectTasks, board_in};
 use facts::TaskChange;
 
 /// A closed issue or pull request is kept this long after its last event.
@@ -61,7 +61,8 @@ impl Store {
         let tasks = self.task_area().tasks()?;
         let claims = self.claims()?;
         let sessions = self.registry().live_sessions(Filter::default(), now)?;
-        let mut projects = board(&tasks, &claims, &sessions, now);
+        let policy = self.policy();
+        let mut projects = board_in(&tasks, &claims, &sessions, now, &|r| policy.project_of(r));
         if let Some(project) = project {
             projects.retain(|p| p.project == project);
         }

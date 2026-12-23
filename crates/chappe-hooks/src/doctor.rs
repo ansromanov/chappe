@@ -19,6 +19,7 @@ use crate::{Client, Env, Reply, hook};
 mod agent;
 mod antigravity;
 pub(crate) mod config_dirs;
+mod repo_config;
 mod waiter;
 
 /// The commands of the bus that a session or a machine needs; only the first is
@@ -759,6 +760,7 @@ pub fn run(env: &Env, out: &mut dyn Write) -> i32 {
     }
     other_tokens(&mut report, env);
     project(&mut report, env);
+    repo_config::local(&mut report, env);
     report.heading("Service address");
     match env.url() {
         Ok(url) => {
@@ -769,6 +771,7 @@ pub fn run(env: &Env, out: &mut dyn Write) -> i32 {
             if token_ok && let Ok(token) = env.token() {
                 let client = Client::new(&url, token);
                 service(&mut report, env, &client);
+                repo_config::served(&mut report, env, &client);
             }
         }
         Err(e) => report.line(Level::Fail, "service address", &e),

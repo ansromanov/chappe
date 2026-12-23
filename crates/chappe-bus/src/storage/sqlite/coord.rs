@@ -3,7 +3,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::OnConn;
 use crate::storage::coord::{
-    BusLease, CoordStore, LeaseWait, Mode, PullSeen, Quiet, QuietMember, WebhookUse,
+    BusLease, CoordStore, LeaseWait, Mode, PullSeen, Quiet, QuietMember, RepoFileRow, WebhookUse,
 };
 use crate::store::Result;
 
@@ -259,7 +259,47 @@ fn webhook_uses(conn: &Connection, since: i64) -> rusqlite::Result<Vec<WebhookUs
     .collect()
 }
 
+fn repo_files(conn: &Connection) -> rusqlite::Result<Vec<RepoFileRow>> {
+    conn.prepare("SELECT forge, repo, file, good, error, at FROM repo_files ORDER BY forge, repo")?
+        .query_map(params![], |r| {
+            Ok(RepoFileRow {
+                forge: r.get(0)?,
+                repo: r.get(1)?,
+                file: r.get(2)?,
+                good: r.get(3)?,
+                error: r.get(4)?,
+                at: r.get(5)?,
+            })
+        })?
+        .collect()
+}
+
+fn put_repo_file(conn: &Connection, f: &RepoFileRow) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO repo_files (forge, repo, file, good, error, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (forge, repo) DO UPDATE SET file = excluded.file, good = excluded.good, error = excluded.error, at = excluded.at",
+        params![f.forge, f.repo, f.file, f.good, f.error, f.at],
+    )?;
+    Ok(())
+}
+
+fn drop_repo_file(conn: &Connection, forge: &str, repo: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM repo_files WHERE forge = ?1 AND repo = ?2",
+        params![forge, repo],
+    )?;
+    Ok(())
+}
+
 impl<T: OnConn> CoordStore for T {
+    fn repo_files(&self) -> Result<Vec<RepoFileRow>> {
+        self.on(repo_files)
+    }
+    fn put_repo_file(&self, row: &RepoFileRow) -> Result<()> {
+        self.on(|c| put_repo_file(c, row))
+    }
+    fn drop_repo_file(&self, forge: &str, repo: &str) -> Result<()> {
+        self.on(|c| drop_repo_file(c, forge, repo))
+    }
     fn bus_leases(&self) -> Result<Vec<BusLease>> {
         self.on(bus_leases)
     }

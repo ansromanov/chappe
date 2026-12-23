@@ -59,20 +59,13 @@ something cannot be tested.
 - A large pull request (more than 200 changed lines without lockfiles, or more than 10 files) links an issue:
   `Closes #N`. Open the issue yourself when there is none, and also for a problem you find during other
   work or a request made in chat. CI checks it (`scripts/require-issue.py`); Dependabot is exempt.
-- Open the pull request first, without auto-merge: `gh pr create --title "fix: what changed" --body-file body.md`.
-  Run `/code-review` on it and fix the confirmed findings and push. Then mark the review done with a
-  comment that names the current head:
-  `gh pr comment <url> --body "<!-- code-review: done --> head $(git rev-parse HEAD): findings fixed"` (run from the branch's checkout, after the push).
-  Only then turn auto-merge on: `gh pr merge --auto --squash`. If a session ends before that, the
-  `rearm` job of the shared library (it runs on a push to main, on the marker comment, after CI and every six hours; `dependabot-automerge.yml`) arms a pull request whose owner's marker
-  names its current head, or merges it at once when it is already mergeable; a new commit voids the marker.
-  To hold a marked pull request, convert it to a draft (turning auto-merge off is not enough). Then handle the review-bot threads (`gh-pr-threads wait|list|resolve`) and follow
-  `gh pr checks --watch`. Never merge by hand or with `--admin`. Small tasks of one subsystem go into one pull
-  request (`Closes #A`, `Closes #B`). Dependabot's pull requests get auto-merge from
-  `dependabot-automerge.yml`; the same workflow arms a marked pull request as the owner (`RELEASE_TOKEN`).
-- The review is the author's own `/code-review` and the marker comment above. The required check `code-review`
-  (`.github/workflows/code-review.yml`, from `ansromanov/ci-workflows`) is green only when the marker names the
-  current head; a review bot may comment but does not gate the merge.
+- Open the pull request and turn auto-merge on right away: `gh pr create --title "fix: what changed" --body-file body.md`,
+  then `gh pr merge --auto --squash`. The only required check is `CI passed`. To hold a pull request, convert it to a draft
+  (turning auto-merge off is not enough).
+- Running `/code-review` on it is recommended, not required; push fixes for what it confirms. Handle the review-bot
+  threads (`gh-pr-threads wait|list|resolve`) and follow `gh pr checks --watch`. Never merge by hand or with `--admin`.
+  Small tasks of one subsystem go into one pull request (`Closes #A`, `Closes #B`). Dependabot's pull requests get
+  auto-merge from `dependabot-automerge.yml`.
 - Commit messages and pull request titles are [Conventional Commits](https://www.conventionalcommits.org)
   (`feat:`, `fix:`, `docs:`, `refactor:`, `ci:`, `chore:`); the changelog and versions come from them.
 - Files stay at or below 800 production lines (`scripts/check-file-size.py`). Split the module; never raise

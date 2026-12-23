@@ -3,7 +3,7 @@ use postgres::{Client, Row};
 
 use super::{OnClient, on_both};
 use crate::storage::coord::{
-    BusLease, CoordStore, LeaseWait, Mode, PullSeen, Quiet, QuietMember, WebhookUse,
+    BusLease, CoordStore, LeaseWait, Mode, PullSeen, Quiet, QuietMember, RepoFileRow, WebhookUse,
 };
 use crate::store::Result;
 
@@ -254,6 +254,39 @@ fn purge_coord(c: &mut Client, before: i64) -> Result<()> {
     Ok(())
 }
 
+fn repo_files(c: &mut Client) -> Result<Vec<RepoFileRow>> {
+    Ok(c.query(
+        "SELECT forge, repo, file, good, error, at FROM repo_files ORDER BY forge, repo",
+        &[],
+    )?
+    .iter()
+    .map(|r| RepoFileRow {
+        forge: r.get(0),
+        repo: r.get(1),
+        file: r.get(2),
+        good: r.get(3),
+        error: r.get(4),
+        at: r.get(5),
+    })
+    .collect())
+}
+
+fn put_repo_file(c: &mut Client, f: &RepoFileRow) -> Result<()> {
+    c.execute(
+        "INSERT INTO repo_files (forge, repo, file, good, error, at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (forge, repo) DO UPDATE SET file = excluded.file, good = excluded.good, error = excluded.error, at = excluded.at",
+        &[&f.forge, &f.repo, &f.file, &f.good, &f.error, &f.at],
+    )?;
+    Ok(())
+}
+
+fn drop_repo_file(c: &mut Client, forge: &str, repo: &str) -> Result<()> {
+    c.execute(
+        "DELETE FROM repo_files WHERE forge = $1 AND repo = $2",
+        &[&forge, &repo],
+    )?;
+    Ok(())
+}
+
 fn webhook_uses(c: &mut Client, since: i64) -> Result<Vec<WebhookUse>> {
     c.query(
         "SELECT forge, repo, CAST(SUM(CASE WHEN outcome = 'accepted' THEN 1 ELSE 0 END) AS BIGINT), CAST(SUM(CASE WHEN outcome = 'ignored' THEN 1 ELSE 0 END) AS BIGINT) FROM webhook_log WHERE at > $1 GROUP BY forge, repo ORDER BY forge, repo",
@@ -348,6 +381,17 @@ on_both! {
         }
         fn webhook_uses(&self, since: i64) -> Result<Vec<WebhookUse>> {
             self.on(move |c| webhook_uses(c, since))
+        }
+        fn repo_files(&self) -> Result<Vec<RepoFileRow>> {
+            self.on(repo_files)
+        }
+        fn put_repo_file(&self, row: &RepoFileRow) -> Result<()> {
+            let row = row.clone();
+            self.on(move |c| put_repo_file(c, &row))
+        }
+        fn drop_repo_file(&self, forge: &str, repo: &str) -> Result<()> {
+            let (forge, repo) = (forge.to_owned(), repo.to_owned());
+            self.on(move |c| drop_repo_file(c, &forge, &repo))
         }
     }
 }

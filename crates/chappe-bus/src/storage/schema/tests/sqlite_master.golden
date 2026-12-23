@@ -103,6 +103,9 @@ index sqlite_autoindex_pull_seen_1 pull_seen
 index sqlite_autoindex_quiet_members_1 quiet_members
 
 
+index sqlite_autoindex_repo_files_1 repo_files
+
+
 index sqlite_autoindex_sessions_1 sessions
 
 
@@ -417,6 +420,13 @@ CREATE TABLE rejections (
         project TEXT NOT NULL,
         kind TEXT NOT NULL,
         reason TEXT NOT NULL
+    ) STRICT
+
+table repo_files repo_files
+CREATE TABLE repo_files (
+        forge TEXT NOT NULL, repo TEXT NOT NULL, file TEXT NOT NULL,
+        good TEXT, error TEXT, at INTEGER NOT NULL,
+        PRIMARY KEY (forge, repo)
     ) STRICT
 
 table sessions sessions

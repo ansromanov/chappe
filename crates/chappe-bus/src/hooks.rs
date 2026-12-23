@@ -12,15 +12,16 @@ use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
+use serde_json::Value;
 
-use crate::forge::{Forge, forges};
+use crate::forge::{Delivery, Forge, forges};
 use crate::store::now;
 use crate::web::Shared;
 
 /// Webhook bodies are bigger than a form post: a pull request is tens of kilobytes.
-const MAX_BODY: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_BODY: usize = 1024 * 1024;
 
-pub fn routes() -> Router<Shared> {
+pub fn routes(max_body: usize) -> Router<Shared> {
     let mut router = Router::new();
     for forge in forges() {
         router = router.route(
@@ -30,7 +31,7 @@ pub fn routes() -> Router<Shared> {
                     receive(forge, state, headers, body)
                 },
             )
-            .layer(DefaultBodyLimit::max(MAX_BODY)),
+            .layer(DefaultBodyLimit::max(max_body)),
         );
     }
     router
@@ -42,44 +43,56 @@ async fn receive(
     headers: HeaderMap,
     body: Bytes,
 ) -> StatusCode {
-    let Some(secret) = state.webhook_secret.as_deref() else {
+    let secret = match forge.name() {
+        "github" => state.github_secret.as_ref(),
+        _ => None,
+    };
+    let Some(secret) = secret.or(state.webhook_secret.as_ref()) else {
         return StatusCode::NOT_FOUND;
     };
-    // The repository is kept for the owner's page only, never as a metric label.
-    let count = |event: &str, repo: &str, outcome: &str| {
-        state.store.metrics().inc(
-            "chappe_webhooks_total",
-            &[
-                ("forge", forge.name()),
-                ("event", event),
-                ("outcome", outcome),
-            ],
-        );
-        // Before the signature is checked anyone can send this: it is a counter, not a row.
-        if outcome != "bad_signature"
-            && let Err(e) = state
-                .store
-                .log_webhook(forge.name(), repo, event, outcome, now())
-        {
-            eprintln!("chappe-bus: webhook log: {e}");
-        }
-    };
     if !forge.verify(secret, &headers, &body) {
-        count("unknown", "?", "bad_signature");
+        count(&state, forge, "unknown", "?", "bad_signature");
         return StatusCode::UNAUTHORIZED;
     }
     let Some(delivery) = forge.delivery(&headers) else {
-        count("unknown", "?", "bad_request");
+        count(&state, forge, "unknown", "?", "bad_request");
         return StatusCode::BAD_REQUEST;
     };
-    let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&body) else {
-        count("unknown", "?", "bad_request");
+    let Ok(payload) = serde_json::from_slice::<Value>(&body) else {
+        count(&state, forge, "unknown", "?", "bad_request");
         return StatusCode::BAD_REQUEST;
     };
-    let event = forge.parse(&delivery.event, &payload);
-    // The facts of an issue or a pull request for the task board (ADR 0002): read only here,
-    // after the signature was checked.
-    let task = forge.task(&delivery.event, &payload);
+    // Answered before the work: a forge does not wait, and does not send again on its own.
+    tokio::spawn(async move { take(&state, forge, &delivery, &payload) });
+    StatusCode::OK
+}
+
+/// Counts a delivery. The repository is kept for the owner's page only, never as a metric
+/// label.
+fn count(state: &Shared, forge: &dyn Forge, event: &str, repo: &str, outcome: &str) {
+    state.store.metrics().inc(
+        "chappe_webhooks_total",
+        &[
+            ("forge", forge.name()),
+            ("event", event),
+            ("outcome", outcome),
+        ],
+    );
+    // Before the signature is checked anyone can send this: it is a counter, not a row.
+    if outcome != "bad_signature"
+        && let Err(e) = state
+            .store
+            .log_webhook(forge.name(), repo, event, outcome, now())
+    {
+        eprintln!("chappe-bus: webhook log: {e}");
+    }
+}
+
+/// Works through a delivery that proved itself: a webhook, or one asked for from the forge.
+pub(crate) fn take(state: &Shared, forge: &dyn Forge, delivery: &Delivery, payload: &Value) {
+    let event = forge.parse(&delivery.event, payload);
+    // The facts of an issue or a pull request for the task board (ADR 0002).
+    let task = forge.task(&delivery.event, payload);
     // The kind of event we read, never the forge's own name for it: that is not ours to bound.
     let kind = match (&event, &task) {
         (Some(e), _) => e.kind(),
@@ -97,15 +110,11 @@ async fn receive(
         .forge_delivery(&delivery.id, event.as_ref(), task.as_ref(), now())
     {
         Ok(refresh) => {
-            count(
-                kind,
-                repo,
-                if event.is_some() || task.is_some() {
-                    "accepted"
-                } else {
-                    "ignored"
-                },
-            );
+            let outcome = match event.is_some() || task.is_some() {
+                true => "accepted",
+                false => "ignored",
+            };
+            count(state, forge, kind, repo, outcome);
             // What came, never what it says.
             let posted = refresh.iter().filter(|p| p.starts_with("msg:")).count();
             eprintln!(
@@ -116,16 +125,14 @@ async fn receive(
             for page in refresh {
                 state.notify(page);
             }
-            StatusCode::OK
         }
         Err(e) => {
-            count(kind, repo, "error");
+            count(state, forge, kind, repo, "error");
             eprintln!(
                 "chappe-bus: webhook {} {}: {e}",
                 forge.name(),
                 delivery.event
             );
-            StatusCode::INTERNAL_SERVER_ERROR
         }
     }
 }
