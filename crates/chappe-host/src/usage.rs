@@ -156,6 +156,44 @@ impl State {
         self.changed |= self.unknown.insert(found);
     }
 
+    /// The changed rows as the service keys them: per tool, session, subagent, model and
+    /// hour. A session that changed its directory or account within an hour has several rows
+    /// here; they are sent as their sum, under the project and account of the largest one that
+    /// is in a repository.
+    fn whole_rows(&self) -> Vec<(&str, Counts)> {
+        // `account|tool|project|session|subagent|model|hour` without account and project.
+        let service = |key: &str| -> String {
+            let parts: Vec<&str> = key.split('|').collect();
+            let kept = parts.iter().enumerate().filter(|(i, _)| *i != 0 && *i != 2);
+            kept.map(|(_, p)| *p).collect::<Vec<_>>().join("|")
+        };
+        let changed: BTreeSet<String> = self.dirty.iter().map(|k| service(k)).collect();
+        let size = |key: &str, c: &Counts| {
+            let in_repository = key.split('|').nth(2).is_some_and(|p| !p.is_empty());
+            (
+                in_repository,
+                c[INPUT] + c[CACHE_READ] + c[CACHE_WRITE] + c[OUTPUT],
+            )
+        };
+        let mut sums: BTreeMap<String, (&str, (bool, i64), Counts)> = BTreeMap::new();
+        for (key, counts) in &self.rows {
+            let group = service(key);
+            if !changed.contains(&group) {
+                continue;
+            }
+            let sum = sums
+                .entry(group)
+                .or_insert((key, size(key, counts), [0; 6]));
+            if size(key, counts) > sum.1 {
+                (sum.0, sum.1) = (key, size(key, counts));
+            }
+            for (have, new) in sum.2.iter_mut().zip(counts) {
+                *have += new;
+            }
+        }
+        sums.into_values().map(|(key, _, c)| (key, c)).collect()
+    }
+
     fn prune(&mut self, now: i64) {
         let from = (now - KEEP_SECS).div_euclid(DAY) * DAY;
         self.rows.retain(|key, _| hour_of(key) >= from);
@@ -317,19 +355,18 @@ impl Collector {
             digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
         };
         let rows: Vec<Value> = state
-            .dirty
-            .iter()
-            .filter_map(|key| {
-                let c = state.rows.get(key)?;
+            .whole_rows()
+            .into_iter()
+            .map(|(key, c)| {
                 let mut part = key.split('|');
                 let mut next = || part.next().unwrap_or_default();
-                Some(json!({
+                json!({
                     "account": hash(next()), "tool": next(), "project": next(),
                     "session": next(), "subagent": next(), "model": next(),
                     "at": hour_of(key),
                     "input": c[INPUT], "cache_read": c[CACHE_READ], "cache_write": c[CACHE_WRITE],
                     "output": c[OUTPUT], "calls": c[CALLS], "direct": c[DIRECT],
-                }))
+                })
             })
             .collect();
         let accounts: Vec<Value> = state

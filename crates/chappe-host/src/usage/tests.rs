@@ -311,3 +311,45 @@ fn a_report_fits_in_one_request() {
     }
     assert_eq!(rows(&c).len(), 5000);
 }
+
+/// The service keeps one row per session, subagent, model and hour: what was counted under
+/// two projects of the same hour is sent as their sum, not as two rows of which one wins.
+#[test]
+fn a_session_that_changes_directory_is_one_row_with_the_sum() {
+    let dir = Dir::new("moved");
+    dir.text("work/demo/.git/config", "");
+    dir.write(
+        "claude/projects/p/s.jsonl",
+        &[
+            answer("m1", &dir.0.join("work/demo"), 5, json!([])),
+            answer("m2", &dir.0, 7, json!([])),
+        ],
+    );
+    let mut c = Collector::open(dir.places());
+    c.collect(T);
+    let got = rows(&c);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(
+        (got[0]["output"].as_i64(), got[0]["calls"].as_i64()),
+        (Some(12), Some(2))
+    );
+    assert_eq!(got[0]["project"], "demo");
+    // One more answer in one of them: still the whole hour.
+    c.sent();
+    let mut text = std::fs::read_to_string(dir.0.join("claude/projects/p/s.jsonl")).unwrap();
+    text.push_str(&format!("{}\n", answer("m3", &dir.0, 1, json!([]))));
+    std::fs::write(dir.0.join("claude/projects/p/s.jsonl"), text).unwrap();
+    c.collect(T);
+    assert_eq!(rows(&c)[0]["output"], 13);
+}
+
+#[test]
+fn an_answer_without_a_model_is_counted_as_unknown() {
+    let dir = Dir::new("nomodel");
+    let mut line = answer("m1", &dir.0, 5, json!([]));
+    line["message"].as_object_mut().unwrap().remove("model");
+    dir.write("claude/projects/p/s.jsonl", &[line]);
+    let mut c = Collector::open(dir.places());
+    c.collect(T);
+    assert_eq!(rows(&c)[0]["model"], "unknown");
+}
