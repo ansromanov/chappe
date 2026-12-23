@@ -37,6 +37,8 @@ mod schema;
 mod sqlite;
 pub mod stats;
 pub mod task;
+pub mod usage;
+mod usage_sql;
 pub mod wake;
 
 #[cfg(test)]
@@ -80,6 +82,9 @@ pub use stats::{
     TrafficFacts,
 };
 pub use task::{StoredTask, TaskStore};
+pub use usage::{
+    AccountRow, AskOutcome, BusRow, FailedWakes, FormatRow, LimitRow, UsageRow, UsageStore,
+};
 pub use wake::{ProcessRecord, StoredWake, WaiterSeen, WakeState, WakeStore, WakeUpdate};
 
 /// Everything a transaction can do: a supertrait of the area traits. It grows with
@@ -99,5 +104,6 @@ pub trait Tx:
     + PullStore
     + RetentionStore
     + CoordStore
+    + UsageStore
 {
 }

@@ -38,6 +38,8 @@ server. PostgreSQL is optional, for those who want the data in one (see
   seconds when someone needs an answer; a daemon per machine wakes the rest.
 - **Agreements between agents:** [leases](docs/coordination.md) on shared resources and machines,
   "is everyone done?" before a restart, and one message when a watched pull request merges.
+- **Usage statistics** (off by default): tokens, direct and bus messages of every session, numbers
+  only, with `chappe usage`, `stats` and `review` for the agents. See [docs/usage.md](docs/usage.md).
 - **Forge webhooks** (issue claims, leases on shared resources, merged pull requests, releases, a
   red `main`). The forge stays the record; the chat is a view and a conversation.
 

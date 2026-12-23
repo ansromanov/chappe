@@ -33,6 +33,10 @@ pub struct Config {
     /// session without a signal behind "Show inactive" (`CHAPPE_QUIET_DAYS`), in seconds.
     /// Unset, zero or not a whole number: seven days.
     pub quiet_after_secs: i64,
+    /// `CHAPPE_USAGE=on`: the host daemons report usage statistics. Off by default.
+    pub usage: bool,
+    /// `CHAPPE_USAGE_FILE`: prices and account labels (JSON), read when they are needed.
+    pub usage_file: Option<PathBuf>,
     /// Machines the operator expects (`CHAPPE_EXPECTED_MACHINES=host-a,host-b`): one with no
     /// token and no signal is listed on the Hosts page as never joined. Empty: none.
     pub expected_machines: Vec<String>,
@@ -80,6 +84,14 @@ impl Config {
                 ),
             },
             quiet_after_secs: quiet_after_secs(get("CHAPPE_QUIET_DAYS").as_deref()),
+            usage: match get("CHAPPE_USAGE").as_deref().map(str::trim) {
+                None | Some("" | "off") => false,
+                Some("on") => true,
+                Some(v) => return Err(format!("CHAPPE_USAGE {v:?}: on or off")),
+            },
+            usage_file: get("CHAPPE_USAGE_FILE")
+                .filter(|v| !v.trim().is_empty())
+                .map(PathBuf::from),
             expected_machines: parse_machines(
                 &get("CHAPPE_EXPECTED_MACHINES").unwrap_or_default(),
             )?,

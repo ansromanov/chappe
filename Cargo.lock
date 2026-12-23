@@ -261,6 +261,7 @@ dependencies = [
  "chappe-bus",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "ureq",
 ]

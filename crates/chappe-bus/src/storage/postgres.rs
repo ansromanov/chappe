@@ -38,6 +38,7 @@ mod registry;
 mod retention;
 mod stats;
 mod task;
+mod usage;
 mod wake;
 
 /// The key of the session-level advisory lock that keeps a second bus off the database

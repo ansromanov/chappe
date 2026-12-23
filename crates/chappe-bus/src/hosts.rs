@@ -82,6 +82,12 @@ impl Store {
                 f.report = Some((r.reported_at, report));
             }
         }
+        let since = now - crate::usage::facade::FORMAT_SECS;
+        for u in self.atomic(|tx| tx.formats_since(since))? {
+            if let Some(f) = machines.get_mut(&u.machine) {
+                f.formats.push((u.tool, u.version));
+            }
+        }
         for (machine, version) in self.client_versions() {
             if let Some(f) = machines.get_mut(&machine) {
                 f.client_version = Some(version);

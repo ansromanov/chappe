@@ -23,6 +23,7 @@ pub(crate) mod registry;
 mod retention;
 mod stats;
 mod task;
+mod usage;
 mod wake;
 
 pub struct Sqlite {

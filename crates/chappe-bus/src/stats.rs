@@ -12,21 +12,21 @@ const DAY: i64 = 86_400;
 /// How long the two logs are kept.
 pub(crate) const KEEP_LOGS_SECS: i64 = 30 * DAY;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct MessageCount {
     pub project: String,
     pub kind: String,
     pub count: i64,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Latency {
     pub count: i64,
     pub median: Option<i64>,
     pub p95: Option<i64>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct TopicCount {
     pub project: String,
     pub topic: String,
@@ -34,7 +34,7 @@ pub struct TopicCount {
 }
 
 /// What happened in one window: the last day, or the last seven.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize)]
 pub struct Period {
     pub messages: Vec<MessageCount>,
     pub deliveries: Latency,
@@ -48,7 +48,7 @@ pub struct Period {
     pub topics: Vec<TopicCount>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct WebhookHealth {
     pub repo: String,
     pub forge: String,
@@ -57,7 +57,7 @@ pub struct WebhookHealth {
     pub failed: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct WakeCount {
     pub machine: String,
     pub outcome: String,
@@ -132,6 +132,18 @@ fn shape(today: PeriodFacts, week: PeriodFacts, traffic: TrafficFacts) -> Stats 
 }
 
 impl Store {
+    /// The messages of the window from `since`, and the webhooks and wakes in it.
+    pub(crate) fn activity_since(
+        &self,
+        since: i64,
+        now: i64,
+    ) -> Result<(Period, Vec<WebhookHealth>, Vec<WakeCount>)> {
+        let (facts, traffic) =
+            self.atomic(|tx| Ok((tx.period_facts(since, now)?, tx.traffic_since(since)?)))?;
+        let shaped = shape(facts, PeriodFacts::default(), traffic);
+        Ok((shaped.today, shaped.webhooks, shaped.wakes))
+    }
+
     pub fn stats(&self, now: i64) -> Result<Stats> {
         let (today, week, traffic) = self.atomic(|tx| {
             Ok((

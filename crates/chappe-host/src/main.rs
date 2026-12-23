@@ -4,11 +4,32 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chappe_host::claude::ClaudeAdapter;
 use chappe_host::codex::CodexAdapter;
 use chappe_host::setup::RealProbe;
+use chappe_host::usage::{Collector, Places};
 use chappe_host::{Adapter, Config, Host};
+
+/// Every five minutes; a failure is logged when it is another one than the last time.
+fn report_usage(host: &Host, mut collector: Collector) {
+    let mut last = String::new();
+    loop {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let problem = host
+            .report_usage(&mut collector, now)
+            .err()
+            .unwrap_or_default();
+        if !problem.is_empty() && problem != last {
+            eprintln!("chappe-host: usage: {problem}");
+        }
+        last = problem;
+        std::thread::sleep(Duration::from_secs(300));
+    }
+}
 
 fn main() -> ExitCode {
     let config = match Config::from_env() {
@@ -38,6 +59,15 @@ fn main() -> ExitCode {
     );
     // The service manager stops the process with a signal; a wake in progress is
     // leased on the service for ten minutes and then taken again.
+    let usage_off = std::env::var("CHAPPE_HOST_USAGE").is_ok_and(|v| v == "off");
+    let places = Places::from_lookup(|k| std::env::var(k).ok()).filter(|_| !usage_off);
+    if let Some(places) = places {
+        let (url, token) = (config.url.clone(), config.token.clone());
+        std::thread::spawn(move || {
+            let host = Host::new(&url, token, Vec::new());
+            report_usage(&host, Collector::open(places))
+        });
+    }
     let inputs = config.setup_inputs();
     let setup: chappe_host::SetupReport =
         Arc::new(move || chappe_host::setup::report(&inputs, &RealProbe));

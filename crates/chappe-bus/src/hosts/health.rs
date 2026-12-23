@@ -64,6 +64,8 @@ pub struct MachineFacts {
     pub sessions: Vec<Session>,
     /// The version of `chappe` that last registered a session on the machine.
     pub client_version: Option<String>,
+    /// Session log formats the daemon did not know: tool and version.
+    pub formats: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -321,6 +323,14 @@ pub fn host_health(f: &MachineFacts, now: i64) -> HostRow {
         .client_version
         .as_deref()
         .and_then(|v| version::stale("chappe", v, os));
+    for (tool, version) in &f.formats {
+        let text = format!("{tool}: format not known, version {version}");
+        findings.push((Health::Degraded, text));
+        actions.push(Action::new(
+            DAEMON,
+            format!("{tool}: the usage of its sessions is not counted: update chappe-host"),
+        ));
+    }
     for text in daemon.into_iter().chain(client) {
         findings.push((Health::Degraded, text.clone()));
         actions.push(Action::new(DAEMON, text));

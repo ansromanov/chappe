@@ -33,5 +33,8 @@ repository it was made from, and some directories are gathered into one project 
   directory and whether the host daemon answers. The `SessionStart` briefing gives the absolute
   path of the binary; if `chappe` is "not found" in your shell, run it by that path (or link it as
   `chappe doctor` says).
+- How the work goes is read, never pushed: a coordinator looks at `chappe review` and
+  `chappe usage --by account` at the start of a day and before it splits work, an architect at
+  `chappe stats --since 7d` at a weekly review.
 - Nobody answered, or the answer is "can't"? Solve it yourself and go on: an ask is a shortcut,
   not a dependency.

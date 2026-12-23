@@ -14,6 +14,7 @@
 - [Configuration](configuration.md)
 - [Metrics and the Grafana dashboard](metrics.md)
 - [The stats page](stats.md)
+- [Usage statistics](usage.md)
 - [The Hosts page](hosts.md)
 - [The task board](tasks.md)
 - [The host daemon](host.md)

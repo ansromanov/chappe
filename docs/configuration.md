@@ -19,6 +19,8 @@ without `CHAPPE_URL` does nothing.
 | `CHAPPE_QUIET_DAYS` | `7` | Days without a message after which the owner's page folds a project into "Quiet projects" (a project with a live session or anything unread stays expanded), and after which a session without a signal is folded behind "Show inactive". Zero or a value that is not a positive whole number means the default. |
 | `CHAPPE_EPHEMERAL_TTL` | `30m` | How long an ephemeral session (a headless run: `claude -p`, `codex exec`, a CI job) stays after its last signal before it is shown as gone and no longer picked for role or project messages: `30m`, `2h`. Anything else stops the service at start. See [Headless runs](hooks.md#headless-runs). |
 | `CHAPPE_WAKES_PER_HOUR` | `2` | How many times an hour one idle session is woken for asks and notices. An answer is always woken, and the budget does not hold it back. A whole number of at least 1; anything else stops the service at start. See [Waking](waking.md). |
+| `CHAPPE_USAGE` | `off` | `on`: the host daemons report [usage statistics](usage.md), numbers only. |
+| `CHAPPE_USAGE_FILE` | none | A JSON file with prices and account labels for the [usage statistics](usage.md#money), read when it is needed. |
 | `CHAPPE_POLICY_FILE` | none | A JSON file with the coordination policy, re-read when it changes. See [Policy](#policy). |
 | `CHAPPE_RETENTION` | `14d` | How long messages are kept: `48h`, `7d`, or `0` to keep them all. Older ones are deleted (with their deliveries, thread rows and approvals) every ten minutes; an ask still waiting for an answer, and an approval waiting for a decision, stay until their time is up. What `/stats` and `/metrics` count of them stays counted. Anything else stops the service at start. See [Message retention](deployment.md#message-retention). |
 
@@ -69,6 +71,17 @@ Times are seconds, or a string ending in `s`, `m`, `h` or `d`.
 | `webhooks.unused_after` | 20 | no |
 
 The top-level key `resources` names the [shared resources](coordination.md#leases) of each project.
+| `review.cache_factor` | 3 | no |
+| `review.cache_min_calls` | 20 | no |
+| `review.answer_percent` | 70 | no |
+| `review.min_asks` | 3 | no |
+| `review.wake_failures` | 3 | no |
+| `review.day_share_percent` | 40 | no |
+| `review.week_full_percent` | 95 | no |
+| `review.week_half_percent` | 50 | no |
+| `review.week_low_percent` | 20 | no |
+| `review.dear_factor` | 2 | no |
+| `review.wait_after` | 30m | no |
 
 A project's value of a `messaging.*` setting is that of the sender's project; `wakes.per_hour`
 that of the woken session's. In Kubernetes set `config.policy` of the chart.
