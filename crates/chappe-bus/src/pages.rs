@@ -449,10 +449,13 @@ fn tasks_html(state: &Shared, project: Option<&str>) -> Response {
     let receiving = state.webhook_secret.is_some();
     match (
         state.store.task_board(now(), receiving, project),
+        state.store.stats(now()),
         state.store.nav(),
     ) {
-        (Ok(view), Ok(nav)) => Html(html::tasks_page(&nav, &view, project)).into_response(),
-        (Err(e), _) | (_, Err(e)) => server_error(e),
+        (Ok(view), Ok(stats), Ok(nav)) => {
+            Html(html::tasks_page(&nav, &view, project, &stats.webhooks)).into_response()
+        }
+        (Err(e), ..) | (_, Err(e), _) | (.., Err(e)) => server_error(e),
     }
 }
 

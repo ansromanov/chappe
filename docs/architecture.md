@@ -94,7 +94,7 @@ The owner can write free text to one session from its page (`/s/<handle>`, linke
 column). Only that session gets it, at its next checkpoint, and an idle one is woken by its machine's
 host daemon under the wake rules of an ask. The page is the session's card: its tool, machine,
 project, branch, pull request and issue (a link to the forge when `CHAPPE_FORGE_URL` is set),
-worktree, state, last signal, what it is doing, when it started, and its recent messages (what it
+worktree, state, last signal, what it is doing (the tool and the repository only, never a command or a path), when it started, and its recent messages (what it
 wrote in any topic and what the owner wrote to it), then what became of the wake. The service records
 no parent of a subagent, so the card has no such row.
 

@@ -142,6 +142,17 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--lin
 th { color: var(--muted); font-weight: 600; background: var(--panel); }
 tr.idle td { color: var(--muted); }
 tr.active td:nth-child(6) { color: #2eb67d; font-weight: 600; }
+/* The tables of the board have the same columns in every project. */
+.project:not(.leases) table { table-layout: fixed; }
+th, td { overflow-wrap: anywhere; }
+/* On a phone a row is a block, one cell a line, so nothing is cut off. */
+@media (max-width: 700px) {
+  table, tbody, tr, td { display: block; }
+  thead { display: none; }
+  tr { border-bottom: 2px solid var(--line); padding: 4px 0; }
+  td { border: 0; padding: 2px 10px; }
+  td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-weight: 600; }
+}
 #scrim { display: none; }
 
 /* ---- narrow screens: the sidebar and the people panel slide in ---- */
@@ -193,5 +204,6 @@ section.host { margin-bottom: 24px; } ul.reasons { margin: 2px 0 8px; padding-le
 /* Hosts page: the summary, the actions to take and the quiet notes. */
 section.summary { margin-bottom: 20px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 section.summary p { margin: 0 0 4px; font-weight: 600; }
-ul.actions { margin: 2px 0 8px; padding-left: 20px; color: #d9822b; }
+/* Not the row of buttons of a topbar, which has the same class name. */
+ul.actions { display: block; margin: 2px 0 8px; padding-left: 20px; color: #d9822b; overflow-wrap: anywhere; }
 ul.notes { margin: 2px 0 8px; padding-left: 20px; color: var(--muted); font-size: .9rem; }

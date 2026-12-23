@@ -556,7 +556,7 @@ pub fn board_fragment_with(
                 out,
                 r#"<tr class="{class}"><td>{who}</td><td>{roles}</td><td>{agent}</td><td>{issue}</td><td>{branch}</td><td>{state}</td><td>{ago}</td><td>{doing}</td></tr>"#,
                 class = state.as_str(),
-                who = session_html(s, now),
+                who = named_html(s, now),
                 roles = escape(&s.roles.join(", ")),
                 agent = escape(&s.agent()),
                 issue = issue_cell(s, claims),
@@ -646,7 +646,11 @@ fn shell(
     main_attrs: &str,
     main: &str,
 ) -> String {
-    let board_current = if current.is_none() { " current" } else { "" };
+    let board_current = if main_attrs.contains("data-board") {
+        " current"
+    } else {
+        ""
+    };
     format!(
         r#"<!doctype html>
 <html lang="en">

@@ -28,7 +28,7 @@ fn view(receiving: bool, seen_since: Option<i64>, projects: Vec<ProjectTasks>) -
 }
 
 fn page(v: &TasksView, project: Option<&str>) -> String {
-    tasks_page(&Nav::from(vec![]), v, project)
+    tasks_page(&Nav::from(vec![]), v, project, &[])
 }
 
 #[test]
@@ -99,4 +99,29 @@ fn an_empty_board_says_how_to_fill_it() {
     assert!(!on.contains("receivers are off"));
     let other = page(&view(true, Some(NOW), vec![]), Some("web"));
     assert!(other.contains("No issue of this project"), "{other}");
+}
+
+#[test]
+fn an_empty_board_says_what_arrived_last_and_what_is_missing() {
+    let seen = [("acme/old", NOW - 7200), ("acme/app", NOW - 120)].map(|(repo, last_at)| {
+        crate::stats::WebhookHealth {
+            repo: repo.into(),
+            forge: "github".into(),
+            last_at,
+            ok: 3,
+            failed: 1,
+        }
+    });
+    let v = view(true, None, vec![]);
+    let html = tasks_page(&Nav::from(vec![]), &v, None, &seen);
+    assert!(
+        html.contains("Last delivery: acme/app (github), 2 min ago"),
+        "{html}"
+    );
+    assert!(html.contains("no issue has been kept from them"), "{html}");
+    assert!(
+        page(&v, None).contains("No delivery in the last 7 days"),
+        "{}",
+        page(&v, None)
+    );
 }

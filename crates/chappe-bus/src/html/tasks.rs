@@ -6,6 +6,7 @@ use std::fmt::Write;
 
 use super::{Nav, escape, format_ago, path_escape, shell};
 use crate::message::format_date;
+use crate::stats::WebhookHealth;
 use crate::tasks::TasksView;
 use crate::tasks::board::{BoardState, OwnerKind, TaskRow};
 
@@ -73,7 +74,7 @@ fn row_html(out: &mut String, t: &TaskRow, now: i64) {
 }
 
 /// What the board knows, and how to make it know more.
-fn status_line(view: &TasksView) -> String {
+fn status_line(view: &TasksView, deliveries: &[WebhookHealth], now: i64) -> String {
     let setup = r#"In each repository's webhook (GitHub and Gitea) tick <b>Issues</b> and <b>Pull requests</b>; see <code>docs/forges.md</code>."#;
     if !view.receiving {
         return format!(
@@ -81,7 +82,10 @@ fn status_line(view: &TasksView) -> String {
         );
     }
     match view.seen_since {
-        None => format!(r#"<p class="empty">No issue seen yet. {setup}</p>"#),
+        None => format!(
+            r#"<p class="empty">No issue seen yet. {} {setup}</p>"#,
+            last_delivery(deliveries, now)
+        ),
         Some(since) => format!(
             r#"<p class="noise">Seen since {}: the board knows an issue once an event of it arrives; older, quiet issues are not on it. The forge stays the record.</p>"#,
             format_date(since)
@@ -89,9 +93,27 @@ fn status_line(view: &TasksView) -> String {
     }
 }
 
+/// What the webhooks brought last, for a board that has no issue.
+fn last_delivery(deliveries: &[WebhookHealth], now: i64) -> String {
+    match deliveries.iter().max_by_key(|d| d.last_at) {
+        Some(d) => format!(
+            "Last delivery: {} ({}), {}. Deliveries arrive, but no issue has been kept from them.",
+            escape(&d.repo),
+            escape(&d.forge),
+            format_ago(now - d.last_at)
+        ),
+        None => "No delivery in the last 7 days.".to_string(),
+    }
+}
+
 /// The board of every project, or of `project` alone.
-pub fn tasks_page(nav: &Nav, view: &TasksView, project: Option<&str>) -> String {
-    let mut body = status_line(view);
+pub fn tasks_page(
+    nav: &Nav,
+    view: &TasksView,
+    project: Option<&str>,
+    deliveries: &[WebhookHealth],
+) -> String {
+    let mut body = status_line(view, deliveries, view.now);
     if project.is_some() && view.projects.is_empty() && view.seen_since.is_some() {
         body.push_str(r#"<p class="empty">No issue of this project is on the board.</p>"#);
     }

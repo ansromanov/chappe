@@ -19,13 +19,17 @@ Then every machine that has a token (`<machine>.<tool>`) or a signal, worst heal
   `version: unknown (too old to report)` and the action to update it. The version is not guessed
   from anything else;
 - the **checks** the daemon reported (see [The host daemon](host.md#what-the-daemon-reports)), each
-  `ok`, `failed` or `not applicable`, with its detail and, when failed, a short fix;
+  `ok`, `failed` or `not applicable`, with its detail; the fix of a failed one is in the summary;
 - per **harness** (a tool with a token or sessions on the machine) its **state**, its reasons and
   notes, whether it has a token, whether the daemon serves it and finds its command, the last
   signal of one of its sessions, the last wake and its result (`woken`, `failed`, `expired`,
   `pending`, `claimed`), and the connected sessions (handle, name, project, branch, state, last
   signal);
 - a **health** state, green `ok`, grey `unknown`, amber `degraded` or red `broken`, with the reasons.
+
+The page prints each fault once: what to do is listed in the summary at the top, the machine shows
+its health and its checks (name, result, detail), and a harness lists reasons only when nothing is
+known to be wrong. `GET /hosts.json` keeps every reason and action.
 
 ## Harness states
 

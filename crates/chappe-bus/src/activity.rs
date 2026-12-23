@@ -54,24 +54,19 @@ pub struct Activity {
 pub const FRESH_SECS: i64 = 600;
 
 impl Activity {
-    /// `Bash: cargo test, 2 files`; none when the record is old or says nothing.
+    /// What the owner's pages say a session does: the tool and the repository, as in
+    /// `Bash · demo`, never a command or a path. None when the record is old or names neither.
     pub fn summary(&self, now: i64) -> Option<String> {
         if now - self.at > FRESH_SECS {
             return None;
         }
-        let mut parts: Vec<String> = Vec::new();
-        match (self.tool.as_deref(), self.command.as_deref()) {
-            (Some(tool), Some(command)) => parts.push(format!("{tool}: {command}")),
-            (Some(tool), None) => parts.push(tool.to_string()),
-            (None, Some(command)) => parts.push(command.to_string()),
-            (None, None) => {}
-        }
-        match self.files.len() {
-            0 => {}
-            1 => parts.push("1 file".into()),
-            n => parts.push(format!("{n} files")),
-        }
-        (!parts.is_empty()).then(|| parts.join(", "))
+        let repo = self
+            .repo
+            .as_deref()
+            .and_then(|r| r.trim_end_matches('/').rsplit('/').next())
+            .filter(|r| !r.is_empty());
+        let parts: Vec<&str> = self.tool.as_deref().into_iter().chain(repo).collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
     }
 }
 
