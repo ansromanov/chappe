@@ -110,11 +110,19 @@ fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
+download "${base}/SHA256SUMS" "${tmp}/SHA256SUMS" \
+  || error "failed to download ${base}/SHA256SUMS"
+expected="$(awk -v a="$archive" '$2 == a || $2 == "*"a {print $1}' "${tmp}/SHA256SUMS")"
+# The macOS files join a release after the others (release.yml), or not at all.
+if [ -z "$expected" ] && [ "$os_part" = macos ]; then
+  error "${asset} is not built yet for this version (${VERSION}); nothing was changed, the installed one is kept.
+  Try again later, or set CHAPPE_VERSION to an earlier release."
+fi
+[ -n "$expected" ] || error "no checksum for ${archive} in SHA256SUMS"
+
 info "Downloading ${BOLD}${archive}${RESET} (${VERSION})"
 download "${base}/${archive}" "${tmp}/${archive}" \
   || error "failed to download ${base}/${archive} (no release for ${os_part}-${arch_part}?)"
-download "${base}/SHA256SUMS" "${tmp}/SHA256SUMS" \
-  || error "failed to download ${base}/SHA256SUMS"
 
 info "Verifying checksum"
 if command -v sha256sum >/dev/null 2>&1; then
@@ -124,8 +132,6 @@ elif command -v shasum >/dev/null 2>&1; then
 else
   error "need sha256sum or shasum to verify the download"
 fi
-expected="$(awk -v a="$archive" '$2 == a || $2 == "*"a {print $1}' "${tmp}/SHA256SUMS")"
-[ -n "$expected" ] || error "no checksum for ${archive} in SHA256SUMS"
 [ "$expected" = "$actual" ] || error "checksum mismatch for ${archive}
   expected: ${expected}
   actual:   ${actual}"

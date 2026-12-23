@@ -122,3 +122,49 @@ fn the_installer_links_chappe_into_a_directory_on_the_default_path() {
     assert!(text.contains("could not link"), "{text}");
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_mac_without_a_build_of_this_version_keeps_the_installed_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = temp_dir("mac-not-built");
+    let Some(release) = local_release(&root) else {
+        return;
+    };
+    // The release has its checksums, but no macOS files yet.
+    std::fs::write(
+        release.join("SHA256SUMS"),
+        "00  chappe-linux-x86_64.tar.gz\n",
+    )
+    .unwrap();
+    let fake = root.join("fake");
+    std::fs::create_dir_all(&fake).unwrap();
+    let uname = fake.join("uname");
+    std::fs::write(
+        &uname,
+        "#!/bin/sh\n[ \"$1\" = -s ] && echo Darwin || echo arm64\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&uname, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("chappe"), "old").unwrap();
+
+    let path = format!("{}:{}", fake.display(), std::env::var("PATH").unwrap());
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../install.sh");
+    let out = Command::new("sh")
+        .arg(script)
+        .env("PATH", path)
+        .env(
+            "CHAPPE_DOWNLOAD_BASE",
+            format!("file://{}", release.display()),
+        )
+        .env("CHAPPE_INSTALL_DIR", &bin)
+        .env("HOME", root.join("home"))
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{text}");
+    assert!(text.contains("not built yet for this version"), "{text}");
+    assert_eq!(std::fs::read_to_string(bin.join("chappe")).unwrap(), "old");
+    std::fs::remove_dir_all(root).unwrap();
+}

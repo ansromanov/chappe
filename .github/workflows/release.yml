@@ -4,12 +4,14 @@ name: Release
 # It builds the binaries for Linux, macOS and Windows, publishes the container image and the
 # Helm chart to ghcr.io, and creates the GitHub release with the binaries, the
 # checksums and the notes made from the Conventional Commits.
+# The macOS files are added to that release afterwards, when (and if) they are built.
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 
+# Per tag: a run that waits for a macOS runner must not hold back the next release.
 concurrency:
-  group: release
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 env:
@@ -86,10 +88,8 @@ jobs:
         include:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, asset: chappe-linux-x86_64 }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: chappe-linux-aarch64 }
-          - { os: macos-latest, target: aarch64-apple-darwin, asset: chappe-macos-aarch64 }
-          - { os: macos-latest, target: x86_64-apple-darwin, asset: chappe-macos-x86_64 }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: chappe-windows-x86_64 }
-    steps:
+    steps: &build_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -137,6 +137,21 @@ jobs:
             ${{ matrix.asset }}.tar.gz
             ${{ matrix.asset }}.zip
           if-no-files-found: error
+
+  # Apart from `build`: nothing of the release waits for a macOS runner, and a failure here
+  # does not fail the release.
+  build-macos:
+    name: build ${{ matrix.asset }}
+    needs: [verify, test]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin, asset: chappe-macos-aarch64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, asset: chappe-macos-x86_64 }
+    steps: *build_steps
 
   image:
     name: container image (amd64, arm64)
@@ -226,7 +241,7 @@ jobs:
       # build record of the image) are not part of a release.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: chappe-*
+          pattern: chappe-{linux,windows}-*
           path: assets
           merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -252,3 +267,29 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" assets/* \
             --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+
+  release-macos:
+    name: add the macOS files to the release
+    needs: [release, build-macos]
+    # Whatever macOS built is added, also when the other architecture failed.
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: chappe-macos-*
+          path: assets
+          merge-multiple: true
+      - name: Upload with their checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release download "$GITHUB_REF_NAME" --pattern SHA256SUMS
+          { grep -v ' chappe-macos-' SHA256SUMS; (cd assets && sha256sum chappe-macos-*.tar.gz); } > sums
+          mv sums SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" assets/chappe-macos-*.tar.gz SHA256SUMS --clobber

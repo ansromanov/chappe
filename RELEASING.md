@@ -35,3 +35,7 @@ After the tag, the workflow
   `oci://ghcr.io/<owner>/charts/chappe-bus` (chart and app version `X.Y.Z`);
 - creates the GitHub release with the archives, `SHA256SUMS` and notes written by `git-cliff` from
   the commits (see `cliff.toml`). `install.sh` reads these files.
+
+The image and the GitHub release do not wait for macOS. A separate job adds the two macOS files and
+their checksums to the release once they are built; it may fail without failing the run. Until then
+`install.sh` on a Mac says that this version is not built yet and keeps the installed one.
