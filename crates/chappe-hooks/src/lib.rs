@@ -25,7 +25,9 @@ mod http;
 mod install_hooks;
 mod project;
 mod report;
+mod stats_cmd;
 mod text;
+use text::table;
 mod version;
 mod workdir;
 mod wrap;
@@ -252,24 +254,6 @@ fn handle_of(given: Option<String>, env: &Env) -> Result<String, String> {
         })
 }
 
-/// Aligned columns, two spaces apart.
-fn table(rows: &[Vec<String>]) -> String {
-    let widths: Vec<usize> = (0..rows[0].len())
-        .map(|c| rows.iter().map(|r| r[c].chars().count()).max().unwrap_or(0))
-        .collect();
-    let mut out = String::new();
-    for row in rows {
-        let line: Vec<String> = row
-            .iter()
-            .zip(&widths)
-            .map(|(cell, w)| format!("{cell:<w$}"))
-            .collect();
-        out.push_str(line.join("  ").trim_end());
-        out.push('\n');
-    }
-    out
-}
-
 fn ago(secs: i64) -> String {
     match secs {
         ..=59 => "now".into(),
@@ -462,6 +446,9 @@ fn message(client: &Client, m: Message, env: &Env) -> Result<Reply, String> {
 
 /// Runs one command; returns the exit status.
 pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    if let Some(code) = stats_cmd::dispatch(args, env, out, err) {
+        return code;
+    }
     let command = match args::parse(args) {
         Ok(Command::Help) => {
             let _ = writeln!(out, "{USAGE}");

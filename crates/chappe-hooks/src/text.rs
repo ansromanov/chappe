@@ -1,5 +1,5 @@
-//! The text fields of a message from standard input or a file, so that quoting never eats a
-//! message.
+//! Text in and out: the text fields of a message from standard input or a file, so that
+//! quoting never eats a message, and the aligned tables the commands print.
 
 use std::io::Read;
 
@@ -41,4 +41,22 @@ pub(crate) fn resolve_text(mut m: Message, stdin: &mut dyn Read) -> Result<Messa
         }
     }
     Ok(m)
+}
+
+/// Aligned columns, two spaces apart.
+pub(crate) fn table(rows: &[Vec<String>]) -> String {
+    let widths: Vec<usize> = (0..rows[0].len())
+        .map(|c| rows.iter().map(|r| r[c].chars().count()).max().unwrap_or(0))
+        .collect();
+    let mut out = String::new();
+    for row in rows {
+        let line: Vec<String> = row
+            .iter()
+            .zip(&widths)
+            .map(|(cell, w)| format!("{cell:<w$}"))
+            .collect();
+        out.push_str(line.join("  ").trim_end());
+        out.push('\n');
+    }
+    out
 }

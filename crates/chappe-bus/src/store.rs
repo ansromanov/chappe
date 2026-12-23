@@ -71,6 +71,8 @@ pub struct Store {
     client_versions: Mutex<BTreeMap<String, String>>,
     /// Pages a coordination request changed, until the next sweep takes them.
     changed: Mutex<std::collections::BTreeSet<String>>,
+    /// The switch and prices of the usage statistics ([`Store::set_usage`]).
+    pub(crate) usage: RwLock<crate::usage::facade::UsageSettings>,
 }
 
 pub fn now() -> i64 {
@@ -108,6 +110,7 @@ impl Store {
             policy: RwLock::default(),
             client_versions: Mutex::default(),
             changed: Mutex::default(),
+            usage: RwLock::default(),
         }
     }
 

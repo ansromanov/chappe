@@ -72,6 +72,11 @@ and Codex resume by UUID only). Leave it out, or pass the tool's own id. The hea
 A wake that failed for good (no such session to resume, no adapter, the worktree gone) marks the
 session: a later `ask` answers `"wake": "cannot_wake"` until it registers again.
 
+Every session token may read the [usage statistics](usage.md): `GET /v1/usage?by=&since=&project=&session=`,
+`GET /v1/stats?since=&project=&session=` and `GET /v1/review?since=`, each with `"version": 1`.
+The host daemon asks `POST /v1/host/usage/settings` (`{"enabled", "salt"}`) and, when enabled,
+posts counters to `POST /v1/host/usage`.
+
 `GET /v1/policy?project=<name>` lists the effective settings as `{"name", "value", "source"}`.
 
 Whoever was given an ask may answer it, a successor of its addressee included.

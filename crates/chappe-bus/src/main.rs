@@ -74,6 +74,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let mut store = Store::open_db(&config.db)?;
     store.set_steward_tools(&config.steward_tools, chappe_bus::store::now())?;
     store.set_quiet_after(config.quiet_after_secs);
+    store.set_usage(config.usage, config.usage_file.clone());
     config.policy.apply_globals();
     store.set_policy(config.policy.clone());
     let mut policy_file = PolicyFile::new(config.policy.clone());
@@ -171,6 +172,9 @@ async fn digests(state: chappe_bus::web::Shared) {
         match state.store.post_digests(chappe_bus::store::now()) {
             Ok(pages) => pages.into_iter().for_each(|p| state.notify(p)),
             Err(e) => eprintln!("chappe-bus: digest: {e}"),
+        }
+        if let Err(e) = state.store.roll_up_usage(chappe_bus::store::now()) {
+            eprintln!("chappe-bus: usage rollup: {e}");
         }
         // After the digest, which counts the day just ended. On a thread of its own: the
         // transactions are short, but they must not hold up this runtime.

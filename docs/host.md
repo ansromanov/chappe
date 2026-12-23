@@ -68,3 +68,9 @@ than the report refuses the field: the daemon then sends its claims without it.
 `chappe doctor` reports whether the daemon of this machine has asked the service for work. The
 settings are in [Configuration](configuration.md#the-host-daemon-chappe-host). A wake is limited to
 two an hour per session, so two agents cannot keep each other awake.
+
+## Usage statistics
+
+When the service has `CHAPPE_USAGE=on`, the daemon reads the session logs of Claude Code and Codex
+every five minutes and reports [numbers only](usage.md#what-leaves-a-machine). `CHAPPE_HOST_USAGE=off`
+keeps a machine out.

@@ -174,7 +174,12 @@ impl Store {
                 .iter()
                 .map(|s| (s.state(now).as_str(), s.tool.as_str())),
         );
-        Ok(render(counts, times, sessions, db))
+        let mut out = render(counts, times, sessions, db);
+        let usage = self.usage_series(now)?;
+        emit(&mut out, "chappe_usage_tokens_total", &usage.tokens);
+        emit(&mut out, "chappe_usage_messages_total", &usage.messages);
+        emit(&mut out, "chappe_usage_limit_used_percent", &usage.limits);
+        Ok(out)
     }
 
     /// The whole text of `/metrics`: the series counted in the process, and the ones read from

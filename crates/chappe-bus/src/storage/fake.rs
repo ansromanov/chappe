@@ -23,6 +23,7 @@ mod registry;
 mod retention;
 mod stats;
 mod task;
+mod usage;
 mod wake;
 
 pub use message::{FakeDelivery, FakeMessage};
@@ -43,6 +44,7 @@ struct State {
     host_reports: BTreeMap<String, (i64, String)>,
     wakes: BTreeMap<i64, FakeWake>,
     wake_log: Vec<(i64, String, String)>,
+    usage: usage::Usage,
     messages: BTreeMap<i64, FakeMessage>,
     /// In the order they were added, as the real table returns them.
     deliveries: Vec<FakeDelivery>,

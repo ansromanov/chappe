@@ -15,6 +15,9 @@ mod policy;
 mod pulls;
 mod sent;
 mod threads;
+mod usage;
+#[cfg(test)]
+mod usage_tests;
 mod waiter;
 
 use std::collections::HashMap;
@@ -48,6 +51,7 @@ pub fn routes() -> Router<Shared> {
         .merge(coord::routes())
         .route("/v1/host/claim", post(host_claim))
         .route("/v1/host/wakes/{id}", post(host_report))
+        .merge(usage::routes())
 }
 
 /// An agent that presented a valid token.

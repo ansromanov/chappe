@@ -235,7 +235,12 @@ fn add_message(c: &mut Client, n: &OwnedRecord) -> Result<i64> {
             &n.wakes,
         ],
     )?;
-    Ok(r.try_get(0)?)
+    let id = r.try_get(0)?;
+    c.execute(
+        &crate::storage::usage_sql::COUNT_BUS.replace('?', "$"),
+        &[&n.sender, &n.created_at],
+    )?;
+    Ok(id)
 }
 
 fn message_place(c: &mut Client, id: i64) -> Result<Option<(String, String)>> {

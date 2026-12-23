@@ -13,6 +13,7 @@ mod http;
 pub mod runner;
 pub mod setup;
 mod token_path;
+pub mod usage;
 pub use token_path::host_token_candidates;
 
 use std::collections::HashMap;
@@ -318,6 +319,26 @@ impl Host {
             body,
         })?;
         Ok((response.status, response.body))
+    }
+
+    /// Reads the usage logs and reports what changed, when the service has usage on.
+    pub fn report_usage(&self, collector: &mut usage::Collector, now: i64) -> Result<(), String> {
+        let settings = self.post("/v1/host/usage/settings", json!({}))?;
+        let settings: serde_json::Value =
+            serde_json::from_str(&settings).map_err(|e| e.to_string())?;
+        let Some(salt) = settings["salt"]
+            .as_str()
+            .filter(|_| settings["enabled"] == true)
+        else {
+            return Ok(());
+        };
+        collector.collect(now);
+        for report in collector.reports(salt) {
+            self.post("/v1/host/usage", report)?;
+        }
+        collector.sent();
+        collector.save();
+        Ok(())
     }
 
     /// The wakes to carry out now; with `wait_secs` the service waits for one.

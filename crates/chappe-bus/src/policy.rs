@@ -41,6 +41,12 @@ const fn count(name: &'static str, default: i64, min: i64, max: i64) -> Setting 
     }
 }
 
+const fn global_count(name: &'static str, default: i64, min: i64, max: i64) -> Setting {
+    let mut s = count(name, default, min, max);
+    s.per_project = false;
+    s
+}
+
 const fn secs(name: &'static str, default: i64, min: i64, per_project: bool) -> Setting {
     Setting {
         name,
@@ -76,6 +82,17 @@ pub const QUIET_TELL_AFTER: &str = "quiet.tell_after";
 pub const WEBHOOK_WINDOW: &str = "webhooks.window";
 pub const WEBHOOK_UNUSED_AFTER: &str = "webhooks.unused_after";
 
+pub const REVIEW_CACHE_FACTOR: &str = "review.cache_factor";
+pub const REVIEW_CACHE_MIN_CALLS: &str = "review.cache_min_calls";
+pub const REVIEW_ANSWER_PERCENT: &str = "review.answer_percent";
+pub const REVIEW_MIN_ASKS: &str = "review.min_asks";
+pub const REVIEW_WAKE_FAILURES: &str = "review.wake_failures";
+pub const REVIEW_DAY_SHARE: &str = "review.day_share_percent";
+pub const REVIEW_WEEK_FULL: &str = "review.week_full_percent";
+pub const REVIEW_WEEK_HALF: &str = "review.week_half_percent";
+pub const REVIEW_WEEK_LOW: &str = "review.week_low_percent";
+pub const REVIEW_DEAR_FACTOR: &str = "review.dear_factor";
+pub const REVIEW_WAIT_AFTER: &str = "review.wait_after";
 /// Every setting there is.
 pub const SETTINGS: &[Setting] = &[
     count(MAX_PER_HOUR, 60, 1, 10_000),
@@ -103,6 +120,17 @@ pub const SETTINGS: &[Setting] = &[
         per_project: false,
         ..count(WEBHOOK_UNUSED_AFTER, 20, 1, 100_000)
     },
+    global_count(REVIEW_CACHE_FACTOR, 3, 1, 1000),
+    global_count(REVIEW_CACHE_MIN_CALLS, 20, 1, 100000),
+    global_count(REVIEW_ANSWER_PERCENT, 70, 1, 100),
+    global_count(REVIEW_MIN_ASKS, 3, 1, 10000),
+    global_count(REVIEW_WAKE_FAILURES, 3, 0, 10000),
+    global_count(REVIEW_DAY_SHARE, 40, 1, 100),
+    global_count(REVIEW_WEEK_FULL, 95, 1, 100),
+    global_count(REVIEW_WEEK_HALF, 50, 1, 100),
+    global_count(REVIEW_WEEK_LOW, 20, 1, 100),
+    global_count(REVIEW_DEAR_FACTOR, 2, 1, 1000),
+    secs(REVIEW_WAIT_AFTER, 30 * 60, 60, false),
 ];
 
 fn setting(name: &str) -> Option<&'static Setting> {

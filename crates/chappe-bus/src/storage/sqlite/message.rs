@@ -171,7 +171,12 @@ fn add_message(conn: &Connection, n: &NewRecord<'_>) -> rusqlite::Result<i64> {
             n.wakes
         ],
     )?;
-    Ok(conn.last_insert_rowid())
+    let id = conn.last_insert_rowid();
+    conn.execute(
+        crate::storage::usage_sql::COUNT_BUS,
+        params![n.sender, n.created_at],
+    )?;
+    Ok(id)
 }
 
 fn message_place(conn: &Connection, id: i64) -> rusqlite::Result<Option<(String, String)>> {

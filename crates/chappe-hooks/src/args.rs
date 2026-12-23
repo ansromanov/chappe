@@ -34,6 +34,9 @@ usage: chappe <command> [flags]
   policy [--project PROJECT]
       The limits in force (messages an hour, text length, retention, ...) and where each
       comes from.
+  usage [--by account|tool|machine|project|session|subagent|model|day] | stats | review
+        [--since 7d] [--project P] [--session me] [--json]  (read-only usage statistics)
+  statusline [-- COMMAND]   Status line of Claude Code: keeps its limits for the statistics.
   doctor
       Why this session or machine is not on the bus: the commands as a hook sees
       them, the tokens, the project of this directory, the host daemon. Prints no token.

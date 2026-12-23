@@ -248,6 +248,13 @@ fn fill_the_rest(c: &Connection) {
          INSERT INTO pull_seen VALUES ('acme/app', 7, 'feat/x', 'open', 1800000000);
          INSERT INTO watches VALUES ('acme/app', 7, 'dev-2', 1800000000);
          INSERT INTO told_once VALUES ('k', 1800000000);
+        INSERT INTO usage_counts VALUES ('m', 'claude', 's', '', 'x', 1800000000, 'a', 'demo', '',
+                                          1, 2, 3, 4, 5, 6);
+         INSERT OR IGNORE INTO usage_bus VALUES ('m', 'claude', 's', 'demo', 'h', 1800000000, 1);
+         INSERT INTO usage_limits VALUES ('a', 'codex', 'seven_day', 1800000000, 1, 2, 3);
+         INSERT INTO usage_accounts VALUES ('a', 'claude', 'max', 1800000000);
+         INSERT INTO usage_formats VALUES ('m', 'codex', '9', 1800000000);
+         INSERT INTO usage_salt VALUES (1, 'salt');
          INSERT INTO notes (handle, text, created_at, delivered_at)
              VALUES ('dev@host-a', 'a note', 1800000000, NULL);
          INSERT OR IGNORE INTO leases (repo, issue, comment_id, title, kind, agent, action,

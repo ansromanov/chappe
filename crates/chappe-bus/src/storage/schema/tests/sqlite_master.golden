@@ -124,11 +124,29 @@ index sqlite_autoindex_told_once_1 told_once
 index sqlite_autoindex_topics_1 topics
 
 
+index sqlite_autoindex_usage_accounts_1 usage_accounts
+
+
+index sqlite_autoindex_usage_bus_1 usage_bus
+
+
+index sqlite_autoindex_usage_counts_1 usage_counts
+
+
+index sqlite_autoindex_usage_formats_1 usage_formats
+
+
+index sqlite_autoindex_usage_limits_1 usage_limits
+
+
 index sqlite_autoindex_watches_1 watches
 
 
 index steward_notices_by_time steward_notices
 CREATE INDEX steward_notices_by_time ON steward_notices (agent, at)
+
+index usage_counts_by_time usage_counts
+CREATE INDEX usage_counts_by_time ON usage_counts (at)
 
 index wake_log_by_time wake_log
 CREATE INDEX wake_log_by_time ON wake_log (at)
@@ -477,6 +495,47 @@ CREATE TABLE topics (
         created_at INTEGER NOT NULL,
         PRIMARY KEY (project, name)
     ) STRICT
+
+table usage_accounts usage_accounts
+CREATE TABLE usage_accounts (
+        account TEXT NOT NULL, tool TEXT NOT NULL, plan TEXT NOT NULL, seen_at INTEGER NOT NULL,
+        PRIMARY KEY (account, tool)
+    ) STRICT
+
+table usage_bus usage_bus
+CREATE TABLE usage_bus (
+        machine TEXT NOT NULL, tool TEXT NOT NULL, session TEXT NOT NULL,
+        project TEXT NOT NULL, handle TEXT NOT NULL, at INTEGER NOT NULL, n INTEGER NOT NULL,
+        PRIMARY KEY (machine, tool, session, at)
+    ) STRICT
+
+table usage_counts usage_counts
+CREATE TABLE usage_counts (
+        machine TEXT NOT NULL, tool TEXT NOT NULL, session TEXT NOT NULL,
+        subagent TEXT NOT NULL, model TEXT NOT NULL, at INTEGER NOT NULL,
+        account TEXT NOT NULL, project TEXT NOT NULL, handle TEXT NOT NULL,
+        input INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL,
+        output INTEGER NOT NULL, calls INTEGER NOT NULL, direct INTEGER NOT NULL,
+        PRIMARY KEY (machine, tool, session, subagent, model, at)
+    ) STRICT
+
+table usage_formats usage_formats
+CREATE TABLE usage_formats (
+        machine TEXT NOT NULL, tool TEXT NOT NULL, version TEXT NOT NULL,
+        seen_at INTEGER NOT NULL,
+        PRIMARY KEY (machine, tool, version)
+    ) STRICT
+
+table usage_limits usage_limits
+CREATE TABLE usage_limits (
+        account TEXT NOT NULL, tool TEXT NOT NULL, win TEXT NOT NULL, at INTEGER NOT NULL,
+        used_permille INTEGER NOT NULL, resets_at INTEGER NOT NULL,
+        observed_at INTEGER NOT NULL,
+        PRIMARY KEY (account, tool, win, at)
+    ) STRICT
+
+table usage_salt usage_salt
+CREATE TABLE usage_salt (one INTEGER PRIMARY KEY, salt TEXT NOT NULL) STRICT
 
 table wake_log wake_log
 CREATE TABLE wake_log (

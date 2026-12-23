@@ -84,6 +84,21 @@ const fn counter(
 /// Every series of the service that is counted in the process or written by [`Metrics::render`].
 pub const SERIES: &[Series] = &[
     // Read from the database at scrape time (see `metrics/db.rs`).
+    counter(
+        "chappe_usage_tokens_total",
+        "Tokens the sessions used, by tool, machine, project, model and class (input, cache_read, cache_write, output).",
+        &["tool", "machine", "project", "model", "class"],
+    ),
+    counter(
+        "chappe_usage_messages_total",
+        "Messages of the sessions, by tool, machine, project and way (direct or chappe).",
+        &["tool", "machine", "project", "way"],
+    ),
+    gauge(
+        "chappe_usage_limit_used_percent",
+        "The used share of a subscription limit window that has not reset, by account, tool and window.",
+        &["account", "tool", "window"],
+    ),
     Series {
         name: "chappe_delivery_seconds",
         kind: Kind::Histogram,

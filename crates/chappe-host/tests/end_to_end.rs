@@ -433,3 +433,50 @@ fn the_setup_report_of_the_daemon_shows_on_the_hosts_view() {
         assert!(!text.contains(token));
     }
 }
+
+/// A synthetic log reaches the service as numbers, once, however often it is reported.
+#[test]
+fn usage_of_a_log_reaches_the_service_once() {
+    use chappe_host::usage::{Collector, Places};
+    let bus = Bus::start();
+    let dir = tempfile_dir("usage-e2e");
+    let logs = dir.join("claude/projects/p");
+    std::fs::create_dir_all(&logs).unwrap();
+    let at = now();
+    let then = at - 3600;
+    let (y, m, d) = chappe_bus::usage::money::date(then / 86_400);
+    let (hour, min) = (then / 3600 % 24, then / 60 % 60);
+    let stamp = format!("{y:04}-{m:02}-{d:02}T{hour:02}:{min:02}:00Z");
+    let line = serde_json::json!({"type": "assistant", "sessionId": "s-1", "timestamp": stamp,
+        "message": {"id": "m1", "model": "claude-opus-5-5", "content": [],
+                    "usage": {"input_tokens": 11, "output_tokens": 7}}});
+    std::fs::write(logs.join("s-1.jsonl"), format!("{line}\n")).unwrap();
+    let places = Places {
+        claude: vec![(dir.join("claude"), dir.join("claude/.claude.json"))],
+        codex: Vec::new(),
+        limits: dir.join("limits"),
+        state: dir.join("state.json"),
+    };
+    let host = Host::new(&bus.url(), MAC_HOST.into(), Vec::new());
+    let mut collector = Collector::open(places.clone());
+    host.report_usage(&mut collector, at).unwrap();
+    assert!(!places.state.exists(), "off: nothing is read");
+    bus.state.store.set_usage(true, None);
+    host.report_usage(&mut collector, at).unwrap();
+    std::fs::remove_file(&places.state).unwrap();
+    host.report_usage(&mut Collector::open(places), at).unwrap();
+    let query = chappe_bus::usage::report::Query {
+        since: 0,
+        now: at,
+        ..Default::default()
+    };
+    let report = bus.state.store.usage_report(&query).unwrap();
+    assert_eq!(report.total.input, 11);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn tempfile_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("chappe-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
