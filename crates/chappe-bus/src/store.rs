@@ -69,6 +69,8 @@ pub struct Store {
     /// Per machine, the version of the client that last registered there. Not stored: it is
     /// told again with the next registration.
     client_versions: Mutex<BTreeMap<String, String>>,
+    /// Pages a coordination request changed, until the next sweep takes them.
+    changed: Mutex<std::collections::BTreeSet<String>>,
 }
 
 pub fn now() -> i64 {
@@ -105,6 +107,7 @@ impl Store {
             expected_machines: Vec::new(),
             policy: RwLock::default(),
             client_versions: Mutex::default(),
+            changed: Mutex::default(),
         }
     }
 
@@ -168,6 +171,23 @@ impl Store {
             .policy
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(policy);
+    }
+
+    /// Keeps pages to refresh for [`Store::take_changed`].
+    pub(crate) fn keep_changed(&self, pages: impl IntoIterator<Item = String>) {
+        self.changed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(pages);
+    }
+
+    pub(crate) fn take_changed(&self) -> std::collections::BTreeSet<String> {
+        std::mem::take(
+            &mut *self
+                .changed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
     }
 
     /// Notes the version of the client on `machine`.

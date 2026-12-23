@@ -403,3 +403,69 @@ fn of_two_requests_for_one_exclusive_lease_at_once_exactly_one_wins() {
         assert_eq!(granted, 1, "{results:?}");
     }
 }
+
+#[test]
+fn the_pages_a_request_changed_are_refreshed() {
+    let bus = Bus::new();
+    let a = bus.join("host-a", "claude", "feat/a");
+    bus.lease(&a, "ci-image", Mode::Use, None, T0);
+    let pages = bus.store.sweep_coordination(T0 + 1).unwrap();
+    assert!(pages.contains(&"msg:demo/events".to_string()), "{pages:?}");
+}
+
+#[test]
+fn a_queued_upgrade_of_a_holder_is_not_blocked_by_who_waits_behind_its_lease() {
+    let bus = Bus::new();
+    let a = bus.join("host-a", "claude", "feat/a");
+    let b = bus.join("host-b", "codex", "feat/b");
+    let c = bus.join("host-c", "claude", "feat/c");
+    bus.lease(&a, "ci-image", Mode::Use, None, T0);
+    bus.lease(&c, "ci-image", Mode::Use, None, T0);
+    bus.lease(&b, "ci-image", Mode::Exclusive, Some(3600), T0 + 1);
+    bus.lease(&a, "ci-image", Mode::Exclusive, Some(3600), T0 + 2);
+    bus.store
+        .release(&c.agent, &c.handle, "ci-image", T0 + 3)
+        .unwrap();
+    let held = bus.store.bus_leases_of(Some("demo"), T0 + 4).unwrap();
+    assert_eq!(
+        (held[0].holder.as_str(), held[0].mode),
+        (a.handle.as_str(), Mode::Exclusive),
+        "{held:?}"
+    );
+}
+
+#[test]
+fn a_red_run_without_an_open_pull_request_tells_nobody() {
+    let bus = Bus::new();
+    let author = bus.join("host-a", "claude", "feat/x");
+    bus.forge("1", run("feat/x", RunOutcome::Failed), T0);
+    assert_eq!(bus.texts(&author, T0), "", "no pull request is known");
+    bus.forge("2", merged(7, "feat/x"), T0 + 1);
+    bus.texts(&author, T0 + 2);
+    bus.forge("3", run("feat/x", RunOutcome::Failed), T0 + 3);
+    assert_eq!(bus.texts(&author, T0 + 1000), "");
+}
+
+#[test]
+fn another_workflow_passing_does_not_make_a_red_pull_request_green() {
+    let bus = Bus::new();
+    let author = bus.join("host-a", "claude", "feat/x");
+    let other = |workflow: &str, outcome| match run("feat/x", outcome) {
+        ForgeEvent::Run(r) => ForgeEvent::Run(Run {
+            workflow: workflow.into(),
+            ..r
+        }),
+        e => e,
+    };
+    bus.forge("1", pull(7, "feat/x"), T0);
+    bus.forge("2", other("tests", RunOutcome::Failed), T0 + 1);
+    bus.forge("3", other("lint", RunOutcome::Passed), T0 + 2);
+    let watched = |now| {
+        bus.store
+            .watch(&author.agent, &author.handle, "acme/demo#7", now)
+            .unwrap()
+    };
+    assert_eq!(watched(T0 + 3).as_deref(), Some("red"));
+    bus.forge("4", other("tests", RunOutcome::Passed), T0 + 4);
+    assert_eq!(watched(T0 + 5), None);
+}

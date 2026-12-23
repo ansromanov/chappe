@@ -285,10 +285,11 @@ fn settle_leases(tx: &dyn Tx, now: i64, policy: &Policy, pages: &mut Pages) -> S
             continue;
         }
         let key = (w.scope.clone(), w.resource.clone());
-        if blocked.contains(&key) {
+        let leases = of_resource(tx, &w.scope, &w.resource)?;
+        // A holder changes its lease past the queue, as in `decide`.
+        if blocked.contains(&key) && !leases.iter().any(|l| l.holder == w.holder) {
             continue;
         }
-        let leases = of_resource(tx, &w.scope, &w.resource)?;
         let quiet = quiet_on(tx, &w.scope, &w.resource, now)?;
         if decide(&w.holder, w.mode, now, &leases, &[], quiet.as_ref()) != Decision::Grant {
             blocked.insert(key);
@@ -359,7 +360,8 @@ impl Store {
                 max_wait / 60
             )));
         }
-        self.atomic_write(|tx| {
+        let mut pages = Pages::default();
+        let lent = self.atomic_write(|tx| {
             let me = match caller(tx, agent, handle, now)? {
                 Ok(me) => me,
                 Err(e) => return Ok(Err(e)),
@@ -370,7 +372,6 @@ impl Store {
                 Ok(scope) => scope,
                 Err(e) => return Ok(Err(e)),
             };
-            let mut pages = Pages::default();
             settle_leases(tx, now, &policy, &mut pages)?;
             let leases = of_resource(tx, &scope, resource)?;
             let mut waits = tx.lease_waits()?;
@@ -414,7 +415,9 @@ impl Store {
                 }
             }
             Ok(Ok(Lent::Queued { why }))
-        })?
+        });
+        self.keep_changed(pages.into_vec());
+        lent?
     }
 
     /// Gives up the session's lease on `resource`, and its place in the queue for it. Says
@@ -427,7 +430,8 @@ impl Store {
         now: i64,
     ) -> Result<bool, SessionError> {
         let policy = self.policy();
-        self.atomic_write(|tx| {
+        let mut pages = Pages::default();
+        let held = self.atomic_write(|tx| {
             let me = match caller(tx, agent, handle, now)? {
                 Ok(me) => me,
                 Err(e) => return Ok(Err(e)),
@@ -436,7 +440,6 @@ impl Store {
                 true => String::new(),
                 false => me.project.clone(),
             };
-            let mut pages = Pages::default();
             settle_leases(tx, now, &policy, &mut pages)?;
             tx.drop_wait(&scope, resource, handle)?;
             let held = tx.drop_lease(&scope, resource, handle)?;
@@ -446,7 +449,9 @@ impl Store {
             }
             settle_leases(tx, now, &policy, &mut pages)?;
             Ok(Ok(held))
-        })?
+        });
+        self.keep_changed(pages.into_vec());
+        held?
     }
 
     /// The leases in force: of `project` and of the machines, or all.
@@ -479,13 +484,17 @@ impl Store {
     /// refresh.
     pub fn sweep_coordination(&self, now: i64) -> StoreResult<Vec<String>> {
         let policy = self.policy();
-        self.atomic_write(|tx| {
+        let mut changed = self.atomic_write(|tx| {
             let mut pages = Pages::default();
             settle_leases(tx, now, &policy, &mut pages)?;
             quiet::settle(tx, now, &policy, &mut pages)?;
             tx.purge_coord(now - KEEP_SECS)?;
             Ok(pages.into_vec())
-        })
+        })?;
+        changed.extend(self.take_changed());
+        changed.sort();
+        changed.dedup();
+        Ok(changed)
     }
 }
 

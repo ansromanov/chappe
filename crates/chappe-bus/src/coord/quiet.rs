@@ -77,7 +77,8 @@ impl Store {
             )));
         }
         let host = host.strip_prefix(HOST).unwrap_or(host);
-        self.atomic_write(|tx| {
+        let mut pages = Pages::default();
+        let asked = self.atomic_write(|tx| {
             if let Err(e) = caller(tx, agent, handle, now)? {
                 return Ok(Err(e));
             }
@@ -123,7 +124,6 @@ impl Store {
             };
             quiet.id = tx.add_quiet(&quiet)?;
             let asked: Vec<String> = members.iter().map(|s| s.handle.clone()).collect();
-            let mut pages = Pages::default();
             if members.is_empty() {
                 // The reply itself says so.
                 tx.report_quiet(quiet.id, now)?;
@@ -150,7 +150,9 @@ impl Store {
                 asked,
                 by_at,
             }))
-        })?
+        });
+        self.keep_changed(pages.into_vec());
+        asked?
     }
 
     /// The session answers the quiet `id`, or every one that waits for it: ready
@@ -171,7 +173,8 @@ impl Store {
                 max / 60
             )));
         }
-        self.atomic_write(|tx| {
+        let mut pages = Pages::default();
+        let answered = self.atomic_write(|tx| {
             if let Err(e) = caller(tx, agent, handle, now)? {
                 return Ok(Err(e));
             }
@@ -195,9 +198,11 @@ impl Store {
             if answered.is_empty() {
                 return invalid("no quiet request waits for your answer");
             }
-            settle(tx, now, &policy, &mut Pages::default())?;
+            settle(tx, now, &policy, &mut pages)?;
             Ok(Ok(answered))
-        })?
+        });
+        self.keep_changed(pages.into_vec());
+        answered?
     }
 
     /// The one line a session that starts on `machine` gets after a quiet there: who asked

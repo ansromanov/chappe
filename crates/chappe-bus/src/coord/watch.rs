@@ -11,6 +11,24 @@ use crate::storage::PullSeen;
 /// How long ago a session was seen to count as the one working on the branch.
 const AUTHOR_SEEN_SECS: i64 = 86_400;
 
+/// A red pull request is stored as `red` and the workflows that failed, one a line.
+fn is_red(state: &str) -> bool {
+    state == "red" || state.starts_with("red\n")
+}
+
+/// The state after `workflow` failed, or passed (`failed` false): green again (`open`) only
+/// when no failed workflow is left.
+fn checked(state: &str, workflow: &str, failed: bool) -> String {
+    let mut red: Vec<&str> = state.lines().skip(1).filter(|w| *w != workflow).collect();
+    if failed {
+        red.push(workflow);
+    }
+    match red.is_empty() {
+        true => "open".to_string(),
+        false => format!("red\n{}", red.join("\n")),
+    }
+}
+
 /// What the watchers of a pull request are told of.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Happened {
@@ -178,7 +196,7 @@ pub(crate) fn on_forge_in(
                 let state = match (p.open, tx.pull_seen(&f.repo, number)?) {
                     (false, _) => "closed".to_string(),
                     // An event that only edits the pull request says nothing of its checks.
-                    (true, Some(old)) if old.state == "red" => old.state,
+                    (true, Some(old)) if is_red(&old.state) => old.state,
                     (true, _) => "open".to_string(),
                 };
                 f.seen(number, &p.branch, &state)?;
@@ -187,30 +205,31 @@ pub(crate) fn on_forge_in(
                 f.author(p.number, &p.branch, Happened::Conflicting, &mut pages)?;
             }
         }
-        ForgeEvent::Run(r) if r.branch != r.default_branch => match r.outcome {
-            RunOutcome::Passed => {
-                f.fresh(&r.branch)?;
-                for pull in tx.pulls_on(&f.repo, &r.branch)? {
-                    if pull.state == "red" {
-                        f.seen(pull.number, &r.branch, "open")?;
-                    }
+        ForgeEvent::Run(r) if r.branch != r.default_branch => {
+            let failed = match r.outcome {
+                RunOutcome::Failed => true,
+                RunOutcome::Passed => false,
+                RunOutcome::Other => return Ok(vec![]),
+            };
+            let mut pulls = tx.pulls_on(&f.repo, &r.branch)?;
+            pulls.retain(|p| p.state == "open" || is_red(&p.state));
+            let mut red = false;
+            for pull in &pulls {
+                let state = checked(&pull.state, &r.workflow, failed);
+                red |= is_red(&state);
+                f.seen(pull.number, &r.branch, &state)?;
+            }
+            if !failed {
+                if !red {
+                    f.fresh(&r.branch)?;
+                }
+            } else if let Some(last) = pulls.last() {
+                f.author(Some(last.number), &r.branch, Happened::Red, &mut pages)?;
+                for pull in &pulls {
+                    f.watchers(pull.number, Happened::Red, &mut pages)?;
                 }
             }
-            RunOutcome::Failed => {
-                let pulls = tx.pulls_on(&f.repo, &r.branch)?;
-                let open: Vec<i64> = pulls
-                    .iter()
-                    .filter(|p| matches!(p.state.as_str(), "open" | "red"))
-                    .map(|p| p.number)
-                    .collect();
-                f.author(open.last().copied(), &r.branch, Happened::Red, &mut pages)?;
-                for number in open {
-                    f.seen(number, &r.branch, "red")?;
-                    f.watchers(number, Happened::Red, &mut pages)?;
-                }
-            }
-            RunOutcome::Other => {}
-        },
+        }
         _ => {}
     }
     Ok(pages.into_vec())
@@ -246,7 +265,8 @@ impl Store {
             if let Some(seen) = tx.pull_seen(repo, number)?
                 && seen.state != "open"
             {
-                return Ok(Ok(Some(seen.state)));
+                let state = seen.state.lines().next().unwrap_or_default();
+                return Ok(Ok(Some(state.to_string())));
             }
             tx.add_watch(repo, number, handle, now)?;
             Ok(Ok(None))
