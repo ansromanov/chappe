@@ -149,7 +149,8 @@ fn host_html(out: &mut String, h: &HostRow, now: i64) {
                 None => "h-unknown",
             };
             // The detail of a failed check may be in its action already.
-            let told = h.actions.iter().any(|a| a.text.contains(&c.detail));
+            let own = format!("{} failed: {}", c.name, c.detail);
+            let told = !c.detail.is_empty() && h.actions.iter().any(|a| a.text.starts_with(&own));
             let detail = if c.ok == Some(false) && told {
                 "see above"
             } else {
