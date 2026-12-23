@@ -68,3 +68,20 @@ fn the_file_is_taken_again_only_when_it_changes_and_a_bad_one_is_reported_once()
     assert!(file.poll(Err("gone".into())).unwrap().is_err());
     assert!(file.poll(Ok(good)).unwrap().is_ok());
 }
+
+/// At start there is no previous policy: a broken file must stop the service, or retention would
+/// delete what the file meant to keep.
+#[test]
+fn a_file_that_cannot_be_taken_is_an_error_to_its_caller() {
+    let dir = std::env::temp_dir().join(format!("policy-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("policy.json");
+    std::fs::write(&path, "{").unwrap();
+    let store = crate::store::Store::open_in_memory().unwrap();
+    let mut file = PolicyFile::new(Policy::default());
+    assert!(file.reload(&path, &store).is_err());
+    std::fs::write(&path, r#"{"retention":{"keep":0}}"#).unwrap();
+    assert!(file.reload(&path, &store).is_ok());
+    assert_eq!(store.policy().global(RETENTION), 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}

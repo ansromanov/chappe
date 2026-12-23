@@ -57,7 +57,7 @@ fn prune(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     let store = Store::open_db(&config.db)?;
     store.set_policy(config.policy.clone());
     if let Some(path) = &config.policy_file {
-        PolicyFile::new(config.policy.clone()).reload(path, &store);
+        PolicyFile::new(config.policy.clone()).reload(path, &store)?;
     }
     let out = chappe_bus::retention::run(
         args,
@@ -78,7 +78,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     store.set_policy(config.policy.clone());
     let mut policy_file = PolicyFile::new(config.policy.clone());
     if let Some(path) = &config.policy_file {
-        policy_file.reload(path, &store);
+        policy_file.reload(path, &store)?;
     }
     store.set_expected_machines(&config.expected_machines);
     store.ensure_projects(&config.projects)?;
@@ -136,7 +136,8 @@ async fn reload_policy(state: chappe_bus::web::Shared, path: PathBuf, mut file: 
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
     loop {
         tick.tick().await;
-        file.reload(&path, &state.store);
+        // A rejected file is logged by the reload; the previous policy stays.
+        let _ = file.reload(&path, &state.store);
     }
 }
 

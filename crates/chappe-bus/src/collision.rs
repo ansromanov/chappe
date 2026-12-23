@@ -97,6 +97,11 @@ pub(crate) fn notice(path: &str, repo: &str, with: &str, branch: Option<&str>) -
 
 /// Leaves a note for both sessions of each new collision of `session`'s fresh edits.
 /// Returns how many pairs were told.
+/// How long a told pair is remembered: at least a day, and until it may be told again.
+fn remember_for(tell_again: i64) -> i64 {
+    tell_again.max(24 * 3600)
+}
+
 pub(crate) fn tell_in(
     tx: &dyn Tx,
     session: &Session,
@@ -112,7 +117,7 @@ pub(crate) fn tell_in(
         now - crate::policy::globals::gone_after(),
         now - crate::policy::globals::tell_again(),
     )?;
-    tx.forget_collisions(now - 24 * 3600)?;
+    tx.forget_collisions(now - remember_for(crate::policy::globals::tell_again()))?;
     tx.forget_introductions(now - 24 * 3600)?;
     let Some(me) = rows.iter().find(|r| r.handle == handle) else {
         return Ok(0);

@@ -229,12 +229,14 @@ pub(crate) fn introduce_in(
         let (a, b) = crate::collision::pair(&by.handle, &intro.other);
         tx.record_introduction(a, b, &key, now)?;
         tx.ensure_project(project)?;
+        let max = policy.get(project, crate::policy::MAX_TEXT_CHARS) as usize;
+        let text: String = intro.text.chars().take(max).collect();
         let id = tx.add_message(&NewRecord::plain(
             project,
             GENERAL,
             CHAPPE,
             Kind::Notice,
-            &intro.text,
+            &text,
             now,
         ))?;
         tx.queue_message(id, &intro.to)?;

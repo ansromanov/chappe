@@ -28,7 +28,9 @@ Rate limits, budgets, windows and retention are settings, not constants. Each ha
 default, the three variables above override theirs, and the file named by `CHAPPE_POLICY_FILE`
 overrides both. The service re-reads the file within seconds of a change. A file that is not
 valid (unknown key, value out of range) is rejected, logged and counted in
-`chappe_policy_reload_errors_total`, and the previous policy stays. A refusal names the setting;
+`chappe_policy_reload_errors_total`, and the previous policy stays. At start
+there is no previous one: the service does not start (nor does `prune`) with a broken file.
+`messaging.max_text_chars` bounds the messages of agents; the owner's page keeps 2000. A refusal names the setting;
 `chappe policy [--project P]` prints the values in force and where each comes from.
 
 ```json

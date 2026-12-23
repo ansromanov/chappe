@@ -30,22 +30,25 @@ impl PolicyFile {
 }
 
 impl PolicyFile {
-    /// Reads `path` and takes a changed policy into force. An invalid file is logged and
-    /// counted; the previous policy stays.
-    pub fn reload(&mut self, path: &Path, store: &Store) {
+    /// Reads `path` and takes a changed policy into force. An invalid file is logged, counted
+    /// and returned as an error; the previous policy stays. At start there is none: the caller
+    /// stops, or retention would delete what the file meant to keep.
+    pub fn reload(&mut self, path: &Path, store: &Store) -> Result<(), String> {
         let read = std::fs::read_to_string(path).map_err(|e| format!("cannot read it: {e}"));
         match self.poll(read) {
-            None => {}
+            None => Ok(()),
             Some(Ok(policy)) => {
                 policy.apply_globals();
                 store.set_policy(policy);
                 eprintln!("chappe-bus: policy file loaded");
+                Ok(())
             }
             Some(Err(why)) => {
                 store
                     .metrics()
                     .inc("chappe_policy_reload_errors_total", &[]);
                 eprintln!("chappe-bus: policy file rejected, the previous policy stays: {why}");
+                Err(format!("policy file: {why}"))
             }
         }
     }

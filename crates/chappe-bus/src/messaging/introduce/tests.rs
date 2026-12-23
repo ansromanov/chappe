@@ -450,3 +450,20 @@ fn a_dormant_claim_on_an_open_pull_request_is_introduced() {
     merged(&s, "d2", &"e".repeat(40), T0 + 120);
     assert_eq!(intros(&s, &bob).len(), 1);
 }
+
+#[test]
+fn an_introduction_is_no_longer_than_the_projects_text_limit() {
+    let s = store();
+    s.set_policy(
+        crate::policy::Policy::default()
+            .with_file(r#"{"projects":{"app":{"messaging":{"max_text_chars":200}}}}"#)
+            .unwrap(),
+    );
+    let a = on(&s, "host-a", "feat/x", "one");
+    let b = on(&s, "host-b", "feat/y", "two");
+    collide(&s, &"a/very/long/path/".repeat(10), &a, &b, T0 + 1);
+    merged(&s, "d1", "0123abcd", T0 + 2);
+    let got = intros(&s, &b);
+    assert_eq!(got.len(), 1);
+    assert!(got[0].1.chars().count() <= 200, "{}", got[0].1);
+}
