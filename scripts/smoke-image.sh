@@ -44,7 +44,10 @@ done
 fail() { echo "FAIL: $1" >&2; docker logs "$name" >&2 || true; exit 1; }
 
 who="$(curl -s -H "Authorization: Bearer $token" "http://127.0.0.1:$port/v1/whoami")"
-[ "$who" = '{"machine":"laptop","tool":"claude"}' ] || fail "whoami with a token said: $who"
+case "$who" in
+  '{"machine":"laptop","tool":"claude","version":"'*'"}') ;;
+  *) fail "whoami with a token said: $who" ;;
+esac
 [ "$(code "http://127.0.0.1:$port/v1/whoami")" = "401" ] || fail "a request without a token was not refused"
 [ "$(code "http://127.0.0.1:$port/")" = "200" ] || fail "the page did not open"
 docker cp "$name:/data/chappe-bus.db" "$dir/chappe-bus.db" >/dev/null 2>&1 || fail "no database in the data volume"

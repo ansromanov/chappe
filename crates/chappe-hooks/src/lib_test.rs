@@ -702,7 +702,7 @@ fn a_client_or_daemon_older_than_the_service_is_told_how_to_update() {
     assert!(!version::older("nonsense", "0.17.0"));
     let line = version::stale("chappe", "0.1.0", Some("9.0.0")).unwrap();
     assert!(
-        line.contains("install.sh") && line.contains("0.1.0"),
+        line.contains("/install.") && line.contains("0.1.0"),
         "{line}"
     );
     assert!(version::stale("chappe", "9.0.0", None).is_none());
