@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.19.0 (2026-12-23)
+
+### Bug fixes
+- **host:** Send one row per service key, and name an answer without a model (#323)
+- Install over running binaries and stop chappe-host from ignoring arguments (#321)
+
+### Features
+- Leases, quiet requests and watched pull requests (#319)
+- Usage statistics of all sessions: tokens, messages, cost share and review (#322)
+
 ## v0.18.1 (2026-12-23)
 
 ### Bug fixes
