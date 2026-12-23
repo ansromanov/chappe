@@ -22,7 +22,8 @@ pub fn manifest(name: &str, hooks_url: &str, redirect: &str) -> Value {
     let hooks_url = hooks_url.trim_end_matches('/');
     json!({
         "name": name,
-        "url": "https://github.com/ansromanov/chappe",
+        // The page GitHub shows for the App: the service's own address.
+        "url": hooks_url,
         "hook_attributes": {"url": format!("{hooks_url}/hooks/github"), "active": true},
         "redirect_url": redirect,
         "public": false,

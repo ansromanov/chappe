@@ -145,8 +145,8 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
-    let polling = config.forges.github.as_ref().is_some_and(|g| g.poll);
-    service::spawn(state.clone(), hosts, polling);
+    state.set_max_hook_body(config.forges.max_body);
+    service::spawn(state.clone(), hosts, &config.forges);
     tokio::spawn(digests(state.clone()));
     tokio::spawn(coordination(state.clone()));
     if let Some(path) = config.policy_file.clone() {

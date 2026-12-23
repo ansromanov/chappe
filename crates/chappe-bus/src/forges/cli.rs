@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use super::config::ForgesConfig;
 use super::manifest::{Flow, manifest, router};
 use super::service::Hosts;
 use crate::config::Config;
@@ -60,13 +61,16 @@ pub struct Create {
     pub org: Option<String>,
     pub name: String,
     pub listen: SocketAddr,
+    /// The pages and the API of GitHub.
+    pub web: String,
+    pub api: String,
 }
 
 impl Create {
     pub fn action(&self) -> String {
         match &self.org {
-            Some(org) => format!("https://github.com/organizations/{org}/settings/apps/new"),
-            None => "https://github.com/settings/apps/new".into(),
+            Some(org) => format!("{}/organizations/{org}/settings/apps/new", self.web),
+            None => format!("{}/settings/apps/new", self.web),
         }
     }
 
@@ -75,10 +79,7 @@ impl Create {
     }
 }
 
-pub fn create_args(
-    args: &[&str],
-    env: impl Fn(&str) -> Option<String>,
-) -> Result<Create, String> {
+pub fn create_args(args: &[&str], env: impl Fn(&str) -> Option<String>) -> Result<Create, String> {
     let mut url = env("CHAPPE_HOOKS_URL");
     let mut dir = env("CHAPPE_GITHUB_APP_DIR");
     let mut org = None;
@@ -98,20 +99,27 @@ pub fn create_args(
             _ => return Err(CREATE_USAGE.into()),
         }
     }
+    let forges = ForgesConfig::from_lookup(|k| match k {
+        // Only the addresses of GitHub are read here.
+        "CHAPPE_GITHUB_WEB_URL" | "CHAPPE_GITHUB_API_URL" => env(k),
+        _ => None,
+    })?;
     let org_ok = |o: &String| o.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     if !org.as_ref().is_none_or(org_ok) {
         return Err("--org: the name of an organization".into());
     }
     Ok(Create {
-        hooks_url: url
-            .filter(|u| u.starts_with("https://"))
-            .ok_or("--url (or CHAPPE_HOOKS_URL): the https address GitHub reaches the receiver at")?,
+        hooks_url: url.filter(|u| u.starts_with("https://")).ok_or(
+            "--url (or CHAPPE_HOOKS_URL): the https address GitHub reaches the receiver at",
+        )?,
         dir: dir.ok_or(CREATE_USAGE)?.into(),
         org,
         name,
         listen: listen
             .parse()
             .map_err(|e| format!("--listen {listen:?}: {e}"))?,
+        web: forges.github_web,
+        api: forges.github_api,
     })
 }
 
@@ -127,7 +135,7 @@ pub async fn run_create(args: &[&str]) -> Result<(), String> {
     let flow = Flow {
         manifest: manifest(&create.name, &create.hooks_url, &create.redirect()),
         action: create.action(),
-        api: "https://api.github.com".into(),
+        api: create.api.clone(),
         state: random.iter().map(|b| format!("{b:02x}")).collect(),
         dir: create.dir.clone(),
         http: Box::new(UreqClient::new(Duration::from_secs(30))),

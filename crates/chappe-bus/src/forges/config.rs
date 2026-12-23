@@ -2,16 +2,24 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::time::Duration;
 
+use crate::policy::duration;
 use crate::repos::Mode;
+
+/// What the settings are without their variables.
+const SYNC_EVERY_SECS: u64 = 5 * 60;
+const POLL_EVERY_SECS: u64 = 60;
+const TIMEOUT_SECS: u64 = 20;
+const MAX_BODY: usize = 1024 * 1024;
+const GITHUB_WEB: &str = "https://github.com";
+const GITHUB_API: &str = "https://api.github.com";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GitHubSettings {
     /// `CHAPPE_GITHUB_APP_DIR`: `app-id`, `private-key.pem` and `webhook-secret`, as
     /// `github-app create` writes them.
     pub dir: PathBuf,
-    /// `CHAPPE_GITHUB_API_URL`.
-    pub api: String,
     /// `CHAPPE_GITHUB_MODE=poll`: nothing reaches the service, so it asks for the deliveries.
     pub poll: bool,
 }
@@ -35,8 +43,20 @@ pub fn read_secret(variable: &str, path: &std::path::Path) -> Result<String, Str
     Ok(text.trim().to_string())
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForgesConfig {
+    /// `CHAPPE_FORGES_SYNC_EVERY`: how often `forges sync` runs in the service.
+    pub sync_every: Duration,
+    /// `CHAPPE_GITHUB_POLL_EVERY`: how often the deliveries are asked for in poll mode.
+    pub poll_every: Duration,
+    /// `CHAPPE_FORGES_TIMEOUT`: how long one call to a forge may take.
+    pub timeout: Duration,
+    /// `CHAPPE_HOOKS_MAX_BODY`: the largest webhook body, in bytes.
+    pub max_body: usize,
+    /// `CHAPPE_GITHUB_WEB_URL`: the pages of GitHub, for `github-app create`.
+    pub github_web: String,
+    /// `CHAPPE_GITHUB_API_URL`.
+    pub github_api: String,
     /// `CHAPPE_REPOSITORIES`: `all` (default) or `opt-in`.
     pub repositories: Mode,
     /// `CHAPPE_HOOKS_LISTEN`: a listener that serves `/hooks/*` and nothing else.
@@ -70,8 +90,6 @@ impl ForgesConfig {
             None => None,
             Some(dir) => Some(GitHubSettings {
                 dir: dir.into(),
-                api: url("CHAPPE_GITHUB_API_URL")
-                    .unwrap_or_else(|| "https://api.github.com".into()),
                 poll: match get("CHAPPE_GITHUB_MODE").as_deref() {
                     None | Some("webhook") => false,
                     Some("poll") => true,
@@ -96,7 +114,27 @@ impl ForgesConfig {
                 })
             }
         };
+        let time = |name: &str, default: u64| match get(name) {
+            None => Ok(Duration::from_secs(default)),
+            Some(v) => duration(&v)
+                .and_then(|s| u64::try_from(s).ok())
+                .filter(|s| *s > 0)
+                .map(Duration::from_secs)
+                .ok_or_else(|| format!("{name} {v:?}: a time of at least 1s (30s, 5m, 1h)")),
+        };
+        let max_body = match get("CHAPPE_HOOKS_MAX_BODY") {
+            None => MAX_BODY,
+            Some(v) => v.parse().ok().filter(|n| *n > 0).ok_or_else(|| {
+                format!("CHAPPE_HOOKS_MAX_BODY {v:?}: a number of bytes of at least 1")
+            })?,
+        };
         Ok(ForgesConfig {
+            sync_every: time("CHAPPE_FORGES_SYNC_EVERY", SYNC_EVERY_SECS)?,
+            poll_every: time("CHAPPE_GITHUB_POLL_EVERY", POLL_EVERY_SECS)?,
+            timeout: time("CHAPPE_FORGES_TIMEOUT", TIMEOUT_SECS)?,
+            max_body,
+            github_web: url("CHAPPE_GITHUB_WEB_URL").unwrap_or_else(|| GITHUB_WEB.into()),
+            github_api: url("CHAPPE_GITHUB_API_URL").unwrap_or_else(|| GITHUB_API.into()),
             repositories,
             hooks_listen,
             hooks_url,

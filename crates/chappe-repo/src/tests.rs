@@ -85,9 +85,19 @@ fn the_published_schema_names_the_same_keys_and_values() {
     };
     assert_eq!(
         keys(&schema["properties"]),
-        ["events", "limits", "notify", "project", "resources", "version"]
+        [
+            "events",
+            "limits",
+            "notify",
+            "project",
+            "resources",
+            "version"
+        ]
     );
-    assert_eq!(keys(&schema["properties"]["limits"]["properties"]), ["messages_per_hour"]);
+    assert_eq!(
+        keys(&schema["properties"]["limits"]["properties"]),
+        ["messages_per_hour"]
+    );
     assert_eq!(
         keys(&schema["properties"]["notify"]["properties"]),
         ["conflict", "merged", "red"]
@@ -100,4 +110,20 @@ fn the_published_schema_names_the_same_keys_and_values() {
         .collect();
     assert_eq!(events, Event::ALL.map(Event::name));
     assert_eq!(schema["additionalProperties"], false);
+}
+
+#[test]
+fn every_refused_value_names_its_field_once() {
+    for (text, field) in [
+        ("version: 2", "version"),
+        ("project: [a]", "project"),
+        ("events: [push]", "events"),
+        ("resources: ['a b']", "resources"),
+        ("limits: {messages_per_hour: soon}", "messages_per_hour"),
+        ("limits: {messages_per_hour: 0}", "messages_per_hour"),
+        ("notify: {red: all}", "notify.red"),
+    ] {
+        let reason = parse(text).unwrap_err().reason;
+        assert_eq!(reason.matches(field).count(), 1, "{text}: {reason}");
+    }
 }

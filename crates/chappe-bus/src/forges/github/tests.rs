@@ -49,14 +49,20 @@ fn the_app_signs_its_own_token_with_its_key() {
     let jwt = creds.jwt(1_800_000_000).unwrap();
     let parts: Vec<&str> = jwt.split('.').collect();
     let claims: Value = serde_json::from_slice(&unbase64url(parts[1])).unwrap();
-    assert_eq!(claims, json!({"iat": 1_799_999_940, "exp": 1_800_000_540, "iss": "42"}));
+    assert_eq!(
+        claims,
+        json!({"iat": 1_799_999_940, "exp": 1_800_000_540, "iss": "42"})
+    );
     let header: Value = serde_json::from_slice(&unbase64url(parts[0])).unwrap();
     assert_eq!(header["alg"], "RS256");
     aws_lc_rs::signature::UnparsedPublicKey::new(
         &aws_lc_rs::signature::RSA_PKCS1_2048_8192_SHA256,
         key.public_key_raw(),
     )
-    .verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &unbase64url(parts[2]))
+    .verify(
+        format!("{}.{}", parts[0], parts[1]).as_bytes(),
+        &unbase64url(parts[2]),
+    )
     .unwrap();
     let bad = AppCreds::new("42", "not a key").err().unwrap();
     assert!(!bad.contains("not a key"), "{bad}");
@@ -77,13 +83,29 @@ fn the_repositories_of_every_installation_and_their_files_are_read() {
     let repos = app.repositories().unwrap();
     assert_eq!(repos[0].full_name, "acme/web");
     assert!(!repos[0].admin, "the App has one hook for all");
-    assert_eq!(app.file(&repos[0], ".chappe.yaml").unwrap().as_deref(), Some("project: shop\n"));
+    assert_eq!(
+        app.file(&repos[0], ".chappe.yaml").unwrap().as_deref(),
+        Some("project: shop\n")
+    );
     assert_eq!(app.file(&repos[0], "chappe.yaml").unwrap(), None);
     let sent = http.sent.lock().unwrap();
-    let auth = |i: usize| sent[i].headers.iter().find(|h| h.0 == "authorization").unwrap().1.clone();
+    let auth = |i: usize| {
+        sent[i]
+            .headers
+            .iter()
+            .find(|h| h.0 == "authorization")
+            .unwrap()
+            .1
+            .clone()
+    };
     assert!(auth(0).starts_with("Bearer ey"));
     assert_eq!(auth(3), "Bearer t-made-up");
-    assert!(sent[3].headers.iter().any(|h| h.1 == "application/vnd.github.raw+json"));
+    assert!(
+        sent[3]
+            .headers
+            .iter()
+            .any(|h| h.1 == "application/vnd.github.raw+json")
+    );
 }
 
 #[test]
@@ -104,12 +126,23 @@ fn the_deliveries_since_the_last_one_are_fetched_oldest_first() {
             200,
             r#"[{"id": 3, "guid": "c"}, {"id": 2, "guid": "b"}, {"id": 1, "guid": "a"}]"#,
         )
-        .on(&format!("GET {API}/app/hook/deliveries/2"), 200, &detail("b", "release"))
-        .on(&format!("GET {API}/app/hook/deliveries/3"), 200, &detail("c", "issues"));
+        .on(
+            &format!("GET {API}/app/hook/deliveries/2"),
+            200,
+            &detail("b", "release"),
+        )
+        .on(
+            &format!("GET {API}/app/hook/deliveries/3"),
+            200,
+            &detail("c", "issues"),
+        );
     let (app, _) = app(http, &key());
     let (got, last) = app.deliveries(1).unwrap();
     assert_eq!(last, 3);
-    let seen: Vec<(&str, &str)> = got.iter().map(|d| (d.id.as_str(), d.event.as_str())).collect();
+    let seen: Vec<(&str, &str)> = got
+        .iter()
+        .map(|d| (d.id.as_str(), d.event.as_str()))
+        .collect();
     assert_eq!(seen, [("b", "release"), ("c", "issues")]);
     assert_eq!(got[0].payload, json!({"n": "b"}));
 }

@@ -19,9 +19,9 @@ use crate::store::now;
 use crate::web::Shared;
 
 /// Webhook bodies are bigger than a form post: a pull request is tens of kilobytes.
-const MAX_BODY: usize = 1024 * 1024;
+pub(crate) const MAX_BODY: usize = 1024 * 1024;
 
-pub fn routes() -> Router<Shared> {
+pub fn routes(max_body: usize) -> Router<Shared> {
     let mut router = Router::new();
     for forge in forges() {
         router = router.route(
@@ -31,7 +31,7 @@ pub fn routes() -> Router<Shared> {
                     receive(forge, state, headers, body)
                 },
             )
-            .layer(DefaultBodyLimit::max(MAX_BODY)),
+            .layer(DefaultBodyLimit::max(max_body)),
         );
     }
     router

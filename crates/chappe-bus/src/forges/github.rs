@@ -202,7 +202,10 @@ impl RepoHost for GitHubApp {
                 tokens.insert(name.to_string(), token.to_string());
                 out.push(RepoInfo {
                     full_name: name.to_string(),
-                    default_branch: repo["default_branch"].as_str().unwrap_or("main").to_string(),
+                    default_branch: repo["default_branch"]
+                        .as_str()
+                        .unwrap_or("main")
+                        .to_string(),
                     admin: false,
                 });
             }

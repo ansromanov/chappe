@@ -104,7 +104,7 @@ fn version<'de, D: Deserializer<'de>>(d: D) -> Result<(), D::Error> {
     match u64::deserialize(d) {
         Ok(1) => Ok(()),
         Ok(v) => Err(D::Error::custom(format!("version: {v} is not known, only 1"))),
-        Err(e) => Err(D::Error::custom(format!("version: {e}"))),
+        Err(e) => Err(e),
     }
 }
 
@@ -140,8 +140,7 @@ fn resources<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
 }
 
 fn per_hour<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
-    let n = i64::deserialize(d)
-        .map_err(|e| D::Error::custom(format!("messages_per_hour: {e}")))?;
+    let n = i64::deserialize(d)?;
     match (1..=10_000).contains(&n) {
         true => Ok(Some(n)),
         false => Err(D::Error::custom(format!(

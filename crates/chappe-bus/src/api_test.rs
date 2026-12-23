@@ -1940,7 +1940,10 @@ async fn the_effective_values_of_a_repository_are_told_to_an_agent() {
     assert_eq!(call(&app, get(None)).await.0, StatusCode::UNAUTHORIZED);
     let (status, _, body) = call(&app, get(Some(TOKEN))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains(r#""project":"shop""#) && body.contains("line 3: unknown field"), "{body}");
+    assert!(
+        body.contains(r#""project":"shop""#) && body.contains("line 3: unknown field"),
+        "{body}"
+    );
     let bad = api("GET", "/v1/repository?repo=nope", Some(TOKEN), None);
     assert_eq!(call(&app, bad).await.0, StatusCode::BAD_REQUEST);
 }

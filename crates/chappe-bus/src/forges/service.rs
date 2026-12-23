@@ -1,7 +1,7 @@
 //! The service's side of the forges: the clients its settings describe, one `sync` of all, the
 //! poll for deliveries, and the loops that run them.
 
-use std::time::Duration;
+use std::time::Instant;
 
 use super::config::{ForgesConfig, read_secret};
 use super::gitea::Gitea;
@@ -12,10 +12,6 @@ use crate::http::UreqClient;
 use crate::store::{Store, now};
 use crate::web::Shared;
 
-const SYNC_EVERY: Duration = Duration::from_secs(5 * 60);
-const POLL_EVERY: Duration = Duration::from_secs(60);
-const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
-
 #[derive(Default)]
 pub struct Hosts {
     pub github: Option<GitHubApp>,
@@ -24,12 +20,12 @@ pub struct Hosts {
 
 impl Hosts {
     pub fn from_config(config: &ForgesConfig, secret: Option<&str>) -> Result<Hosts, String> {
-        let client = || Box::new(UreqClient::new(HTTP_TIMEOUT));
+        let client = || Box::new(UreqClient::new(config.timeout));
         let github = match &config.github {
             None => None,
             Some(g) => {
                 let creds = AppCreds::new(&g.read("app-id")?, &g.read("private-key.pem")?)?;
-                Some(GitHubApp::new(&g.api, creds, client(), now))
+                Some(GitHubApp::new(&config.github_api, creds, client(), now))
             }
         };
         let gitea = match (&config.gitea, &config.hooks_url) {
@@ -79,22 +75,40 @@ pub fn poll(state: &Shared, app: &GitHubApp, cursor: &mut i64) -> Result<(), Str
     Ok(())
 }
 
-/// Runs `sync` every few minutes, and the poll every minute when `polling`. On threads of
-/// their own: the calls to a forge block.
-pub fn spawn(state: Shared, hosts: Hosts, polling: bool) {
+/// Runs `sync` every `sync_every`, and the poll every `poll_every` when the App is set to
+/// it. On threads of their own: the calls to a forge block.
+pub fn spawn(state: Shared, hosts: Hosts, config: &ForgesConfig) {
+    let polling = config.github.as_ref().is_some_and(|g| g.poll);
+    let (sync_every, poll_every) = (config.sync_every, config.poll_every);
     if hosts.is_empty() {
         return;
     }
     tokio::spawn(async move {
         let mut hosts = hosts;
         let mut cursor = 0;
-        let mut tick = tokio::time::interval(POLL_EVERY);
-        let every = (SYNC_EVERY.as_secs() / POLL_EVERY.as_secs()).max(1);
-        for round in 0u64.. {
+        let step = if polling {
+            poll_every.min(sync_every)
+        } else {
+            sync_every
+        };
+        let mut tick = tokio::time::interval(step);
+        // When each was run last.
+        let (mut synced, mut polled) = (None::<Instant>, None::<Instant>);
+        loop {
             tick.tick().await;
+            let now = Instant::now();
+            let due = |last: Option<Instant>, every| last.is_none_or(|l| now - l >= every);
+            let sync_due = due(synced, sync_every);
+            let poll_due = polling && due(polled, poll_every);
+            if sync_due {
+                synced = Some(now);
+            }
+            if poll_due {
+                polled = Some(now);
+            }
             let state = state.clone();
             let done = tokio::task::spawn_blocking(move || {
-                if round % every == 0 {
+                if sync_due {
                     let (plan, failed) = hosts.sync_all(&state.store, true);
                     for line in plan {
                         eprintln!("chappe-bus: forges: {line}");
@@ -103,7 +117,7 @@ pub fn spawn(state: Shared, hosts: Hosts, polling: bool) {
                         eprintln!("chappe-bus: forges: {why}");
                     }
                 }
-                if polling
+                if poll_due
                     && let Some(app) = &hosts.github
                     && let Err(e) = poll(&state, app, &mut cursor)
                 {

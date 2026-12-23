@@ -20,11 +20,16 @@ fn polled_deliveries_are_taken_as_webhooks_are_and_only_once() {
                          "repository": {"full_name": "acme/web"}});
     let http = Arc::new(
         FakeHttp::default()
-            .on(&format!("GET {API}/app/hook/deliveries?per_page=100"), 200, r#"[{"id": 5}]"#)
+            .on(
+                &format!("GET {API}/app/hook/deliveries?per_page=100"),
+                200,
+                r#"[{"id": 5}]"#,
+            )
             .on(
                 &format!("GET {API}/app/hook/deliveries/5"),
                 200,
-                &json!({"guid": "g1", "event": "release", "request": {"payload": payload}}).to_string(),
+                &json!({"guid": "g1", "event": "release", "request": {"payload": payload}})
+                    .to_string(),
             ),
     );
     let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_RSA_SHA256).unwrap();
@@ -35,5 +40,12 @@ fn polled_deliveries_are_taken_as_webhooks_are_and_only_once() {
     assert_eq!(cursor, 5);
     // After a restart the same deliveries come again.
     poll(&state, &app, &mut 0).unwrap();
-    assert_eq!(state.store.recent_messages("web", EVENTS, 10).unwrap().len(), 1);
+    assert_eq!(
+        state
+            .store
+            .recent_messages("web", EVENTS, 10)
+            .unwrap()
+            .len(),
+        1
+    );
 }
