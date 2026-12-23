@@ -36,6 +36,8 @@ NOT_PAGES = {
     "/app.js",
     "/events",
     "/healthz",
+    # The page of `github-app create`, served by the command on this machine, not by the service.
+    "/created",
     # The Prometheus listener, a port of its own.
     "/metrics",
     "/hosts.json",

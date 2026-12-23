@@ -254,6 +254,7 @@ fn fill_the_rest(c: &Connection) {
          INSERT INTO usage_limits VALUES ('a', 'codex', 'seven_day', 1800000000, 1, 2, 3);
          INSERT INTO usage_accounts VALUES ('a', 'claude', 'max', 1800000000);
          INSERT INTO usage_formats VALUES ('m', 'codex', '9', 1800000000);
+         INSERT INTO repo_files VALUES ('github', 'acme/demo', '.chappe.yaml', '', NULL, 1800000000);
          INSERT INTO usage_salt VALUES (1, 'salt');
          INSERT INTO notes (handle, text, created_at, delivered_at)
              VALUES ('dev@host-a', 'a note', 1800000000, NULL);
