@@ -2,6 +2,7 @@
 //! PostgreSQL DDL side by side (ADR 0004, decision 7).
 
 mod postgres;
+mod repos;
 mod usage;
 
 /// One step of the schema. Both fields are required, so a step cannot be added for one
@@ -786,6 +787,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
 ",
     },
     usage::COUNTERS,
+    repos::FILES,
 ];
 
 /// The index of the first step whose PostgreSQL side is not [`BEFORE_POSTGRES`].

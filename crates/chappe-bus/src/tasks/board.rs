@@ -186,6 +186,17 @@ pub fn board(
     sessions: &[Session],
     now: i64,
 ) -> Vec<ProjectTasks> {
+    board_in(tasks, claims, sessions, now, &project_of)
+}
+
+/// [`board`] with the project of each repository decided by `project_of`.
+pub fn board_in(
+    tasks: &[StoredTask],
+    claims: &[Claim],
+    sessions: &[Session],
+    now: i64,
+    project_of: &dyn Fn(&str) -> Option<String>,
+) -> Vec<ProjectTasks> {
     let mut projects: Vec<ProjectTasks> = Vec::new();
     for t in tasks.iter().filter(|t| t.fact.kind == TaskKind::Issue) {
         let f = &t.fact;

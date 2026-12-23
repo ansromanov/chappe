@@ -113,6 +113,7 @@ pub(crate) const TABLES: &[Table] = &[
     table("pull_seen", &["repo", "number", "branch", "state", "at"]),
     table("watches", &["repo", "number", "handle", "at"]),
     table("told_once", &["key", "at"]),
+    table("repo_files", &["forge", "repo", "file", "good", "error", "at"]),
     table("usage_counts", &["machine", "tool", "session", "subagent", "model", "at", "account", "project", "handle", "input", "cache_read", "cache_write", "output", "calls", "direct"]),
     table("usage_bus", &["machine", "tool", "session", "project", "handle", "at", "n"]),
     table("usage_limits", &["account", "tool", "win", "at", "used_permille", "resets_at", "observed_at"]),

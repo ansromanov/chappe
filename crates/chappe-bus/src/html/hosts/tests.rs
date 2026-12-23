@@ -36,6 +36,7 @@ fn page(machines: Vec<MachineFacts>) -> String {
     let hosts: Vec<HostRow> = machines.iter().map(|f| host_health(f, NOW)).collect();
     let view = HostsView {
         webhooks: Vec::new(),
+        repositories: vec![],
         now: NOW,
         summary: summary(&hosts),
         hosts,
@@ -120,6 +121,7 @@ fn an_expected_machine_that_never_joined_is_a_row_and_an_action() {
     );
     let view = HostsView {
         webhooks: Vec::new(),
+        repositories: vec![],
         now: NOW,
         summary: summary(&hosts),
         hosts,

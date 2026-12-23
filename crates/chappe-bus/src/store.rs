@@ -64,6 +64,8 @@ pub struct Store {
     quiet_after_secs: i64,
     /// Machines the Hosts page lists even when none has joined (`CHAPPE_EXPECTED_MACHINES`).
     expected_machines: Vec<String>,
+    /// `CHAPPE_REPOSITORIES`.
+    repositories_mode: crate::repos::Mode,
     /// The coordination policy in force ([`Store::set_policy`]).
     policy: RwLock<Arc<Policy>>,
     /// Per machine, the version of the client that last registered there. Not stored: it is
@@ -107,6 +109,7 @@ impl Store {
             metrics: std::sync::Arc::new(crate::metrics::Metrics::new()),
             quiet_after_secs: crate::nav_view::DEFAULT_QUIET_AFTER_SECS,
             expected_machines: Vec::new(),
+            repositories_mode: crate::repos::Mode::default(),
             policy: RwLock::default(),
             client_versions: Mutex::default(),
             changed: Mutex::default(),
@@ -168,8 +171,24 @@ impl Store {
             .clone()
     }
 
-    /// Takes `policy` into force, from the next request on.
+    /// Takes `policy` into force, from the next request on; the files of the repositories
+    /// stay.
     pub fn set_policy(&self, policy: Policy) {
+        let repositories = self.policy().repositories().clone();
+        self.put_policy(policy.with_repositories(repositories));
+    }
+
+    /// Whether repositories without a file are taken; takes effect with the next
+    /// [`Store::reload_repositories`].
+    pub fn set_repositories_mode(&mut self, mode: crate::repos::Mode) {
+        self.repositories_mode = mode;
+    }
+
+    pub(crate) fn repositories_mode(&self) -> crate::repos::Mode {
+        self.repositories_mode
+    }
+
+    pub(crate) fn put_policy(&self, policy: Policy) {
         *self
             .policy
             .write()

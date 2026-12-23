@@ -3,7 +3,8 @@
 use super::*;
 use crate::storage::ForgeStore;
 use crate::storage::coord::{
-    BusLease, CoordStore, LeaseWait, METHODS, Mode, PullSeen, Quiet, QuietMember, WebhookUse,
+    BusLease, CoordStore, LeaseWait, METHODS, Mode, PullSeen, Quiet, QuietMember, RepoFileRow,
+    WebhookUse,
 };
 
 const T0: i64 = 1_800_000_000;
@@ -158,5 +159,27 @@ contract_tests! {
             s.coord().webhook_uses(T0 - 1).unwrap(),
             [WebhookUse { forge: "gitea".into(), repo: "acme/demo".into(), used: 1, ignored: 2 }]
         );
+    }
+
+    a_repository_file_is_kept_replaced_and_dropped => |s| {
+        let row = |repo: &str, good: Option<&str>, error: Option<&str>| RepoFileRow {
+            forge: "github".into(),
+            repo: repo.into(),
+            file: ".chappe.yaml".into(),
+            good: good.map(str::to_string),
+            error: error.map(str::to_string),
+            at: T0,
+        };
+        assert!(s.coord().repo_files().unwrap().is_empty());
+        s.coord().put_repo_file(&row("acme/web", Some("project: web"), None)).unwrap();
+        s.coord().put_repo_file(&row("acme/api", None, Some("line 1: bad"))).unwrap();
+        s.coord().put_repo_file(&row("acme/web", Some("project: web"), Some("line 2: no"))).unwrap();
+        assert_eq!(
+            s.coord().repo_files().unwrap(),
+            [row("acme/api", None, Some("line 1: bad")), row("acme/web", Some("project: web"), Some("line 2: no"))]
+        );
+        s.coord().drop_repo_file("gitea", "acme/api").unwrap();
+        s.coord().drop_repo_file("github", "acme/api").unwrap();
+        assert_eq!(s.coord().repo_files().unwrap().len(), 1);
     }
 }

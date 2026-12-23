@@ -715,10 +715,16 @@ fn only_a_new_delivery_of_a_used_event_with_a_project_is_handled() {
         tag: "v1".into(),
         url: "u".into(),
     });
-    let (got, project) = to_handle(true, Some(&event)).unwrap();
+    let (got, project) = to_handle(true, Some(&event), &crate::policy::Policy::default()).unwrap();
     assert_eq!((got, project.as_str()), (&event, "demo"));
-    assert!(to_handle(false, Some(&event)).is_none(), "seen before");
-    assert!(to_handle(true, None).is_none(), "not used");
+    assert!(
+        to_handle(false, Some(&event), &crate::policy::Policy::default()).is_none(),
+        "seen before"
+    );
+    assert!(
+        to_handle(true, None, &crate::policy::Policy::default()).is_none(),
+        "not used"
+    );
     let nameless = ForgeEvent::Merged(Merged {
         repo: "acme/---".into(),
         number: None,
@@ -727,7 +733,10 @@ fn only_a_new_delivery_of_a_used_event_with_a_project_is_handled() {
         base: None,
         default_branch: None,
     });
-    assert!(to_handle(true, Some(&nameless)).is_none(), "no project");
+    assert!(
+        to_handle(true, Some(&nameless), &crate::policy::Policy::default()).is_none(),
+        "no project"
+    );
 }
 
 #[test]

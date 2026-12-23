@@ -32,6 +32,9 @@ pub struct HostsView {
     /// Webhooks that deliver only events the service does not use.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub webhooks: Vec<UnusedHook>,
+    /// Files of repositories the service refuses; the last good version stays in force.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub repositories: Vec<crate::repos::RepoError>,
 }
 
 /// A webhook of which nothing was used in the window (`webhooks.window`).
@@ -128,6 +131,7 @@ impl Store {
             summary: summary(&hosts),
             hosts,
             webhooks: self.unused_hooks(now)?,
+            repositories: self.repository_errors()?,
         })
     }
 
@@ -140,6 +144,8 @@ impl Store {
         Ok(self
             .atomic(|tx| tx.webhook_uses(since))?
             .into_iter()
+            // A repository that did not join ignores everything on purpose.
+            .filter(|u| policy.repositories().joined(&u.repo))
             .filter(|u| u.used == 0 && u.ignored >= after)
             .map(|u| UnusedHook {
                 forge: u.forge,

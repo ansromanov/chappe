@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+chappe-repo = { path = "../chappe-repo" }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "form", "json", "query", "matched-path"] }
 futures-util = { version = "0.3.34", default-features = false }
 postgres = "0.19.15"
