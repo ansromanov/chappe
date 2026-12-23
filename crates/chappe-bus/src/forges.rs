@@ -4,6 +4,13 @@
 
 use chappe_repo::{NAMES, parse, pick};
 
+pub mod cli;
+pub mod config;
+pub mod gitea;
+pub mod github;
+pub mod manifest;
+pub mod service;
+
 use crate::storage::RepoFileRow;
 use crate::store::Store;
 
@@ -34,6 +41,18 @@ pub trait RepoHost {
     ) -> Result<Option<String>, String> {
         Ok(None)
     }
+}
+
+/// A branch name as a value of a query.
+pub(crate) fn query_value(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'/' => {
+                char::from(b).to_string()
+            }
+            other => format!("%{other:02X}"),
+        })
+        .collect()
 }
 
 /// The row a repository should have after reading its two files; `None` for no file.

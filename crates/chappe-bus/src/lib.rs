@@ -16,6 +16,7 @@ pub mod forge;
 pub mod forges;
 pub mod hooks;
 pub mod hosts;
+pub mod http;
 pub mod html;
 pub mod links;
 pub mod message;

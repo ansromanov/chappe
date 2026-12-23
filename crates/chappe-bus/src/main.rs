@@ -2,19 +2,21 @@
 //! `chappe-bus backup <file>` writes a consistent copy of the database.
 //! `chappe-bus migrate-db --from <file>` copies a SQLite database into PostgreSQL.
 //! `chappe-bus prune [--all]` deletes old messages, keeping their numbers for the stats.
+//! `chappe-bus forges sync [--apply]` and `chappe-bus github-app create` connect the forges.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use chappe_bus::auth;
 use chappe_bus::config::Config;
+use chappe_bus::forges::{cli, service};
 use chappe_bus::policy::{PolicyFile, RETENTION};
 use chappe_bus::store::Store;
 use chappe_bus::web::{AppState, serve as serve_web};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-const USAGE: &str = "usage: chappe-bus            run the service (settings in CHAPPE_* variables)\n       chappe-bus backup FILE  copy the database to FILE, which must not exist\n       chappe-bus migrate-db --from SQLITE_FILE [--to URL | --to-env VAR]\n                               copy a SQLite database into an empty PostgreSQL database\n                               (URL by default from CHAPPE_MIGRATE_TO)\n       chappe-bus prune [--all]\n                               delete the messages older than CHAPPE_RETENTION (default 14d), or with\n                               --all every message nobody waits on; the numbers of /stats and /metrics stay";
+const USAGE: &str = "usage: chappe-bus            run the service (settings in CHAPPE_* variables)\n       chappe-bus backup FILE  copy the database to FILE, which must not exist\n       chappe-bus migrate-db --from SQLITE_FILE [--to URL | --to-env VAR]\n                               copy a SQLite database into an empty PostgreSQL database\n                               (URL by default from CHAPPE_MIGRATE_TO)\n       chappe-bus prune [--all]\n                               delete the messages older than CHAPPE_RETENTION (default 14d), or with\n                               --all every message nobody waits on; the numbers of /stats and /metrics stay\n       chappe-bus forges sync [--apply]\n                               read .chappe.yaml of every repository and print, or apply, the plan\n       chappe-bus github-app create --dir DIR [--url HOOKS_URL] [--org ORG]\n                               create the GitHub App by the manifest flow";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -31,6 +33,8 @@ async fn main() -> ExitCode {
             .map(|out| print!("{out}"))
             .map_err(Into::into),
         ["prune", rest @ ..] => prune(rest),
+        ["forges", "sync", rest @ ..] => cli::run_sync(rest).map_err(Into::into),
+        ["github-app", "create", rest @ ..] => cli::run_create(rest).await.map_err(Into::into),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -83,6 +87,13 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     }
     store.set_expected_machines(&config.expected_machines);
     store.ensure_projects(&config.projects)?;
+    store.set_repositories_mode(config.forges.repositories);
+    store.reload_repositories()?;
+    let hosts = service::Hosts::from_config(&config.forges, config.webhook_secret.as_deref())?;
+    let github_secret = match &config.forges.github {
+        Some(app) => Some(app.read("webhook-secret")?),
+        None => None,
+    };
     let tokens = match &config.tokens_dir {
         Some(dir) => {
             let sync = store.sync_tokens(&auth::load_dir(dir)?)?;
@@ -95,7 +106,12 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         chappe_bus::links::set_forge_url(url);
     }
     let (stop, shutdown) = watch::channel(false);
-    let state = AppState::with_webhook_secret(store, shutdown, config.webhook_secret.clone());
+    let state = AppState::with_secrets(
+        store,
+        shutdown,
+        config.webhook_secret.clone(),
+        github_secret,
+    );
     let listener = TcpListener::bind(config.listen).await?;
     eprintln!(
         "chappe-bus: listening on {}, database {}, schema v{}, projects {}, {tokens}, forge webhooks {}",
@@ -119,6 +135,18 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    if let Some(addr) = config.forges.hooks_listen {
+        let public = TcpListener::bind(addr).await?;
+        eprintln!("chappe-bus: webhooks on {addr} (/hooks/* only)");
+        let router = chappe_bus::web::hooks_router(state.clone());
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(public, router).await {
+                eprintln!("chappe-bus: webhook listener: {e}");
+            }
+        });
+    }
+    let polling = config.forges.github.as_ref().is_some_and(|g| g.poll);
+    service::spawn(state.clone(), hosts, polling);
     tokio::spawn(digests(state.clone()));
     tokio::spawn(coordination(state.clone()));
     if let Some(path) = config.policy_file.clone() {
@@ -148,6 +176,10 @@ async fn coordination(state: chappe_bus::web::Shared) {
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
     loop {
         tick.tick().await;
+        // `forges sync` may have run as a process of its own.
+        if let Err(e) = state.store.reload_repositories() {
+            eprintln!("chappe-bus: repository files: {e}");
+        }
         match state.store.sweep_coordination(chappe_bus::store::now()) {
             Ok(pages) => pages.into_iter().for_each(|p| state.notify(p)),
             Err(e) => eprintln!("chappe-bus: coordination sweep: {e}"),

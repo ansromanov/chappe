@@ -4,6 +4,7 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use crate::forges::config::ForgesConfig;
 use crate::policy::{EPHEMERAL_TTL, Policy, RETENTION, WAKES_PER_HOUR};
 
 pub struct Config {
@@ -54,6 +55,8 @@ pub struct Config {
     pub policy: Policy,
     /// `CHAPPE_POLICY_FILE`: the policy file (JSON), re-read when it changes.
     pub policy_file: Option<PathBuf>,
+    /// The forges the service syncs with.
+    pub forges: ForgesConfig,
 }
 
 impl Config {
@@ -102,6 +105,7 @@ impl Config {
             policy_file: get("CHAPPE_POLICY_FILE")
                 .filter(|v| !v.trim().is_empty())
                 .map(PathBuf::from),
+            forges: ForgesConfig::from_lookup(&get)?,
         })
     }
 }

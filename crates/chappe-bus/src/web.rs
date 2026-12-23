@@ -39,6 +39,8 @@ pub struct AppState {
     pub shutdown: watch::Receiver<bool>,
     /// The secret of the forge webhooks; without it `/hooks/*` answers 404.
     pub webhook_secret: Option<String>,
+    /// The secret of the GitHub App, for `/hooks/github` alone.
+    pub github_secret: Option<String>,
 }
 
 impl AppState {
@@ -48,6 +50,7 @@ impl AppState {
             events: broadcast::channel(64).0,
             shutdown,
             webhook_secret: None,
+            github_secret: None,
         })
     }
 
@@ -57,11 +60,22 @@ impl AppState {
         shutdown: watch::Receiver<bool>,
         secret: Option<String>,
     ) -> Arc<AppState> {
+        AppState::with_secrets(store, shutdown, secret, None)
+    }
+
+    /// With the secret of a GitHub App next to the general one.
+    pub fn with_secrets(
+        store: Store,
+        shutdown: watch::Receiver<bool>,
+        secret: Option<String>,
+        github: Option<String>,
+    ) -> Arc<AppState> {
         Arc::new(AppState {
             store,
             events: broadcast::channel(64).0,
             shutdown,
             webhook_secret: secret,
+            github_secret: github,
         })
     }
 
@@ -72,6 +86,11 @@ impl AppState {
 }
 
 pub type Shared = Arc<AppState>;
+
+/// The receiver alone, for the listener that faces the internet.
+pub fn hooks_router(state: Shared) -> Router {
+    hooks::routes().with_state(state)
+}
 
 pub fn router(state: Shared) -> Router {
     Router::new()
