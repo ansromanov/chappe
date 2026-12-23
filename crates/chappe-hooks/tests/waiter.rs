@@ -503,3 +503,27 @@ fn without_claude_pid_the_lock_is_kept_per_parent_process() {
     assert!(lock.exists(), "keyed by the parent, not by the session id");
     waiter.join().unwrap();
 }
+
+#[test]
+fn a_headless_run_is_never_held_by_the_waiter() {
+    let bus = Bus::start();
+    let state = StateDir::new("headless");
+    let e = env(
+        &bus,
+        DEVBOX,
+        &state,
+        &[
+            ("CLAUDE_CODE_SESSION_ID", "sid-headless"),
+            ("CLAUDE_CODE_ENTRYPOINT", "sdk-cli"),
+        ],
+    );
+    register(&e, "browser");
+    let started = Instant::now();
+    let (code, err) = run_wait(&e, "sid-headless", fast());
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "held for {:?}",
+        started.elapsed()
+    );
+}

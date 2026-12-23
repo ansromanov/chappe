@@ -258,7 +258,11 @@ impl ClaudeAdapter {
             program: self.program.clone(),
             args,
             cwd: Some(worktree),
-            env: vec![("CHAPPE_HANDLE".into(), job.handle.clone())],
+            env: vec![
+                ("CHAPPE_HANDLE".into(), job.handle.clone()),
+                // The waiter of a hook older than this would keep the run from ending.
+                ("CHAPPE_WAKE".into(), "off".into()),
+            ],
             stdin: job.text.clone(),
             timeout: self.timeout,
         }
@@ -488,7 +492,11 @@ mod tests {
         );
         assert_eq!(
             spec.env,
-            [("CHAPPE_HANDLE".to_string(), "audio-1a2b".to_string())]
+            [
+                ("CHAPPE_HANDLE".to_string(), "audio-1a2b".to_string()),
+                // A hook of the woken run must not wait for messages: it would never end.
+                ("CHAPPE_WAKE".to_string(), "off".to_string()),
+            ]
         );
         assert_eq!(spec.cwd.as_deref(), Some(std::env::temp_dir().as_path()));
         assert_eq!(spec.timeout, Duration::from_secs(60));

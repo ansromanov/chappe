@@ -16,7 +16,7 @@
 //!   `CLAUDE_PID` is gone (Claude Code crashed);
 //! - when the session is not registered, has ended, or the service does not know
 //!   the route (an older service);
-//! - at once when the owner set `CHAPPE_WAKE=off`.
+//! - at once when the owner set `CHAPPE_WAKE=off`, or the run is headless (`claude -p`, CI).
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -182,9 +182,12 @@ fn turn_ended(payload: &Value) -> bool {
 
 /// Runs the waiter for the hook `payload`; returns the exit status (2: woken).
 pub fn wait(env: &Env, payload: &Value, limits: &WaitLimits, err: &mut dyn Write) -> i32 {
-    if env
-        .get("CHAPPE_WAKE")
-        .is_some_and(|v| v.eq_ignore_ascii_case("off"))
+    // A headless run (`claude -p`, CI) ends when its work does: a waiter would hold it open, and
+    // nobody reads what it would be woken with.
+    if env.headless()
+        || env
+            .get("CHAPPE_WAKE")
+            .is_some_and(|v| v.eq_ignore_ascii_case("off"))
     {
         return 0;
     }
