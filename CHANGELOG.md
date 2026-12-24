@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.21.0 (2026-12-24)
+
+### Bug fixes
+- A Remote Control session is not taken for a headless run (#330)
+
+### Features
+- The owner's new pages: project pulse, live messages, sessions and metrics (#331)
+
 ## v0.20.0 (2026-12-24)
 
 ### Bug fixes
