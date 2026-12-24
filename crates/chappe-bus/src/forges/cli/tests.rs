@@ -54,3 +54,17 @@ fn the_address_of_the_forge_is_a_setting() {
     assert_eq!(c.action(), "https://forge.example/settings/apps/new");
     assert_eq!(c.api, "https://forge.example/api/v3");
 }
+
+#[test]
+fn the_directory_of_a_list_is_taken_only_when_it_names_one() {
+    let env = |list: &'static str| {
+        move |k: &str| match k {
+            "CHAPPE_GITHUB_APP_DIR" => Some(list.to_string()),
+            "CHAPPE_HOOKS_URL" => Some("https://hooks.example".to_string()),
+            _ => None,
+        }
+    };
+    let one = create_args(&[], env("/run/app, ")).unwrap();
+    assert_eq!(one.dir, std::path::PathBuf::from("/run/app"));
+    assert!(create_args(&[], env("/run/a,/run/b")).is_err());
+}
