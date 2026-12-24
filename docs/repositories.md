@@ -82,6 +82,23 @@ When nothing can reach the service, set `CHAPPE_GITHUB_MODE=poll`: it asks for t
 `CHAPPE_GITHUB_POLL_EVERY`, with the same parser and the same events. A poll pages back to the last delivery it read, so none is missed while the service was down, as far as
 GitHub keeps them (three days). The App asks for read permissions only.
 
+### Several accounts
+
+A private App installs only on the account that owns it. For repositories of several accounts, create
+one private App for each (`--org` for an organization, its own `--name`, since names are unique on
+GitHub, and its own `--dir`), with the same webhook address, and name every directory:
+
+```sh
+chappe-bus github-app create --url https://hooks.example --dir /etc/chappe/app-acme --name chappe-acme --org acme
+chappe-bus github-app create --url https://hooks.example --dir /etc/chappe/app-globex --name chappe-globex --org globex
+CHAPPE_GITHUB_APP_DIR=/etc/chappe/app-acme,/etc/chappe/app-globex
+```
+
+(`acme` and `globex` are made-up names.) `/hooks/github` accepts the secret of any of them.
+`CHAPPE_GITHUB_MODE` holds for all: in `poll` mode each App's deliveries are asked for on their own,
+and one that fails does not hold back the others. `sync` reads them as one forge: when one App cannot
+be listed, the GitHub part of that run changes nothing. A public App is not needed and not offered.
+
 ## Gitea
 
 Make a bot account, make it an administrator of the repositories, and give the service its token

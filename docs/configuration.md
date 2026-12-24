@@ -124,7 +124,7 @@ See [.chappe.yaml and connecting the forges](repositories.md). A wrong value sto
 | `CHAPPE_HOOKS_LISTEN` | none | A second listener that serves `/hooks/*` and nothing else, for the internet. |
 | `CHAPPE_HOOKS_URL` | none | The https address under which the forges reach the receiver. |
 | `CHAPPE_HOOKS_MAX_BODY` | 1048576 | The largest webhook body, in bytes. |
-| `CHAPPE_GITHUB_APP_DIR` | none | Directory with `app-id`, `private-key.pem`, `webhook-secret` of the GitHub App. |
+| `CHAPPE_GITHUB_APP_DIR` | none | Directory with `app-id`, `private-key.pem`, `webhook-secret` of the GitHub App; several Apps are a comma-separated list of directories. See [Several accounts](repositories.md#several-accounts). |
 | `CHAPPE_GITHUB_MODE` | `webhook` | `poll`: nothing reaches the service, it asks for the App's deliveries. |
 | `CHAPPE_GITHUB_POLL_EVERY` | 1m | How often it asks in `poll` mode. |
 | `CHAPPE_GITHUB_API_URL` | `https://api.github.com` | The API of GitHub. |

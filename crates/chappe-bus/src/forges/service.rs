@@ -3,7 +3,8 @@
 
 use std::time::Instant;
 
-use super::config::{ForgesConfig, read_secret};
+use super::apps::GitHubApps;
+use super::config::{ForgesConfig, GitHubSettings, read_secret};
 use super::gitea::Gitea;
 use super::github::{AppCreds, GitHubApp};
 use super::{RepoHost, renew, sync};
@@ -14,7 +15,7 @@ use crate::web::Shared;
 
 #[derive(Default)]
 pub struct Hosts {
-    pub github: Option<GitHubApp>,
+    pub github: Option<GitHubApps>,
     pub gitea: Option<Gitea>,
 }
 
@@ -24,8 +25,15 @@ impl Hosts {
         let github = match &config.github {
             None => None,
             Some(g) => {
-                let creds = AppCreds::new(&g.read("app-id")?, &g.read("private-key.pem")?)?;
-                Some(GitHubApp::new(&config.github_api, creds, client(), now))
+                let mut apps = Vec::new();
+                for dir in &g.dirs {
+                    let read = |name| GitHubSettings::read(dir, name);
+                    let creds = AppCreds::new(&read("app-id")?, &read("private-key.pem")?)
+                        .map_err(|e| format!("{}: {e}", dir.display()))?;
+                    let app = GitHubApp::new(&config.github_api, creds, client(), now);
+                    apps.push((dir.display().to_string(), app));
+                }
+                Some(GitHubApps::new(apps))
             }
         };
         let gitea = match (&config.gitea, &config.hooks_url) {
@@ -96,7 +104,8 @@ pub fn spawn(state: Shared, hosts: Hosts, config: &ForgesConfig) {
     }
     tokio::spawn(async move {
         let mut hosts = hosts;
-        let mut cursor = 0;
+        // One for each App: the numbers of deliveries are of its own webhook.
+        let mut cursors = vec![0; hosts.github.as_ref().map_or(0, |g| g.apps().count())];
         let step = if polling {
             poll_every.min(sync_every)
         } else {
@@ -128,17 +137,19 @@ pub fn spawn(state: Shared, hosts: Hosts, config: &ForgesConfig) {
                         eprintln!("chappe-bus: forges: {why}");
                     }
                 }
-                if poll_due
-                    && let Some(app) = &hosts.github
-                    && let Err(e) = poll(&state, app, &mut cursor)
-                {
-                    eprintln!("chappe-bus: poll: {e}");
+                if poll_due && let Some(apps) = &hosts.github {
+                    // An App that fails does not hold back the others.
+                    for ((name, app), cursor) in apps.apps().zip(&mut cursors) {
+                        if let Err(e) = poll(&state, app, cursor) {
+                            eprintln!("chappe-bus: poll: {name}: {e}");
+                        }
+                    }
                 }
-                (hosts, cursor)
+                (hosts, cursors)
             })
             .await;
             match done {
-                Ok(back) => (hosts, cursor) = back,
+                Ok(back) => (hosts, cursors) = back,
                 Err(e) => return eprintln!("chappe-bus: forges: {e}"),
             }
         }

@@ -90,7 +90,8 @@ impl Create {
 
 pub fn create_args(args: &[&str], env: impl Fn(&str) -> Option<String>) -> Result<Create, String> {
     let mut url = env("CHAPPE_HOOKS_URL");
-    let mut dir = env("CHAPPE_GITHUB_APP_DIR");
+    // With a list of Apps there is no one directory to write to: `--dir` says which.
+    let mut dir = env("CHAPPE_GITHUB_APP_DIR").filter(|d| !d.contains(','));
     let mut org = None;
     let mut name = "chappe".to_string();
     let mut listen = "127.0.0.1:8765".to_string();

@@ -597,11 +597,14 @@ async fn github_is_checked_with_the_secret_of_its_app_and_the_other_forges_are_n
     let store = Store::open_in_memory().unwrap();
     let app = "secret-of-the-app-0123456789";
     let shutdown = watch::channel(false).1;
-    let s = AppState::with_secrets(store, shutdown, Some(SECRET.into()), Some(app.into()));
+    let other = "secret-of-another-app-0123456";
+    let apps = vec![app.to_string(), other.to_string()];
+    let s = AppState::with_secrets(store, shutdown, Some(SECRET.into()), apps);
     let body = lease_body();
     for (delivery, secret, want) in [
         ("g1", SECRET, StatusCode::UNAUTHORIZED),
         ("g2", app, StatusCode::OK),
+        ("g3", other, StatusCode::OK),
     ] {
         let signature = format!("sha256={}", sign(secret, &body));
         let headers = [

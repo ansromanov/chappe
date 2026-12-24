@@ -40,7 +40,7 @@ pub struct AppState {
     /// The secret of the forge webhooks; without it `/hooks/*` answers 404.
     pub webhook_secret: Option<String>,
     /// The secret of the GitHub App, for `/hooks/github` alone.
-    pub github_secret: Option<String>,
+    pub github_secrets: Vec<String>,
     /// The largest webhook body (`CHAPPE_HOOKS_MAX_BODY`); zero is the default.
     max_hook_body: std::sync::atomic::AtomicUsize,
 }
@@ -52,7 +52,7 @@ impl AppState {
             events: broadcast::channel(64).0,
             shutdown,
             webhook_secret: None,
-            github_secret: None,
+            github_secrets: Vec::new(),
             max_hook_body: Default::default(),
         })
     }
@@ -63,7 +63,7 @@ impl AppState {
         shutdown: watch::Receiver<bool>,
         secret: Option<String>,
     ) -> Arc<AppState> {
-        AppState::with_secrets(store, shutdown, secret, None)
+        AppState::with_secrets(store, shutdown, secret, Vec::new())
     }
 
     /// With the secret of a GitHub App next to the general one.
@@ -71,14 +71,14 @@ impl AppState {
         store: Store,
         shutdown: watch::Receiver<bool>,
         secret: Option<String>,
-        github: Option<String>,
+        github: Vec<String>,
     ) -> Arc<AppState> {
         Arc::new(AppState {
             store,
             events: broadcast::channel(64).0,
             shutdown,
             webhook_secret: secret,
-            github_secret: github,
+            github_secrets: github,
             max_hook_body: Default::default(),
         })
     }
