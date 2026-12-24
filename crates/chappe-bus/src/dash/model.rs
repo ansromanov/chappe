@@ -8,7 +8,7 @@ use super::settings::TestProjects;
 use crate::hosts::health::{DaemonStatus, HostRow};
 use crate::messaging::Approval;
 use crate::policy::{self, Policy};
-use crate::registry::Session;
+use crate::registry::{Session, State};
 use crate::stats::WakeCount;
 use crate::storage::{
     BusLease, ClosedAsk, DashMessage, DashPull, LeaseWait, OwnerQuestion, Quiet, QuietMember,
@@ -416,11 +416,12 @@ pub enum Headline {
     Undelivered(usize),
     Overdue(usize),
     RedPull(i64),
-    OpenPull(i64),
-    /// The sessions worked without writing to each other.
-    Replies {
-        replies: i64,
-        at: i64,
+    /// Who is on what: up to two working sessions, their branches or issues, and the last
+    /// event of a pull request (number, state, time).
+    Team {
+        names: Vec<String>,
+        work: Vec<String>,
+        pull: Option<(i64, String, i64)>,
     },
     Message {
         from: String,
@@ -452,6 +453,47 @@ pub struct Pulse {
     pub pair: Option<(String, String, usize)>,
     pub questions: usize,
     pub undelivered: usize,
+}
+
+/// The working sessions, the latest signal first, what they work on and the last event of a
+/// pull request; `None` when there is neither.
+fn team(f: &Facts, sessions: &[&Session], pulls: &[&DashPull]) -> Option<Headline> {
+    let mut working: Vec<&&Session> = sessions
+        .iter()
+        .filter(|s| s.state(f.now) == State::Active)
+        .collect();
+    working.sort_by(|a, b| {
+        b.last_seen
+            .cmp(&a.last_seen)
+            .then_with(|| a.handle.cmp(&b.handle))
+    });
+    working.truncate(2);
+    let pull = pulls
+        .iter()
+        .max_by_key(|p| (p.at, p.number))
+        .map(|p| (p.number, p.state.clone(), p.at));
+    if working.is_empty() && pull.is_none() {
+        return None;
+    }
+    let mut work: Vec<String> = Vec::new();
+    for s in &working {
+        let branch = s.branch.as_deref().filter(|b| !blank_branch(b));
+        if let Some(on) = s.issue.as_deref().or(branch)
+            && !work.iter().any(|w| w == on)
+        {
+            work.push(on.to_string());
+        }
+    }
+    Some(Headline::Team {
+        names: working.iter().map(|s| f.name_of(&s.handle)).collect(),
+        work,
+        pull,
+    })
+}
+
+/// A branch a tool reports when it has none.
+pub fn blank_branch(branch: &str) -> bool {
+    branch.trim_matches(['-', '—', '–']).is_empty()
 }
 
 /// The pair that talked most: names in order, so both directions count together.
@@ -593,10 +635,8 @@ fn project_pulse(f: &Facts, th: &Thresholds, project: &str) -> Pulse {
         Headline::Overdue(late)
     } else if let Some(n) = red {
         Headline::RedPull(n)
-    } else if let Some(p) = pulls.iter().find(|p| p.state == "open") {
-        Headline::OpenPull(p.number)
-    } else if let Some(at) = worked.filter(|at| said.is_none_or(|said| *at > said)) {
-        Headline::Replies { replies, at }
+    } else if let Some(team) = team(f, &sessions, &pulls) {
+        team
     } else if let Some(m) = last_message {
         Headline::Message {
             from: f.sender_of(m),
@@ -605,7 +645,9 @@ fn project_pulse(f: &Facts, th: &Thresholds, project: &str) -> Pulse {
             at: m.created_at,
         }
     } else {
-        signal.map_or(Headline::Nothing, Headline::Signal)
+        signal
+            .max(worked)
+            .map_or(Headline::Nothing, Headline::Signal)
     };
     let asks = messages.iter().filter(|m| m.kind == "ask").count();
     let answered = messages

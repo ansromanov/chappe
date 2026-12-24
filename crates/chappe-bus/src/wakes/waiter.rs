@@ -68,7 +68,7 @@ impl Store {
         call: WaitCall,
         now: i64,
     ) -> Result<Option<Woken>, SessionError> {
-        self.atomically(|tx| {
+        let woken: Option<Woken> = self.atomically(|tx| {
             let me = match owned_in(tx, agent, handle)? {
                 Ok(me) => me,
                 Err(e) => return Ok(Err(e)),
@@ -124,7 +124,14 @@ impl Store {
                 topics: topics_of(&waiting),
                 message_ids,
             })))
-        })
+        })?;
+        // Best effort, after the commit, like the host daemon's reports.
+        if woken.is_some()
+            && let Err(e) = self.wakes().log_wake(&agent.machine, "listener", now)
+        {
+            eprintln!("chappe-bus: wake log: {e}");
+        }
+        Ok(woken)
     }
 }
 

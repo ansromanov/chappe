@@ -119,14 +119,13 @@ async fn metrics_view(State(state): State<Shared>, headers: HeaderMap) -> Respon
         let facts = state.store.dash_facts(at)?;
         let th = state.store.thresholds();
         let usage = state.store.dash_usage(at)?;
-        let (period, mut webhooks, wakes) =
-            state.store.activity_since(th.window_start(at) - 1, at)?;
+        let (period, mut webhooks, _) = state.store.activity_since(th.window_start(at) - 1, at)?;
         // A delivery refused before its body was read names no repository.
         webhooks.retain(|w| w.repo != "?");
         let other = OtherLogs {
             refusals: &period.rejections,
             webhooks: &webhooks,
-            wakes: &wakes,
+            wakes: &facts.wakes,
         };
         Ok(metrics_page(
             f,

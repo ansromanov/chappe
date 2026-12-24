@@ -442,3 +442,84 @@ async fn mark_all_as_read_drops_the_unanswered_ask_and_not_the_question() {
         "the question waits"
     );
 }
+
+#[tokio::test]
+async fn messages_through_chappe_are_counted_from_the_messages_themselves() {
+    let (app, state) = app();
+    let (a, b, _) = seeded(&app).await;
+    // Counted when stored, or not at all: the report must not depend on it.
+    state
+        .store
+        .conn()
+        .execute("DELETE FROM usage_bus", [])
+        .unwrap();
+    let at = now() + 1;
+    let report = state
+        .store
+        .usage_report(&crate::usage::report::Query {
+            since: at - 3600,
+            now: at,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        report.total.bus, 1,
+        "the ask of {a} to {b}; the question to the owner is not"
+    );
+}
+
+#[tokio::test]
+async fn a_wake_through_the_listener_is_the_start_of_the_wake_numbers() {
+    let (app, state) = app();
+    seeded(&app).await;
+    for outcome in ["failed", "failed", "woken"] {
+        state
+            .store
+            .log_wake("host-a", outcome, now() - 100)
+            .unwrap();
+    }
+    let facts = state.store.dash_facts(now()).unwrap();
+    assert!(
+        facts.wakes.is_empty(),
+        "nothing from before the listener is counted"
+    );
+    state
+        .store
+        .log_wake("host-a", "listener", now() - 50)
+        .unwrap();
+    state
+        .store
+        .log_wake("host-a", "failed", now() - 20)
+        .unwrap();
+    let d = crate::dash::model::delivery(
+        &state.store.dash_facts(now()).unwrap(),
+        &state.store.thresholds(),
+    );
+    assert_eq!((d.woken, d.wake_tries), (1, 2));
+}
+
+#[tokio::test]
+async fn the_home_line_says_who_is_on_what() {
+    let (app, _) = app();
+    let builder = register(&app, TOKEN, "demo", "dev", "Builder").await;
+    let architect = register(&app, TOKEN_MAC, "demo", "architect", "Architect").await;
+    let _ = (builder, architect);
+    let (_, _, page) = call(&app, get_req("/")).await;
+    assert!(
+        page.contains("Architect, Builder · main") || page.contains("Builder, Architect · main"),
+        "{page}"
+    );
+    assert!(
+        page.contains("model calls") && !page.contains("model replies"),
+        "{page}"
+    );
+}
+
+#[tokio::test]
+async fn the_notifications_leave_test_projects_out() {
+    let (app, state) = app_with("dem*", Language::En);
+    seeded(&app).await;
+    assert!(state.store.notifications(now()).unwrap().is_empty());
+    let (_, _, page) = call(&app, get_req("/notifications")).await;
+    assert!(!page.contains("which database?"), "{page}");
+}

@@ -301,13 +301,7 @@ fn work_without_messages_is_activity_of_a_project() {
     let f = busy_without_talk();
     let p = pulse_of(&f, "p00");
     assert_eq!(p.state, PulseState::Working);
-    assert_eq!(
-        p.headline,
-        Headline::Replies {
-            replies: 120,
-            at: NOW
-        }
-    );
+    assert_eq!(p.headline, Headline::Signal(NOW));
     assert_eq!(
         p.hours[23],
         (42, false),

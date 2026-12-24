@@ -16,6 +16,13 @@ The pulse counts the work of a project, not only its messages: answers of models
 messages from the [usage statistics](usage.md), messages of the bus and events of pull requests
 (webhooks). Red hours have a question nobody answered or a message nobody got.
 
+The line of a project says who is on what: up to two working sessions, their branch or issue, and
+the last event of a pull request; a question, a silent machine, a lost message or a red pull
+request comes first. The notification list leaves test projects out too.
+
+The wake success is counted from the first wake through a listener (the session's waiting hook)
+on: wakes before it were not all recorded. Until there is one the page says there is no data.
+
 The counter next to "Notifications" is the number of things under "Needs attention", on every page.
 A page is in Russian when the browser asks for it first (or `CHAPPE_LANGUAGE=ru`).
 

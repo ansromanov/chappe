@@ -63,6 +63,9 @@ pub trait DashStore {
     fn dash_forge_events(&self, since: i64) -> Result<Vec<(String, i64)>>;
     /// Every session ever registered: handle, name and project, by handle.
     fn dash_names(&self) -> Result<Vec<(String, Option<String>, String)>>;
+    /// The wakes by machine and outcome since `since`, counted only from the first wake through a
+    /// listener on: what came before it was not recorded completely.
+    fn dash_wakes(&self, since: i64) -> Result<Vec<crate::stats::WakeCount>>;
     /// The owner has read every topic.
     fn mark_all_read(&self) -> Result<()>;
 }
@@ -77,4 +80,5 @@ pub(crate) const METHODS: &[&str] = &[
     "mark_all_read",
     "dash_forge_events",
     "dash_names",
+    "dash_wakes",
 ];

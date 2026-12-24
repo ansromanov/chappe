@@ -175,7 +175,7 @@ fn add_message(conn: &Connection, n: &NewRecord<'_>) -> rusqlite::Result<i64> {
     let id = conn.last_insert_rowid();
     conn.execute(
         crate::storage::usage_sql::COUNT_BUS,
-        params![n.sender, n.created_at],
+        params![n.sender, n.created_at, n.to_handle],
     )?;
     Ok(id)
 }

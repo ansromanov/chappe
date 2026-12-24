@@ -246,7 +246,10 @@ mod page {
             .store
             .log_webhook("gitea", "acme/<b>x</b>", "comment", "error", super::T0)
             .unwrap();
-        state.store.log_wake("mac-1", "woken", super::T0).unwrap();
+        state
+            .store
+            .log_wake("mac-1", "listener", super::T0)
+            .unwrap();
         let (status, _, body) = call(&app, get_req("/stats")).await;
         assert_eq!(status, StatusCode::OK);
         for needle in [

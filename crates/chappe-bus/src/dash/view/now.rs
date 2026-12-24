@@ -297,21 +297,41 @@ fn headline(f: Frame, h: &Headline, now: i64) -> String {
             )
         ),
         Headline::RedPull(n) => format!("PR #{n}: {}", f.t("checks failed", "проверки упали")),
-        Headline::OpenPull(n) => format!("PR #{n}: {}", f.t("open", "открыт")),
+        Headline::Team { names, work, pull } => {
+            let mut parts = Vec::new();
+            if !names.is_empty() {
+                parts.push(
+                    names
+                        .iter()
+                        .map(|n| escape(n))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                );
+            }
+            if !work.is_empty() {
+                parts.push(
+                    work.iter()
+                        .map(|w| escape(w))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                );
+            }
+            if let Some((number, state, at)) = pull {
+                let word = match state.as_str() {
+                    "merged" => f.t("merged", "влит"),
+                    "red" => f.t("checks failed", "проверки упали"),
+                    "closed" => f.t("closed", "закрыт"),
+                    _ => f.t("open", "открыт"),
+                };
+                parts.push(format!("PR {number} {word} {}", f.ago(*at, now)));
+            }
+            parts.join(" · ")
+        }
         Headline::Message { from, to, kind, at } => format!(
             "{} → {}: {}, {}",
             f.who(from),
             f.who(to),
             f.kind(kind).to_lowercase(),
-            f.ago(*at, now)
-        ),
-        Headline::Replies { replies, at } => format!(
-            "{}, {}",
-            f.count(
-                (*replies).max(0) as usize,
-                ["model reply", "model replies"],
-                ["ответ модели", "ответа модели", "ответов модели"]
-            ),
             f.ago(*at, now)
         ),
         Headline::Signal(at) => format!(
@@ -407,12 +427,12 @@ fn card(f: Frame, p: &Pulse, now: i64) -> String {
         p.merged_pulls
     );
     format!(
-        r#"<details class="prj" id="p-{name}"><summary><span class="nm"><b>{name}</b><span class="pill {class}">{word}</span></span><span class="wt">{line}</span>{beat}<span class="ct"><span><b>{m}</b> {msgs} · <b>{r}</b> {replies_word}</span><br><span>{answers_label}: {answers}</span><br><span>{last}</span></span></summary><dl><div><dt>PR</dt><dd>{prs}</dd></div><div><dt>{who_label}</dt><dd>{pair}</dd></div><div><dt>{pending_label}</dt><dd>{pending}</dd></div><div><dt>{done_label}</dt><dd>{done}</dd></div><div><dd><a href="/p/{path}/general">{topic}</a> · <a href="/sessions?project={path}">{sessions}</a></dd></div></dl></details>"#,
+        r#"<details class="prj" id="p-{name}"><summary><span class="nm"><b>{name}</b><span class="pill {class}">{word}</span></span><span class="wt">{line}</span>{beat}<span class="ct"><span><b>{m}</b> {msgs} · <b>{r}</b> {calls_word}</span><br><span>{answers_label}: {answers}</span><br><span>{last}</span></span></summary><dl><div><dt>PR</dt><dd>{prs}</dd></div><div><dt>{who_label}</dt><dd>{pair}</dd></div><div><dt>{pending_label}</dt><dd>{pending}</dd></div><div><dt>{done_label}</dt><dd>{done}</dd></div><div><dd><a href="/p/{path}/general">{topic}</a> · <a href="/sessions?project={path}">{sessions}</a></dd></div></dl></details>"#,
         line = headline(f, &p.headline, now),
         beat = beat(f, &p.hours),
         m = p.messages,
         r = p.replies,
-        replies_word = f.t("replies", "ответов"),
+        calls_word = f.t("model calls", "вызовов модели"),
         msgs = f.t("messages", "сообщ."),
         answers_label = f.t("answers", "ответы"),
         who_label = f.t("Who with whom", "Кто с кем"),

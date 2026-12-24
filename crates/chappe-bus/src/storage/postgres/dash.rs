@@ -4,6 +4,7 @@
 use postgres::Client;
 
 use super::{OnClient, on_both};
+use crate::stats::WakeCount;
 use crate::storage::dash::{DashMessage, DashPull, DashStore};
 use crate::store::Result;
 
@@ -97,6 +98,24 @@ fn dash_names(c: &mut Client) -> Result<Vec<(String, Option<String>, String)>> {
     .collect()
 }
 
+fn dash_wakes(c: &mut Client, since: i64) -> Result<Vec<WakeCount>> {
+    c.query(
+        "SELECT machine, outcome, COUNT(*) FROM wake_log
+         WHERE at >= $1 AND at >= (SELECT MIN(at) FROM wake_log WHERE outcome = 'listener')
+         GROUP BY machine, outcome ORDER BY machine COLLATE \"C\", outcome COLLATE \"C\"",
+        &[&since],
+    )?
+    .iter()
+    .map(|r| {
+        Ok(WakeCount {
+            machine: r.try_get(0)?,
+            outcome: r.try_get(1)?,
+            count: r.try_get(2)?,
+        })
+    })
+    .collect()
+}
+
 fn requeue(c: &mut Client, id: i64, now: i64) -> Result<Vec<String>> {
     let oldest = now - crate::policy::globals::queue_ttl();
     let mut handles: Vec<String> = c
@@ -142,6 +161,9 @@ on_both! {
         }
         fn dash_names(&self) -> Result<Vec<(String, Option<String>, String)>> {
             self.on(dash_names)
+        }
+        fn dash_wakes(&self, since: i64) -> Result<Vec<WakeCount>> {
+            self.on(move |c| dash_wakes(c, since))
         }
         fn requeue(&self, id: i64, now: i64) -> Result<Vec<String>> {
             self.on(move |c| requeue(c, id, now))

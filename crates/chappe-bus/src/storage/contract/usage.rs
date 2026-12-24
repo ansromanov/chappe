@@ -52,10 +52,15 @@ contract_tests! {
     }
     a_message_of_a_session_is_counted_and_its_usage_gets_the_handle => |s| {
         let handle = seed_session(&s);
+        let other = seed_named(&s, "demo-claude-2", "s-2");
         read(&s, |t| {
             t.ensure_project("demo")?;
-            t.add_message(&NewRecord::plain("demo", "general", &handle, Kind::Notice, "x", T + 5))?;
-            t.add_message(&NewRecord::plain("demo", "general", "owner", Kind::Owner, "x", T + 6))?;
+            t.add_message(&NewRecord { to_handle: Some(&other), ..NewRecord::plain("demo", "general", &handle, Kind::Ask, "x", T + 5) })?;
+            // To nobody in particular, to the owner, to itself and from the owner: not between sessions.
+            t.add_message(&NewRecord::plain("demo", "general", &handle, Kind::Notice, "x", T + 6))?;
+            t.add_message(&NewRecord { to_handle: Some("owner"), ..NewRecord::plain("demo", "general", &handle, Kind::Owner, "x", T + 7) })?;
+            t.add_message(&NewRecord { to_handle: Some(&handle), ..NewRecord::plain("demo", "general", &handle, Kind::Notice, "x", T + 8) })?;
+            t.add_message(&NewRecord { to_handle: Some(&handle), ..NewRecord::plain("demo", "general", "owner", Kind::Owner, "x", T + 9) })?;
             t.put_usage(&[row(T, 1)])
         });
         let bus = read(&s, |t| t.bus_since(0));
@@ -114,6 +119,10 @@ fn every_usage_method_is_in_the_suite() {
 }
 
 fn seed_session(s: &Backend) -> String {
+    seed_named(s, "demo-claude-1", "s-1")
+}
+
+fn seed_named(s: &Backend, handle: &str, session: &str) -> String {
     let agent = Agent {
         machine: "m1".into(),
         tool: "claude".into(),
@@ -121,11 +130,9 @@ fn seed_session(s: &Backend) -> String {
     let new = NewSession {
         roles: vec!["dev".into()],
         project: "demo".into(),
-        session_id: Some("s-1".into()),
+        session_id: Some(session.into()),
         ..NewSession::default()
     };
-    read(s, |t| {
-        t.insert_session("demo-claude-1", &agent, &new, false, T)
-    });
-    "demo-claude-1".into()
+    read(s, |t| t.insert_session(handle, &agent, &new, false, T));
+    handle.into()
 }

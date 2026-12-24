@@ -16,6 +16,7 @@ use std::collections::HashSet;
 #[cfg(test)]
 use rusqlite::params;
 
+use crate::dash::TestProjects;
 use crate::i18n::{ru, t};
 use crate::messaging::Approval;
 use crate::storage::{ClosedAsk, OwnerQuestion, SilentHost, Tx};
@@ -48,13 +49,24 @@ pub(crate) struct Facts {
 }
 
 /// Reads what the conditions at `now` are derived from.
-fn facts(tx: &dyn Tx, now: i64) -> Result<Facts> {
-    Ok(Facts {
+fn facts(tx: &dyn Tx, now: i64, tests: &TestProjects) -> Result<Facts> {
+    let mut facts = Facts {
         questions: tx.open_owner_questions(now - 7 * DAY)?,
         closed: tx.closed_asks(now - DAY)?,
         silent_hosts: tx.silent_hosts(now - HOST_SILENT_SECS, now - SESSION_LIVE_SECS)?,
         pending: tx.pending_approvals()?,
-    })
+    };
+    facts.questions.retain(|q| !tests.is_test(&q.project));
+    facts.pending.retain(|a| !tests.is_test(&a.project));
+    let mut real = Vec::new();
+    for c in facts.closed {
+        let project = tx.message_place(c.id)?.map(|p| p.0);
+        if !project.is_some_and(|p| tests.is_test(&p)) {
+            real.push(c);
+        }
+    }
+    facts.closed = real;
+    Ok(facts)
 }
 
 /// The critical conditions at `now`, newest first, each marked seen when its key is in `seen`.
@@ -165,7 +177,7 @@ impl Store {
     pub fn notifications(&self, now: i64) -> Result<Vec<Notification>> {
         self.atomic(|tx| {
             crate::messaging::expire_approvals(tx, now)?;
-            let facts = facts(tx, now)?;
+            let facts = facts(tx, now, self.test_projects())?;
             Ok(notifications_of(facts, &tx.seen_keys()?, now))
         })
     }

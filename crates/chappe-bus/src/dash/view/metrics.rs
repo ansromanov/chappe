@@ -759,6 +759,7 @@ fn rule(f: Frame, reason: &str) -> String {
 fn outcome(f: Frame, outcome: &str) -> String {
     match outcome {
         "woken" => f.t("woken", "разбужена"),
+        "listener" => f.t("woken by its listener", "разбужена ожидающим процессом"),
         "failed" => f.t("failed", "не получилось"),
         "unsupported" => f.t("cannot be woken", "разбудить нельзя"),
         "deferred" => f.t("put off", "отложено"),

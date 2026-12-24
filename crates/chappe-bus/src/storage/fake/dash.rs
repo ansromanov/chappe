@@ -1,6 +1,7 @@
 //! [`DashStore`] over the fake's collections, for both the store and its transaction.
 
 use super::{Fake, FakeTx, State};
+use crate::stats::WakeCount;
 use crate::storage::dash::{DashMessage, DashPull, DashStore};
 use crate::store::Result;
 
@@ -39,6 +40,29 @@ fn dash_messages(st: &State, since: i64) -> Vec<DashMessage> {
                     .map(|a| a.created_at)
                     .min(),
             }
+        })
+        .collect()
+}
+
+fn dash_wakes(st: &State, since: i64) -> Vec<WakeCount> {
+    let listeners = st.wake_log.iter().filter(|w| w.2 == "listener");
+    let Some(first) = listeners.map(|w| w.0).min() else {
+        return Vec::new();
+    };
+    let mut counts = std::collections::BTreeMap::new();
+    for (at, machine, outcome) in &st.wake_log {
+        if *at >= since && *at >= first {
+            *counts
+                .entry((machine.clone(), outcome.clone()))
+                .or_insert(0) += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .map(|((machine, outcome), count)| WakeCount {
+            machine,
+            outcome,
+            count,
         })
         .collect()
 }
@@ -107,6 +131,10 @@ macro_rules! dash_over_state {
                         })
                         .collect()
                 }))
+            }
+
+            fn dash_wakes(&self, since: i64) -> Result<Vec<WakeCount>> {
+                Ok(self.with(|st| dash_wakes(st, since)))
             }
 
             fn requeue(&self, id: i64, now: i64) -> Result<Vec<String>> {

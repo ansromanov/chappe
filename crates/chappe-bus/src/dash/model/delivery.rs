@@ -96,7 +96,7 @@ pub fn delivery(f: &Facts, th: &Thresholds) -> Delivery {
             .map(|w| w.count)
             .sum::<i64>()
     };
-    let (woken, failed) = (outcome("woken"), outcome("failed"));
+    let (woken, failed) = (outcome("woken") + outcome("listener"), outcome("failed"));
     Delivery {
         in_time: share(&messages),
         asks: messages.iter().filter(|m| m.kind == "ask").count(),

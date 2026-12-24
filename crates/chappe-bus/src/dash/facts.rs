@@ -182,7 +182,7 @@ impl Store {
                 quiets,
                 pulls: tx.dash_pulls(since)?,
                 queued: tx.dash_queued()?,
-                wakes: tx.traffic_since(th.window_start(now) - 1)?.wakes,
+                wakes: tx.dash_wakes(th.window_start(now))?,
                 activity: activity
                     .into_iter()
                     .map(|((project, at), (replies, direct))| Activity {
@@ -218,7 +218,7 @@ impl Store {
         let th = self.thresholds();
         let since = th.window_start(now);
         let report = |by| -> Result<Report> {
-            self.real_usage_report(&Query {
+            self.usage_report(&Query {
                 by,
                 since,
                 now,

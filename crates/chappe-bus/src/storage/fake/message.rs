@@ -435,7 +435,7 @@ macro_rules! message_over_state {
                             wakes: n.wakes,
                         },
                     );
-                    super::usage::count_bus(st, n.sender, n.created_at);
+                    super::usage::count_bus(st, n.sender, n.to_handle, n.created_at);
                     id
                 }))
             }

@@ -262,7 +262,7 @@ async fn serve_on_postgres(db: &TestDb) {
     store
         .log_webhook("github", "acme/demo", "merged", "accepted", now)
         .unwrap();
-    store.log_wake("host-a", "woken", now).unwrap();
+    store.log_wake("host-a", "listener", now).unwrap();
     store.post_digests(now).unwrap();
 
     let state = AppState::new(store, watch::channel(false).1);

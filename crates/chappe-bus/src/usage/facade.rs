@@ -158,7 +158,12 @@ impl Store {
         self.atomic(|tx| {
             Ok(Data {
                 usage: tx.usage_since(day)?,
-                bus: tx.bus_since(day)?,
+                bus: {
+                    let tests = self.test_projects();
+                    let mut bus = tx.bus_since(day)?;
+                    bus.retain(|b| !tests.is_test(&b.project));
+                    bus
+                },
                 limits: tx.limits_since(now - LIMITS_SECS)?,
                 accounts: tx.accounts()?,
             })
@@ -167,14 +172,6 @@ impl Store {
 
     pub fn usage_report(&self, query: &Query) -> Result<report::Report> {
         let data = self.usage_data(query.since, query.now)?;
-        Ok(report::build(&data, &self.usage_prices(), query))
-    }
-
-    /// [`Store::usage_report`] with the messages of test projects left out.
-    pub(crate) fn real_usage_report(&self, query: &Query) -> Result<report::Report> {
-        let mut data = self.usage_data(query.since, query.now)?;
-        let tests = self.test_projects();
-        data.bus.retain(|b| !tests.is_test(&b.project));
         Ok(report::build(&data, &self.usage_prices(), query))
     }
 

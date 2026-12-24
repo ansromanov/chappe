@@ -3,6 +3,7 @@
 use rusqlite::{Connection, params};
 
 use super::OnConn;
+use crate::stats::WakeCount;
 use crate::storage::dash::{DashMessage, DashPull, DashStore};
 use crate::store::Result;
 
@@ -82,6 +83,22 @@ fn dash_names(conn: &Connection) -> rusqlite::Result<Vec<(String, Option<String>
         .collect()
 }
 
+fn dash_wakes(conn: &Connection, since: i64) -> rusqlite::Result<Vec<WakeCount>> {
+    conn.prepare(
+        "SELECT machine, outcome, COUNT(*) FROM wake_log
+         WHERE at >= ?1 AND at >= (SELECT MIN(at) FROM wake_log WHERE outcome = 'listener')
+         GROUP BY machine, outcome ORDER BY machine, outcome",
+    )?
+    .query_map([since], |r| {
+        Ok(WakeCount {
+            machine: r.get(0)?,
+            outcome: r.get(1)?,
+            count: r.get(2)?,
+        })
+    })?
+    .collect()
+}
+
 fn requeue(conn: &Connection, id: i64, now: i64) -> rusqlite::Result<Vec<String>> {
     let oldest = now - crate::policy::globals::queue_ttl();
     let handles: Vec<String> = conn
@@ -128,6 +145,9 @@ impl<T: OnConn> DashStore for T {
     }
     fn dash_names(&self) -> Result<Vec<(String, Option<String>, String)>> {
         self.on(dash_names)
+    }
+    fn dash_wakes(&self, since: i64) -> Result<Vec<WakeCount>> {
+        self.on(|c| dash_wakes(c, since))
     }
     fn requeue(&self, id: i64, now: i64) -> Result<Vec<String>> {
         self.in_tx(|c| requeue(c, id, now))

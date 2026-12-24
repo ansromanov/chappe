@@ -138,3 +138,31 @@ mod more {
         }
     }
 }
+
+mod wake_counts {
+    use super::*;
+    use crate::storage::WakeStore;
+
+    impl Backend {
+        fn wake_store(&self) -> &dyn WakeStore {
+            match self {
+                Backend::Sqlite(s) => s,
+                Backend::Fake(s) => s,
+                Backend::Postgres(p) => &p.pg,
+            }
+        }
+    }
+
+    contract_tests! {
+        dash_wakes_count_from_the_first_wake_through_a_listener => |s| {
+            let log = |outcome, at| s.wake_store().log_wake("host-a", outcome, at).unwrap();
+            log("failed", T0);
+            assert!(s.dash().dash_wakes(0).unwrap().is_empty());
+            log("listener", T0 + 10);
+            log("failed", T0 + 11);
+            let got: Vec<(String, i64)> = s.dash().dash_wakes(0).unwrap().into_iter().map(|w| (w.outcome, w.count)).collect();
+            assert_eq!(got, [("failed".to_string(), 1), ("listener".to_string(), 1)]);
+            assert_eq!(s.dash().dash_wakes(T0 + 11).unwrap().len(), 1, "and from the time asked");
+        }
+    }
+}

@@ -240,7 +240,7 @@ fn add_message(c: &mut Client, n: &OwnedRecord) -> Result<i64> {
     let id = r.try_get(0)?;
     c.execute(
         &crate::storage::usage_sql::COUNT_BUS.replace('?', "$"),
-        &[&n.sender, &n.created_at],
+        &[&n.sender, &n.created_at, &n.to_handle],
     )?;
     Ok(id)
 }
