@@ -466,6 +466,31 @@ impl Store {
         held?
     }
 
+    /// The owner releases the lease of `holder` on `resource` of `scope`; says whether
+    /// there was one.
+    pub fn owner_release(
+        &self,
+        scope: &str,
+        resource: &str,
+        holder: &str,
+        now: i64,
+    ) -> StoreResult<bool> {
+        let policy = self.policy();
+        let mut pages = Pages::default();
+        let held = self.atomic_write(|tx| {
+            tx.drop_wait(scope, resource, holder)?;
+            let held = tx.drop_lease(scope, resource, holder)?;
+            if held {
+                let text = format!("{resource} released by the owner.");
+                note(tx, scope, &text, now, &mut pages)?;
+            }
+            settle_leases(tx, now, &policy, &mut pages)?;
+            Ok(held)
+        });
+        self.keep_changed(pages.into_vec());
+        held
+    }
+
     /// The leases in force: of `project` and of the machines, or all.
     pub fn bus_leases_of(&self, project: Option<&str>, now: i64) -> StoreResult<Vec<BusLease>> {
         self.atomic(|tx| {

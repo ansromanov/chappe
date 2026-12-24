@@ -58,6 +58,8 @@ pub struct Store {
     db: Engine,
     /// Tools whose tokens may register a `steward` session (`CHAPPE_STEWARD_TOOLS`).
     steward_tools: Vec<String>,
+    test_projects: crate::dash::TestProjects,
+    language: crate::dash::Language,
     /// What is counted in the process (see `metrics.rs`).
     metrics: std::sync::Arc<crate::metrics::Metrics>,
     /// How long without a message makes a project quiet on the page (`CHAPPE_QUIET_DAYS`).
@@ -106,6 +108,8 @@ impl Store {
         Store {
             db,
             steward_tools: Vec::new(),
+            test_projects: Default::default(),
+            language: Default::default(),
             metrics: std::sync::Arc::new(crate::metrics::Metrics::new()),
             quiet_after_secs: crate::nav_view::DEFAULT_QUIET_AFTER_SECS,
             expected_machines: Vec::new(),
@@ -227,6 +231,24 @@ impl Store {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// The projects the pages leave out as tests, and the language of the pages.
+    pub fn set_dashboard(
+        &mut self,
+        tests: crate::dash::TestProjects,
+        language: crate::dash::Language,
+    ) {
+        self.test_projects = tests;
+        self.language = language;
+    }
+
+    pub fn test_projects(&self) -> &crate::dash::TestProjects {
+        &self.test_projects
+    }
+
+    pub fn language(&self) -> crate::dash::Language {
+        self.language
     }
 
     pub fn set_quiet_after(&mut self, secs: i64) {

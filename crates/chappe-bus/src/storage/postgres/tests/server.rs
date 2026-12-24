@@ -274,7 +274,7 @@ async fn serve_on_postgres(db: &TestDb) {
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, _, body) = call(&app, get_req("/stats")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    for needle in ["Today", "acme/demo", "host-a"] {
+    for needle in ["Metrics", "acme/demo", "host-a"] {
         assert!(body.contains(needle), "{needle}: {body}");
     }
     let (status, _, body) = call(&scraper, get_req("/metrics")).await;

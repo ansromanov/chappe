@@ -100,6 +100,21 @@ pub const REVIEW_WEEK_HALF: &str = "review.week_half_percent";
 pub const REVIEW_WEEK_LOW: &str = "review.week_low_percent";
 pub const REVIEW_DEAR_FACTOR: &str = "review.dear_factor";
 pub const REVIEW_WAIT_AFTER: &str = "review.wait_after";
+pub const DASH_LIVE_MESSAGES: &str = "dashboard.live_messages";
+pub const DASH_PULSE_HOURS: &str = "dashboard.pulse_hours";
+pub const DASH_LINE_CHARS: &str = "dashboard.line_chars";
+pub const DASH_REFRESH: &str = "dashboard.refresh";
+pub const DASH_QUIET_AFTER: &str = "dashboard.quiet_after";
+pub const DASH_STUCK_AFTER: &str = "dashboard.stuck_after";
+pub const DASH_HOST_SILENT: &str = "dashboard.host_silent_after";
+pub const DASH_LEASE_LONG: &str = "dashboard.lease_long_after";
+pub const DASH_LIMIT_STALE: &str = "dashboard.limit_stale_after";
+pub const DASH_ATTENTION_WINDOW: &str = "dashboard.attention_window";
+pub const DASH_STATS_WINDOW: &str = "dashboard.stats_window";
+pub const DASH_DELIVERY_TARGET: &str = "dashboard.delivery_target";
+pub const DASH_DELIVERY_GOAL: &str = "dashboard.delivery_goal_percent";
+pub const DASH_ANSWER_GOAL: &str = "dashboard.answer_goal_percent";
+pub const DASH_WAKE_GOAL: &str = "dashboard.wake_goal_percent";
 /// Every setting there is.
 pub const SETTINGS: &[Setting] = &[
     count(MAX_PER_HOUR, 60, 1, 10_000),
@@ -140,6 +155,21 @@ pub const SETTINGS: &[Setting] = &[
     global_count(REVIEW_WEEK_LOW, 20, 1, 100),
     global_count(REVIEW_DEAR_FACTOR, 2, 1, 1000),
     secs(REVIEW_WAIT_AFTER, 30 * 60, 60, false),
+    global_count(DASH_LIVE_MESSAGES, 5, 1, 50),
+    global_count(DASH_PULSE_HOURS, 24, 6, 168),
+    global_count(DASH_LINE_CHARS, 120, 20, 500),
+    secs(DASH_REFRESH, 5, 1, false),
+    secs(DASH_QUIET_AFTER, 21600, 60, false),
+    secs(DASH_STUCK_AFTER, 600, 0, false),
+    secs(DASH_HOST_SILENT, 600, 60, false),
+    secs(DASH_LEASE_LONG, 14400, 60, false),
+    secs(DASH_LIMIT_STALE, 3600, 60, false),
+    secs(DASH_ATTENTION_WINDOW, 86400, 3600, false),
+    secs(DASH_STATS_WINDOW, 604800, 86400, false),
+    secs(DASH_DELIVERY_TARGET, 60, 1, false),
+    global_count(DASH_DELIVERY_GOAL, 90, 1, 100),
+    global_count(DASH_ANSWER_GOAL, 85, 1, 100),
+    global_count(DASH_WAKE_GOAL, 90, 1, 100),
 ];
 
 fn setting(name: &str) -> Option<&'static Setting> {

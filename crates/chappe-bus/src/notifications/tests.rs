@@ -170,7 +170,12 @@ mod page {
             page.contains("which driver?") && page.contains(r#"<li class="new">"#),
             "{page}"
         );
+        // A GET alone, as a check makes it, clears nothing.
+        let (_, _, nav) = call(&app, get_req("/nav")).await;
+        assert!(nav.contains(r#"title="1 new""#), "{nav}");
         // Looking at the list clears the badge; the item stays listed, as seen.
+        let post = form_req("/notifications/read", "", Some("https://chappe-bus.test"));
+        assert_eq!(call(&app, post).await.0, StatusCode::NO_CONTENT);
         let (_, _, nav) = call(&app, get_req("/nav")).await;
         assert!(!nav.contains(r#"title="1 new""#), "{nav}");
         let (_, _, page) = call(&app, get_req("/notifications")).await;

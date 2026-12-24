@@ -10,38 +10,17 @@ async fn register(app: &Router, token: &str, body: &str) -> String {
 }
 
 #[tokio::test]
-async fn the_board_shows_the_answer_numbers_of_the_day() {
-    let (app, _) = app();
-    let browser = register(&app, TOKEN, r#"{"roles":["browser"],"project":"demo"}"#).await;
-    register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo"}"#).await;
-    let (_, _, page) = call(&app, get_req("/")).await;
-    assert!(
-        page.contains("Requests in the last 24 hours: none"),
-        "{page}"
-    );
-    let ask = format!(
-        r#"{{"handle":"{browser}","kind":"ask","to":"@audio","what":"check the sound","why":"w","expect":"e","by":"2h"}}"#
-    );
-    let (status, _, out) = call(&app, api("POST", "/v1/messages", Some(TOKEN), Some(&ask))).await;
-    assert_eq!(status, StatusCode::CREATED, "{out}");
-    let (_, _, fragment) = call(&app, get_req("/board")).await;
-    assert!(
-        fragment
-            .contains("Requests in the last 24 hours: 1 · answered 0% (0 of 1) · no answers yet"),
-        "{fragment}"
-    );
-}
-
-#[tokio::test]
-async fn the_board_is_the_front_page_inside_the_shell() {
+async fn now_is_the_front_page_with_the_four_sections_and_the_way_to_the_topics() {
     let (app, _) = app();
     let (status, _, page) = call(&app, get_req("/")).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("Who works on what") && page.contains(r#"id="side""#));
-    assert!(
-        page.contains(r#"href="/p/all/general""#) && page.contains(r#"href="/p/demo/general""#)
-    );
-    assert!(page.contains("Nobody is working"));
+    for section in ["/", "/live", "/sessions", "/stats"] {
+        assert!(
+            page.contains(&format!(r#"<a href="{section}""#)),
+            "{section}: {page}"
+        );
+    }
+    assert!(page.contains(r#"href="/p/demo/general""#), "{page}");
 }
 
 #[tokio::test]
@@ -116,7 +95,7 @@ async fn the_owner_posts_into_a_topic_and_sees_it_in_the_feed() {
 }
 
 #[tokio::test]
-async fn a_message_of_an_agent_is_unread_until_the_topic_is_opened() {
+async fn a_question_stays_unread_until_the_viewer_marks_the_topic() {
     let (app, state) = app();
     state
         .store
@@ -124,7 +103,7 @@ async fn a_message_of_an_agent_is_unread_until_the_topic_is_opened() {
             project: "demo",
             topic: "general",
             sender: "dev-1",
-            kind: Kind::Announce,
+            kind: Kind::Owner,
             text: "done",
         })
         .unwrap();
@@ -133,11 +112,19 @@ async fn a_message_of_an_agent_is_unread_until_the_topic_is_opened() {
         nav.contains(r#"<span class="unread" title="1 unread">1</span>"#),
         "{nav}"
     );
-    // Opening the topic reads it: its own sidebar shows no mark.
+    // A GET, as a monitoring check makes it, changes nothing.
     let (_, _, page) = call(&app, get_req("/p/demo/general")).await;
-    assert!(!page.contains(r#"class="unread""#), "{page}");
+    assert!(page.contains(r#"title="1 unread""#), "{page}");
+    call(&app, get_req("/p/demo/general/messages")).await;
     let (_, _, nav) = call(&app, get_req("/nav")).await;
-    assert!(!nav.contains(r#"class="unread""#), "{nav}");
+    assert!(nav.contains(r#"title="1 unread""#), "{nav}");
+    // The script marks it when the viewer touches the page.
+    let post = form_req("/p/demo/general/read", "", Some("https://evil.test"));
+    assert_eq!(call(&app, post).await.0, StatusCode::FORBIDDEN);
+    let post = form_req("/p/demo/general/read", "", Some("https://chappe-bus.test"));
+    assert_eq!(call(&app, post).await.0, StatusCode::NO_CONTENT);
+    let (_, _, nav) = call(&app, get_req("/nav")).await;
+    assert!(!nav.contains(r#"title="1 unread""#), "{nav}");
 }
 
 #[tokio::test]
@@ -421,7 +408,7 @@ async fn a_session_in_a_new_project_creates_it_with_general() {
 }
 
 #[tokio::test]
-async fn two_sessions_from_two_machines_appear_on_the_board() {
+async fn two_sessions_from_two_machines_appear_on_the_sessions_page() {
     let (app, state) = app();
     let a = register(
         &app,
@@ -435,22 +422,20 @@ async fn two_sessions_from_two_machines_appear_on_the_board() {
         r#"{"roles":["audio","desktop"],"project":"demo"}"#,
     )
     .await;
-    let (_, _, page) = call(&app, get_req("/")).await;
+    let (_, _, page) = call(&app, get_req("/sessions")).await;
     assert!(page.contains(&a) && page.contains(&b));
     assert!(
-        page.contains("claude@host-a") && page.contains("codex@mac"),
-        "agent comes from the token"
+        page.contains("host-a") && page.contains("codex"),
+        "machine and tool come from the token"
     );
-    assert_eq!(page.matches("<table>").count(), 1);
-    let (_, _, fragment) = call(&app, get_req("/board")).await;
-    assert!(fragment.contains(&a) && !fragment.contains("<h1>"));
+    assert!(page.contains("#471 svcd"), "{page}");
     assert!(
         state
             .store
             .recent_messages("all", "general", 10)
             .unwrap()
             .is_empty(),
-        "the board adds no messages"
+        "the page adds no messages"
     );
     assert!(
         state
@@ -462,7 +447,7 @@ async fn two_sessions_from_two_machines_appear_on_the_board() {
 }
 
 #[tokio::test]
-async fn leaving_removes_the_session_from_the_board() {
+async fn leaving_removes_the_session_from_the_sessions_page() {
     let (app, _) = app();
     let h = register(&app, TOKEN, r#"{"roles":["browser"],"project":"demo"}"#).await;
     call(
@@ -470,8 +455,11 @@ async fn leaving_removes_the_session_from_the_board() {
         api("DELETE", &format!("/v1/sessions/{h}"), Some(TOKEN), None),
     )
     .await;
-    let (_, _, fragment) = call(&app, get_req("/board")).await;
-    assert!(!fragment.contains(&h) && fragment.contains("Nobody is working"));
+    let (_, _, page) = call(&app, get_req("/sessions")).await;
+    assert!(
+        !page.contains(&h) && page.contains("No sessions."),
+        "{page}"
+    );
 }
 
 #[tokio::test]

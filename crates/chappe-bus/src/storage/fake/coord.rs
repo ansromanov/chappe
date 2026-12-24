@@ -16,7 +16,7 @@ pub(super) struct CoordState {
     waits: BTreeMap<Key, LeaseWait>,
     quiets: BTreeMap<i64, Quiet>,
     members: BTreeMap<(i64, String), QuietMember>,
-    pulls: BTreeMap<(String, i64), PullSeen>,
+    pub(super) pulls: BTreeMap<(String, i64), PullSeen>,
     watches: BTreeMap<(String, i64, String), i64>,
     repos: BTreeMap<(String, String), RepoFileRow>,
     told: BTreeMap<String, i64>,

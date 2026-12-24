@@ -1,0 +1,282 @@
+use axum::Router;
+use axum::http::{StatusCode, header};
+use tokio::sync::watch;
+
+use super::*;
+use crate::auth;
+use crate::store::{Store, TokenEntry, now};
+use crate::web::testutil::{TOKEN, TOKEN_MAC, api, call, form_req, get_req};
+use crate::web::{AppState, Shared, router};
+
+const OWN: Option<&str> = Some("https://chappe-bus.test");
+
+fn app_with(tests: &str, language: Language) -> (Router, Shared) {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .ensure_projects(&["all".into(), "demo".into()])
+        .unwrap();
+    store.set_dashboard(TestProjects::parse(tests).unwrap(), language);
+    let entry = |name: &str, machine: &str, tool: &str, token: &str| TokenEntry {
+        name: name.into(),
+        machine: machine.into(),
+        tool: tool.into(),
+        hash: auth::hash_token(token),
+    };
+    store
+        .sync_tokens(&[
+            entry("host-a.claude", "host-a", "claude", TOKEN),
+            entry("mac.codex", "mac", "codex", TOKEN_MAC),
+        ])
+        .unwrap();
+    let state = AppState::new(store, watch::channel(false).1);
+    (router(state.clone()), state)
+}
+
+fn app() -> (Router, Shared) {
+    app_with("", Language::Auto)
+}
+
+async fn post_json(app: &Router, token: &str, uri: &str, body: String) -> String {
+    let (status, _, out) = call(app, api("POST", uri, Some(token), Some(&body))).await;
+    assert!(status.is_success(), "{uri}: {status} {out}");
+    out
+}
+
+fn field(out: &str, key: &str) -> String {
+    let value: serde_json::Value = serde_json::from_str(out).unwrap();
+    match &value[key] {
+        serde_json::Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+async fn register(app: &Router, token: &str, project: &str, role: &str, name: &str) -> String {
+    let body =
+        format!(r#"{{"roles":["{role}"],"project":"{project}","name":"{name}","branch":"main"}}"#);
+    field(&post_json(app, token, "/v1/sessions", body).await, "handle")
+}
+
+/// Two sessions of `demo`, a question to the owner and an ask between them.
+async fn seeded(app: &Router) -> (String, String, i64) {
+    let a = register(app, TOKEN, "demo", "dev", "Builder").await;
+    let b = register(app, TOKEN_MAC, "demo", "audio", "Synth").await;
+    let ask = post_json(
+        app,
+        TOKEN,
+        "/v1/messages",
+        format!(r#"{{"handle":"{a}","kind":"ask","to":"@audio","what":"check the sound","why":"it changed","expect":"yes or no","by":"30m","link":"https://forge.example/acme/demo/issues/1"}}"#),
+    )
+    .await;
+    post_json(
+        app,
+        TOKEN,
+        "/v1/messages",
+        format!(r#"{{"handle":"{a}","kind":"owner","topic":"general","what":"which database?","why":"two exist","expect":"a name"}}"#),
+    )
+    .await;
+    (a, b, field(&ask, "id").parse().unwrap())
+}
+
+#[tokio::test]
+async fn home_shows_what_needs_attention_and_the_pulse_in_the_browsers_language() {
+    let (app, _) = app();
+    seeded(&app).await;
+    let (status, _, page) = call(&app, get_req("/")).await;
+    assert_eq!(status, StatusCode::OK);
+    for part in [
+        "Needs attention",
+        "which database?",
+        "Project pulse",
+        "Question for you",
+        r#"id="p-demo""#,
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+    assert!(
+        !page.contains("check the sound"),
+        "the pulse shows no message text"
+    );
+    let mut req = get_req("/");
+    req.headers_mut().insert(
+        header::ACCEPT_LANGUAGE,
+        "ru-RU,ru;q=0.9,en;q=0.8".parse().unwrap(),
+    );
+    let (_, _, ru) = call(&app, req).await;
+    for part in [
+        r#"<html lang="ru""#,
+        "Требует внимания",
+        "Пульс проектов",
+        "Вопрос тебе",
+    ] {
+        assert!(ru.contains(part), "{part}: {ru}");
+    }
+}
+
+#[tokio::test]
+async fn the_language_setting_wins_and_test_projects_are_left_out() {
+    let (app, _) = app_with("dem*", Language::Ru);
+    seeded(&app).await;
+    let (_, _, page) = call(&app, get_req("/")).await;
+    assert!(page.contains(r#"<html lang="ru""#));
+    assert!(
+        !page.contains("which database?") && !page.contains(r#"id="p-demo""#),
+        "{page}"
+    );
+    assert!(page.contains("Всё спокойно"), "{page}");
+}
+
+#[tokio::test]
+async fn messages_are_a_live_view_of_the_last_ones_with_their_way() {
+    let (app, _) = app();
+    seeded(&app).await;
+    let (status, _, page) = call(&app, get_req("/live")).await;
+    assert_eq!(status, StatusCode::OK);
+    for part in ["check the sound", "Builder → Synth", "queued", "last 5"] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+}
+
+#[tokio::test]
+async fn sessions_show_who_works_with_resources_and_machines_and_filter_by_the_address() {
+    let (app, _) = app();
+    let (a, ..) = seeded(&app).await;
+    post_json(
+        &app,
+        TOKEN,
+        "/v1/leases",
+        format!(r#"{{"handle":"{a}","resource":"host:host-a","mode":"exclusive","for":"1h"}}"#),
+    )
+    .await;
+    let (status, _, page) = call(&app, get_req("/sessions")).await;
+    assert_eq!(status, StatusCode::OK);
+    for part in [
+        "Builder",
+        "Synth",
+        "host-a",
+        "host:host-a",
+        "unread",
+        "Release",
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+    let (_, _, page) = call(&app, get_req("/sessions?machine=mac")).await;
+    assert!(
+        page.contains("Synth") && !page.contains("<b>Builder</b>"),
+        "{page}"
+    );
+}
+
+#[tokio::test]
+async fn what_a_session_does_is_the_tool_and_the_repository_only_on_the_new_pages() {
+    let (app, _) = app();
+    let (a, ..) = seeded(&app).await;
+    let activity = format!(
+        r#"{{"handle":"{a}","activity":{{"tool":"Bash","command":"cat /made/up/private/file","turn_start":true,"repo":"forge.example/acme/demo"}}}}"#
+    );
+    post_json(&app, TOKEN, "/v1/inbox", activity).await;
+    for uri in ["/", "/sessions", "/live", "/stats"] {
+        let (_, _, page) = call(&app, get_req(uri)).await;
+        assert!(
+            !page.contains("/made/up/private") && !page.contains("forge.example/acme"),
+            "{uri}: {page}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn metrics_show_accounts_agents_limits_and_delivery() {
+    let (app, state) = app();
+    seeded(&app).await;
+    state.store.set_usage(true, None);
+    let (status, _, page) = call(&app, get_req("/stats")).await;
+    assert_eq!(status, StatusCode::OK);
+    for part in [
+        "Usage and talk",
+        "Accounts and subscriptions",
+        "Who spends what",
+        "Delivery",
+        "Who talks with whom",
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+}
+
+#[tokio::test]
+async fn owner_actions_need_the_own_origin_and_do_their_job() {
+    let (app, state) = app();
+    let (a, b, ask) = seeded(&app).await;
+    post_json(
+        &app,
+        TOKEN,
+        "/v1/leases",
+        format!(r#"{{"handle":"{a}","resource":"host:host-a","mode":"exclusive","for":"1h"}}"#),
+    )
+    .await;
+    let end = format!("/sessions/{b}/end");
+    let release = format!("scope=&resource=host%3Ahost-a&holder={a}");
+    let redeliver = format!("/m/{ask}/redeliver");
+    for (uri, body) in [
+        (end.as_str(), ""),
+        ("/leases/release", release.as_str()),
+        (redeliver.as_str(), ""),
+        ("/read-all", ""),
+    ] {
+        let status = call(&app, form_req(uri, body, Some("https://evil.test")))
+            .await
+            .0;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+    assert_eq!(
+        call(&app, form_req(&redeliver, "", OWN)).await.0,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        call(&app, form_req("/leases/release", &release, OWN))
+            .await
+            .0,
+        StatusCode::SEE_OTHER
+    );
+    assert!(state.store.bus_leases_of(None, now()).unwrap().is_empty());
+    assert_eq!(
+        call(&app, form_req(&end, "", OWN)).await.0,
+        StatusCode::SEE_OTHER
+    );
+    assert!(state.store.session(&b).unwrap().unwrap().ended(now()));
+    assert_eq!(
+        call(&app, form_req("/read-all", "", OWN)).await.0,
+        StatusCode::SEE_OTHER
+    );
+    let (_, _, nav) = call(&app, get_req("/nav")).await;
+    assert!(!nav.contains("unread"), "{nav}");
+}
+
+#[tokio::test]
+async fn the_assets_of_the_pages_are_served() {
+    let (app, _) = app();
+    for (uri, kind) in [("/dash.css", "text/css"), ("/dash.js", "text/javascript")] {
+        let (status, headers, _) = call(&app, get_req(uri)).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert!(
+            headers[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .starts_with(kind)
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_statistics_agents_read_leave_test_projects_out() {
+    let (app, state) = app_with("dem*", Language::En);
+    seeded(&app).await;
+    let at = now() + 1;
+    let query = crate::usage::report::Query {
+        since: at - 3600,
+        now: at,
+        ..Default::default()
+    };
+    let report = state.store.stats_report(&query).unwrap();
+    assert!(report.projects.is_empty(), "{:?}", report.projects);
+    assert!(report.messages.messages.iter().all(|m| m.project != "demo"));
+    assert_eq!((report.messages.asks, report.messages.answered), (0, 0));
+}

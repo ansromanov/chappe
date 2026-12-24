@@ -15,8 +15,7 @@ use crate::message::{
 use crate::nav_view::{ProjectView, SessionView, nav_view, session_visibility};
 use std::collections::HashMap;
 
-use crate::forge::{Claim, Lease, LeaseKind, claim_of};
-use crate::messaging::{AnswerStats, Counters};
+use crate::forge::{Claim, claim_of};
 use crate::registry::Session;
 
 pub fn escape(s: &str) -> String {
@@ -136,7 +135,7 @@ pub fn nav_fragment(nav: &Nav, current: Option<(&str, &str)>) -> String {
             String::new()
         }
     );
-    out.push_str(r#"<a class="board-link" href="/stats">📊 Stats</a>"#);
+    out.push_str(r#"<a class="board-link" href="/stats">📊 Metrics</a>"#);
     out.push_str(r#"<a class="board-link" href="/hosts">🖥 Hosts</a>"#);
     out.push_str(r#"<a class="board-link" href="/tasks">☑ Tasks</a>"#);
     let view = nav_view(nav, current);
@@ -450,24 +449,6 @@ fn people_list(out: &mut String, sessions: &[&Session], now: i64) {
     out.push_str("</ul>");
 }
 
-/// The board: one table per project of the sessions that have not ended. It is
-/// a view of the registry; it never adds a message to a topic.
-pub fn board_fragment(
-    sessions: &[Session],
-    leases: &[Lease],
-    counters: &HashMap<String, Counters>,
-    now: i64,
-) -> String {
-    board_fragment_with(
-        sessions,
-        leases,
-        &[],
-        counters,
-        &AnswerStats::default(),
-        now,
-    )
-}
-
 /// A duration for the owner: `45 s`, `2 min 5 s`, `1 h 10 min`.
 fn format_duration(secs: i64) -> String {
     match secs.max(0) {
@@ -481,28 +462,6 @@ fn format_duration(secs: i64) -> String {
             m => format!("{} h {m} min", s / 3600),
         },
     }
-}
-
-/// How the questions of the last day were answered, over all projects: their
-/// number, the share answered, and the median and the 90th percentile of the time
-/// to an answer. The aim is a median under two minutes and nine in ten within five.
-pub fn answers_fragment(a: &AnswerStats) -> String {
-    if a.asks == 0 {
-        return r#"<p class="noise answers">Requests in the last 24 hours: none.</p>"#.to_string();
-    }
-    let share = (a.answered * 100 + a.asks / 2) / a.asks;
-    let time = match (a.median_secs, a.p90_secs) {
-        (Some(median), Some(p90)) => format!(
-            "time to answer: median {}, 90% within {}",
-            format_duration(median),
-            format_duration(p90)
-        ),
-        _ => "no answers yet".to_string(),
-    };
-    format!(
-        r#"<p class="noise answers">Requests in the last 24 hours: {} · answered {}% ({} of {}) · {}</p>"#,
-        a.asks, share, a.answered, a.asks, time
-    )
 }
 
 /// The issue of a session: what it said itself, else its claim in the forge, as a link.
@@ -524,120 +483,6 @@ fn issue_cell(s: &Session, claims: &[Claim]) -> String {
     }
 }
 
-/// The board, with the claims of the forge to name the issue of a session.
-pub fn board_fragment_with(
-    sessions: &[Session],
-    leases: &[Lease],
-    claims: &[Claim],
-    counters: &HashMap<String, Counters>,
-    answers: &AnswerStats,
-    now: i64,
-) -> String {
-    let mut out = leases_fragment(leases);
-    out.push_str(&answers_fragment(answers));
-    if sessions.is_empty() {
-        out.push_str(r#"<p class="empty">Nobody is working right now.</p>"#);
-        return out;
-    }
-    let mut projects: Vec<&str> = sessions.iter().map(|s| s.project.as_str()).collect();
-    projects.sort_unstable();
-    projects.dedup();
-    for project in projects {
-        let _ = write!(
-            out,
-            r#"<section class="project"><h3><a href="/p/{p}/{g}">{name}</a></h3><table><thead><tr><th>Session</th><th>Roles</th><th>Agent</th><th>Task</th><th>Branch</th><th>State</th><th>Signal</th><th>Doing</th></tr></thead><tbody>"#,
-            p = path_escape(project),
-            g = GENERAL,
-            name = escape(project),
-        );
-        for s in sessions.iter().filter(|s| s.project == project) {
-            let state = s.state(now);
-            let _ = write!(
-                out,
-                r#"<tr class="{class}"><td>{who}</td><td>{roles}</td><td>{agent}</td><td>{issue}</td><td>{branch}</td><td>{state}</td><td>{ago}</td><td>{doing}</td></tr>"#,
-                class = state.as_str(),
-                who = named_html(s, now),
-                roles = escape(&s.roles.join(", ")),
-                agent = escape(&s.agent()),
-                issue = issue_cell(s, claims),
-                branch = escape(s.branch.as_deref().unwrap_or("—")),
-                state = state.label(),
-                ago = format_ago(now - s.last_seen),
-                doing = s
-                    .activity
-                    .as_ref()
-                    .and_then(|a| a.summary(now))
-                    .map_or_else(|| "—".to_string(), |d| escape(&d)),
-            );
-        }
-        let c = counters.get(project).copied().unwrap_or_default();
-        let _ = write!(
-            out,
-            r#"</tbody></table><p class="noise">Last 24 hours: messages {} · requests {} (answered {}) · rejected {} · wakes {} · PRs merged {}{}</p></section>"#,
-            c.sent,
-            c.asks,
-            c.answered,
-            c.rejected,
-            c.wakes,
-            c.merged,
-            per_pull_request(c),
-        );
-    }
-    out
-}
-
-/// ` · messages per PR 0.2`: the number the design aims below 0.3.
-fn per_pull_request(c: Counters) -> String {
-    if c.merged == 0 {
-        return String::new();
-    }
-    let tenths = (c.sent * 100 + c.merged * 5) / (c.merged * 10);
-    format!(" · messages per PR {}.{}", tenths / 10, tenths % 10)
-}
-
-/// The leases on shared resources in force, from the forge. Empty when there are none.
-fn leases_fragment(leases: &[Lease]) -> String {
-    if leases.is_empty() {
-        return String::new();
-    }
-    let mut out = String::from(
-        r#"<section class="project leases"><h3>Resource leases</h3><table><thead><tr><th>Resource</th><th>Kind</th><th>Agent</th><th>Action</th><th>Until (UTC)</th></tr></thead><tbody>"#,
-    );
-    for l in leases {
-        let _ = write!(
-            out,
-            r#"<tr class="{kind}"><td>{title}</td><td>{label}</td><td>{agent}</td><td>{action}</td><td>{until}</td></tr>"#,
-            kind = if l.kind == LeaseKind::Exclusive {
-                "active"
-            } else {
-                "idle"
-            },
-            title = {
-                let name = escape(if l.title.is_empty() {
-                    &l.repo
-                } else {
-                    &l.title
-                });
-                let repo = path_escape(&l.repo).replace("%2F", "/");
-                match crate::links::issue_url(&repo, l.issue) {
-                    Some(url) => format!(r#"<a href="{url}">{name}</a>"#),
-                    None => name,
-                }
-            },
-            label = if l.kind == LeaseKind::Exclusive {
-                "exclusive"
-            } else {
-                "shared"
-            },
-            agent = escape(&l.agent),
-            action = escape(l.action.as_deref().unwrap_or("—")),
-            until = format_hm(l.until),
-        );
-    }
-    out.push_str("</tbody></table></section>");
-    out
-}
-
 /// The frame of every page: the sidebar and the main area.
 fn shell(
     title: &str,
@@ -646,11 +491,6 @@ fn shell(
     main_attrs: &str,
     main: &str,
 ) -> String {
-    let board_current = if main_attrs.contains("data-board") {
-        " current"
-    } else {
-        ""
-    };
     format!(
         r#"<!doctype html>
 <html lang="en">
@@ -664,7 +504,9 @@ fn shell(
 <div class="app">
 <aside id="side" class="side">
 <a class="brand" href="/">chappe-bus</a>
-<a class="board-link{board_current}" href="/">◎ Who works on what</a>
+<a class="board-link" href="/">◎ Now</a>
+<a class="board-link" href="/live">💬 Messages</a>
+<a class="board-link" href="/sessions">👥 Sessions</a>
 <div class="side-title">Projects</div>
 <input type="search" id="nav-filter" placeholder="Filter" aria-label="Filter projects and topics" autocomplete="off" hidden>
 <div id="nav">{nav}</div>
@@ -681,23 +523,6 @@ fn shell(
         title = escape(title),
         nav = nav_fragment(nav, current),
     )
-}
-
-pub fn board_page(
-    nav: &Nav,
-    sessions: &[Session],
-    leases: &[Lease],
-    claims: &[Claim],
-    counters: &HashMap<String, Counters>,
-    answers: &AnswerStats,
-    now: i64,
-) -> String {
-    let main = format!(
-        r#"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><h1>Who works on what</h1></div></header>
-<div class="scroll"><div id="board">{}</div></div>"#,
-        board_fragment_with(sessions, leases, claims, counters, answers, now)
-    );
-    shell("chappe-bus", nav, None, " data-board", &main)
 }
 
 pub fn topic_page(

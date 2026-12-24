@@ -218,7 +218,7 @@ fn share_out(parts: &mut [Part], prices: &Prices, since: i64, now: i64) -> BTree
     unused
 }
 
-fn account_name(prices: &Prices, account: &str) -> String {
+pub(crate) fn account_name(prices: &Prices, account: &str) -> String {
     match prices.label(account) {
         Some(label) => label.to_string(),
         None if account.is_empty() => "not known".into(),

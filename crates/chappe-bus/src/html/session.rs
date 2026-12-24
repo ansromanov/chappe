@@ -81,22 +81,9 @@ fn steward_html(name: Option<&str>, agent: Option<&str>) -> String {
     )
 }
 
-/// The label of a session of the registry, for the people list, the board and the hosts page.
+/// The label of a session of the registry, for the people list and the hosts page.
 pub(super) fn session_html(s: &Session, now: i64) -> String {
     label_html(&label_of(s, None, now))
-}
-
-/// The session in a table that has its own columns for the agent, the project and the
-/// branch: the name and the handle, the rest in the hover title.
-pub(super) fn named_html(s: &Session, now: i64) -> String {
-    let l = label_of(s, None, now);
-    let name = if l.built { &l.tool } else { &l.name };
-    format!(
-        r#"<span class="slabel" title="{}"><span class="sname">{}</span> <span class="handle">{}</span></span>"#,
-        escape(&l.title),
-        escape(name),
-        escape(&l.handle)
-    )
 }
 
 /// Who wrote a message: the owner and the forge by their names, a registered session by its

@@ -11,6 +11,7 @@ mod closed_tests;
 pub mod collision;
 pub mod config;
 pub mod coord;
+pub mod dash;
 #[cfg(test)]
 mod delivery_tests;
 pub mod dormant;

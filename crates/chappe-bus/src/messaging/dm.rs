@@ -91,6 +91,21 @@ impl Store {
         })
     }
 
+    /// Queues message `id` again for the sessions that have not read it and wakes the idle
+    /// ones; says for how many.
+    pub fn owner_redeliver(&self, id: i64, now: i64) -> Result<usize> {
+        let policy = self.policy();
+        self.sending(|tx| {
+            let handles = tx.requeue(id)?;
+            for handle in &handles {
+                if let Some(session) = tx.session(handle)?.filter(|s| !s.ended(now)) {
+                    decide_wake_in(tx, &session, now, false, false, &policy)?;
+                }
+            }
+            Ok(handles.len())
+        })
+    }
+
     /// The last `limit` messages between the owner and the session, oldest first: what the owner
     /// wrote to it and what it wrote to the owner.
     pub fn dm_messages(&self, handle: &str, limit: usize) -> Result<Vec<Message>> {

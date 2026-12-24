@@ -633,6 +633,22 @@ impl Store {
         Ok(())
     }
 
+    /// The owner ends a session that does not work any more; says whether it did.
+    pub fn owner_end(&self, handle: &str, now: i64) -> Result<bool> {
+        let ended = self.atomically(|tx| {
+            let session = tx.session(handle)?.filter(|s| s.left_at.is_none());
+            if session.is_some() {
+                tx.end_session(handle, now)?;
+            }
+            Ok(Ok(session))
+        })?;
+        let done = ended.is_some();
+        if let Some(session) = ended {
+            self.session_ended(&session, "owner");
+        }
+        Ok(done)
+    }
+
     /// Logs and counts the end of a session. The handle and the machine are in the log line
     /// only: a label is never a handle (docs/adr/0003-observability.md).
     pub(crate) fn session_ended(&self, session: &Session, reason: &str) {

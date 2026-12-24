@@ -240,7 +240,7 @@ mod page {
     use axum::http::StatusCode;
 
     #[tokio::test]
-    async fn the_page_shows_the_numbers_escapes_what_it_prints_and_is_linked_from_the_sidebar() {
+    async fn the_page_shows_webhooks_and_wakes_escaped_and_is_linked_from_home() {
         let (app, state) = app();
         state
             .store
@@ -250,9 +250,7 @@ mod page {
         let (status, _, body) = call(&app, get_req("/stats")).await;
         assert_eq!(status, StatusCode::OK);
         for needle in [
-            "Stats",
-            "Today",
-            "Last 7 days",
+            "Metrics",
             "Webhooks",
             "Wakes",
             "mac-1",

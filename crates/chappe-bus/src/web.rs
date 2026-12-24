@@ -117,6 +117,7 @@ pub fn hooks_router(state: Shared) -> Router {
 pub fn router(state: Shared) -> Router {
     Router::new()
         .merge(pages::routes())
+        .merge(crate::dash::routes())
         .merge(api::routes())
         .merge(hooks::routes(state.max_hook_body()))
         .route("/events", get(events))

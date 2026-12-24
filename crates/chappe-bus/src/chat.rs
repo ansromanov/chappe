@@ -232,6 +232,11 @@ impl Store {
         })
     }
 
+    /// The owner has read every topic.
+    pub fn mark_all_read(&self) -> Result<()> {
+        self.atomic(|tx| tx.mark_all_read())
+    }
+
     /// The owner has seen the topic up to its last message.
     pub fn mark_read(&self, project: &str, topic: &str) -> Result<()> {
         self.messages().mark_read(project, topic)
@@ -638,14 +643,14 @@ mod tests {
             project,
             topic,
             sender: "dev-1",
-            kind: Kind::Announce,
+            kind: Kind::Owner,
             text,
         })
         .unwrap();
     }
 
     #[test]
-    fn messages_of_agents_are_unread_until_the_owner_opens_the_topic() {
+    fn messages_to_the_owner_are_unread_until_marked_read() {
         let s = store();
         s.ensure_project("demo").unwrap();
         agent_post(&s, "demo", "general", "one");
