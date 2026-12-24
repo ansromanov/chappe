@@ -99,7 +99,7 @@ An ask (or a notice) to a handle reaches that session or nobody, and the sender 
   A session is closed when it left, or when the host daemon finds no process for it
   (`sessions.process_gone_after` after its last signal).
 - `--queue` (`"queue": true`) keeps the message for the session, or the next one on its branch,
-  until its deadline or a day.
+  until its deadline or a day. It takes a handle in `--to`.
 - A plain notice does not wake an idle session: it is read at the next turn. Who needs an answer
   uses `ask`.
 - **Codex.** A message to an idle Codex is added to its open window with `codex queue`. A Codex

@@ -200,9 +200,16 @@ fn refuse_closed_in(
         if asks.is_empty() {
             continue;
         }
+        // An ask somebody else holds too is not undelivered: this copy just leaves the queue.
+        let mut alone = Vec::new();
+        for ask in &asks {
+            if tx.delivery_handles(ask.id)?.iter().all(|h| h == handle) {
+                alone.push(*ask);
+            }
+        }
         let ids: Vec<i64> = asks.iter().map(|m| m.id).collect();
         tx.drop_queued(handle, &ids)?;
-        for ask in asks {
+        for ask in alone {
             tx.mark_ask_told(ask.id, now)?;
             notify_in(
                 tx,
@@ -430,7 +437,13 @@ impl Store {
                 }
                 FinishStep::Unsupported { reason } if is_idle_unreachable(reason) => {
                     // Not blocked for good: it is only that the window is open and idle.
-                    let queue = tx.queued(handle)?;
+                    let mut queue = Vec::new();
+                    // Only what was not reported yet: the rest stays queued from an earlier try.
+                    for m in tx.queued(handle)? {
+                        if tx.mark_told(&format!("unreachable {handle} {}", m.id), now)? {
+                            queue.push(m);
+                        }
+                    }
                     let (senders, asks) = senders_to_tell(&queue);
                     let text = format!(
                         "Not woken: {handle} is {reason}. The request stays in its queue."

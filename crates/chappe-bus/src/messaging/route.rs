@@ -352,7 +352,11 @@ pub(super) fn decide_route(
         note: None,
         meant_for: None,
     };
-    match address(kind, me, f)? {
+    let address = address(kind, me, f)?;
+    if f.queue && !matches!(address, Address::Handle(_)) {
+        return invalid("--queue keeps a message for one session: give its handle to --to");
+    }
+    match address {
         Address::All => Ok(Route {
             project: "all".into(),
             target: "all".into(),
@@ -500,6 +504,7 @@ pub(super) fn decide_route(
                 let next =
                     successor(s, &me.handle, &facts.successors).expect("checked in the guard");
                 Ok(Route {
+                    branch_route: f.queue.then_some(BranchRoute::Kept),
                     note: Some(format!("{to} has ended; forwarded to {}", next.handle)),
                     ..to_sessions(next.handle.clone(), vec![next.clone()])
                 })

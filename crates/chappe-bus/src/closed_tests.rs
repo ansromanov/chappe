@@ -315,3 +315,86 @@ fn a_watch_of_a_heard_repository_is_accepted_and_a_merged_one_told_at_once() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn queue_is_remembered_for_a_successor_and_refused_without_a_handle() {
+    let s = store();
+    let me = sender(&s);
+    let closed = dev(&s, "one", Some("feat/a"));
+    s.leave(&mac(), &closed, T0 + 10).unwrap();
+    let next = dev(&s, "two", Some("feat/a"));
+    let kept = Outgoing {
+        queue: true,
+        ..ask(&me, &closed)
+    };
+    let sent = send(&s, kept, LATER).unwrap();
+    assert_eq!(sent.receivers[0].handle, next);
+    assert_eq!(sent.route.map(|r| r.as_str()), Some("kept"));
+    let role = Outgoing {
+        queue: true,
+        ..ask(&me, "@dev")
+    };
+    let said = refusal(send(&s, role, LATER + 1));
+    assert!(
+        said.contains("--queue") && said.contains("handle"),
+        "{said}"
+    );
+}
+
+#[test]
+fn an_unreachable_session_is_reported_once_for_each_ask() {
+    let s = store();
+    let first = sender(&s);
+    let second = dev(&s, "two", None);
+    let h = dev(&s, "one", None);
+    let reason = || Finish::Unsupported {
+        reason: "not reachable while idle, reads at its next turn".into(),
+    };
+    let wake = |at: i64| {
+        let job = s.claim_wakes(&mac_host(), at).unwrap().remove(0);
+        s.finish_wake(&mac_host(), job.id, reason(), at + 1)
+            .unwrap();
+    };
+    send(&s, ask(&first, &h), LATER).unwrap();
+    wake(LATER + 1);
+    assert_eq!(s.inbox(&gm(), &first, LATER + 3).unwrap().messages.len(), 1);
+    s.host_is_up("mac", LATER + 1000);
+    let o = Outgoing {
+        what: Some("another".into()),
+        ..ask(&second, &h)
+    };
+    s.send(&mac(), o, LATER + 1000).unwrap();
+    wake(LATER + 1001);
+    assert_eq!(
+        s.inbox(&mac(), &second, LATER + 1003)
+            .unwrap()
+            .messages
+            .len(),
+        1
+    );
+    assert!(
+        s.inbox(&gm(), &first, LATER + 1004)
+            .unwrap()
+            .messages
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_ask_another_receiver_still_holds_is_not_reported_as_undelivered() {
+    let s = store();
+    let me = sender(&s);
+    let closed = dev(&s, "one", None);
+    let other = dev(&s, "two", None);
+    let id = send(&s, ask(&me, &closed), T0 + 5).unwrap().id.unwrap();
+    s.messages()
+        .queue_message(id, std::slice::from_ref(&other))
+        .unwrap();
+    processes(&s, &["two"], T0 + 60);
+    s.claim_wakes(&mac_host(), LATER).unwrap();
+    let inbox = s.inbox(&gm(), &me, LATER + 1).unwrap();
+    assert!(
+        inbox.messages.is_empty() && inbox.notes.is_empty(),
+        "{inbox:?}"
+    );
+}
