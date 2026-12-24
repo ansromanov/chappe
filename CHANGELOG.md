@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.20.0 (2026-12-24)
+
+### Bug fixes
+- An ask is answered or refused at once, and reaches only who was asked (#327)
+
+### Features
+- .chappe.yaml per repository, forges connected by a GitHub App (#325)
+
 ## v0.19.0 (2026-12-23)
 
 ### Bug fixes
