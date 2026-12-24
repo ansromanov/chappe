@@ -4,6 +4,7 @@
 use std::fmt::Write;
 
 use super::{Frame, shell, top};
+use crate::dash::advice::account_advice;
 use crate::dash::facts::{AccountView, AgentRow, LimitReading, Sums, UsageView};
 use crate::dash::model::{Delivery, Reason, Thresholds, percent};
 use crate::html::escape;
@@ -72,6 +73,7 @@ pub fn metrics_page(
     ));
     body.push_str("</div>");
     body.push_str(&accounts(f, u, &window, now));
+    body.push_str(&advice(f, u, th));
     body.push_str(&agents(f, u, th.table_rows));
     body.push_str(&projects(f, u, th.table_rows));
     body.push_str("</section><section>");
@@ -289,6 +291,27 @@ fn accounts(f: Frame, u: &UsageView, window: &str, now: i64) -> String {
         ],
         &rows,
     )
+}
+
+fn advice(f: Frame, u: &UsageView, th: &Thresholds) -> String {
+    account_advice(&u.accounts, th.account_full, th.account_room)
+        .iter()
+        .map(|a| {
+            let (from, to) = (escape(&a.from), escape(&a.to));
+            let text = if f.ru {
+                format!(
+                    "Совет: перенести часть работы с {from} на {to}, у него свободно {} % недельного лимита.",
+                    a.free
+                )
+            } else {
+                format!(
+                    "Advice: move part of the work from {from} to {to}, which has {} % of its weekly limit free.",
+                    a.free
+                )
+            };
+            format!(r#"<p class="note advice">{text}</p>"#)
+        })
+        .collect()
 }
 
 /// The cells of the numbers of a line.

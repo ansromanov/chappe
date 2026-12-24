@@ -229,3 +229,45 @@ fn a_hook_inside_a_subagent_does_not_take_the_inbox_of_its_session() {
         assert_eq!(should_deliver(&payload), want, "{payload}");
     }
 }
+
+#[test]
+fn a_subagent_reports_that_it_works_and_that_it_stopped() {
+    let table = [
+        (
+            "PostToolBatch",
+            json!({"session_id": "s1", "agent_id": "a1"}),
+            Some(("a1", false)),
+        ),
+        (
+            "SubagentStop",
+            json!({"session_id": "s1", "agent_id": "a1"}),
+            Some(("a1", true)),
+        ),
+        ("PostToolBatch", json!({"session_id": "s1"}), None),
+        (
+            "UserPromptSubmit",
+            json!({"session_id": "s1", "agent_id": "a1"}),
+            None,
+        ),
+        (
+            "SubagentStop",
+            json!({"session_id": "s1", "agent_id": "../x"}),
+            None,
+        ),
+    ];
+    for (event, payload, want) in table {
+        assert_eq!(subagent_of(event, &payload), want, "{event} {payload}");
+    }
+    let id = format!("sub-{}", std::process::id());
+    let (env, dir) = hook_env(&id, Some("dev-1"));
+    let fake = Arc::new(FakeHttp::default().answer(204, "").answer(204, ""));
+    let bus = client(&fake);
+    report_subagent(&bus, &env, &id, "a1", false);
+    // A second batch right after the first is not reported again; the end always is.
+    report_subagent(&bus, &env, &id, "a1", false);
+    report_subagent(&bus, &env, &id, "a1", true);
+    let sent = fake.sent();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(sent[0].url.ends_with("/v1/subagents"), "{sent:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}

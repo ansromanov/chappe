@@ -183,6 +183,7 @@ impl Store {
                 pulls: tx.dash_pulls(since)?,
                 queued: tx.dash_queued()?,
                 wakes: tx.dash_wakes(th.window_start(now))?,
+                recent_wakes: tx.dash_wakes(now - th.attention_window)?,
                 activity: activity
                     .into_iter()
                     .map(|((project, at), (replies, direct))| Activity {
@@ -209,6 +210,7 @@ impl Store {
         })?;
         facts.sessions = self.registry().live_sessions(Filter::default(), now)?;
         facts.hosts = self.hosts(now)?.hosts;
+        facts.subagents = self.live_subagents(now, th.subagent_live);
         Ok(facts.without_tests(self.test_projects()))
     }
 

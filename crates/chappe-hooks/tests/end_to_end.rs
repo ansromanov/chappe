@@ -1004,7 +1004,12 @@ fn the_template_of_the_claude_hooks_runs_the_command_that_exists() {
     let settings: serde_json::Value =
         serde_json::from_str(&adapter_file("claude/settings.json")).unwrap();
     // The three events, each running `chappe hook claude <Event>`.
-    for event in ["SessionStart", "PostToolBatch", "UserPromptSubmit"] {
+    for event in [
+        "SessionStart",
+        "PostToolBatch",
+        "UserPromptSubmit",
+        "SubagentStop",
+    ] {
         let command = settings["hooks"][event][0]["hooks"][0]["command"]
             .as_str()
             .unwrap();
@@ -1031,7 +1036,13 @@ fn the_template_of_the_claude_hooks_runs_the_command_that_exists() {
     events.sort();
     assert_eq!(
         events,
-        ["PostToolBatch", "SessionStart", "Stop", "UserPromptSubmit"],
+        [
+            "PostToolBatch",
+            "SessionStart",
+            "Stop",
+            "SubagentStop",
+            "UserPromptSubmit"
+        ],
         "no hook for SessionEnd: a closed terminal is an idle session, not an ended one"
     );
     assert!(

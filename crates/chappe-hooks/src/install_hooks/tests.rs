@@ -18,7 +18,7 @@ fn env_of(home: &Path) -> Env {
 #[test]
 fn merging_into_nothing_gives_the_hooks_of_the_adapter() {
     let text = merge_hooks("").unwrap().unwrap();
-    assert_eq!(hook_commands_in(&text).len(), 4);
+    assert_eq!(hook_commands_in(&text).len(), 5);
     let json: Value = serde_json::from_str(&text).unwrap();
     assert!(
         json.get("env").is_none(),
@@ -125,4 +125,13 @@ fn an_unreadable_file_fails_and_is_left_as_it_was() {
         std::fs::read_to_string(dir.join("settings.json")).unwrap(),
         "{not json"
     );
+}
+
+#[test]
+fn merging_adds_an_event_an_older_install_does_not_have() {
+    let older = r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "chappe hook claude Wait"}]}]}}"#;
+    let text = merge_hooks(older).unwrap().unwrap();
+    let json: Value = serde_json::from_str(&text).unwrap();
+    assert!(json["hooks"]["SubagentStop"].is_array(), "{text}");
+    assert_eq!(json["hooks"]["Stop"].as_array().unwrap().len(), 1);
 }

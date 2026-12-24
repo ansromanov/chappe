@@ -9,12 +9,21 @@ keyboard is on them, and rows move without animation when the system asks for re
 | --- | --- | --- |
 | Now | `/` | What needs you (questions, approvals, asks past their deadline, messages nobody got, silent machines, leases held long, quiet requests), then the pulse of each project active lately; the quiet ones fold into one line. |
 | Messages | `/live` | What agents wrote in the last few minutes (not the notes of the service or the forge), with the first line and the way of each: queued, delivered, read, answered. |
-| Sessions | `/sessions` | Who works on each machine, with task, branch, pull request, unread queue and leases; the held resources. `?project=` and `?machine=` filter. |
-| Metrics | `/stats` | [Usage](usage.md) by account, agent and project; limits with the time they were measured (old ones are marked stale); delivery. |
+| Sessions | `/sessions` | Who works on each machine, with task, branch, pull request, unread queue, leases and the subagents at work; the held resources; for each machine the wakes of the last `dashboard.attention_window`. `?project=` and `?machine=` filter. |
+| Metrics | `/stats` | [Usage](usage.md) by account, agent and project; limits with the time they were measured (old ones are marked stale), with advice to move work from a full account; delivery. |
 
 The pulse counts the work of a project, not only its messages: answers of models and direct
 messages from the [usage statistics](usage.md), messages of the bus and events of pull requests
 (webhooks). Red hours have a question nobody answered or a message nobody got.
+
+The subagents of a session are counted from the hooks of Claude Code: each batch of tools inside a
+subagent, until its `SubagentStop` (or `dashboard.subagent_live_after` without a signal). The count
+is kept in the service's memory only. A subagent whose one tool call runs longer than that drops
+out until the next.
+
+The advice under the accounts: an account at `review.week_full_percent` or more of its weekly limit,
+and another of the same tool under `review.week_half_percent`, by readings that are not stale. It is
+the rule of `account-full` in `chappe review`.
 
 The line of a project says who is on what: up to two working sessions, their branch or issue, and
 the last event of a pull request; a question, a silent machine, a lost message or a red pull
@@ -55,6 +64,7 @@ The numbers are keys of the [policy file](configuration.md#policy), the other tw
 | `dashboard.live_max_age` | Older messages leave the Messages section. |
 | `dashboard.active_within` | A project with work within this stands on the Now section; the rest fold. |
 | `dashboard.table_rows` | Lines of a spend table before "other N". |
+| `dashboard.subagent_live_after` | A subagent that said nothing this long is no longer counted. |
 | `dashboard.far_from_goal_percent` | A delivery number this many points under its goal is red. |
 | `dashboard.pulse_hours` | Hours of the pulse bars, one bar an hour. |
 | `dashboard.line_chars` | The longest first line shown, in characters. |

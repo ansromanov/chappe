@@ -6,7 +6,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::Env;
 use crate::doctor::{config_dirs, hook_commands_in};
@@ -16,9 +16,6 @@ const TEMPLATE: &str = include_str!("../../../adapters/claude/settings.json");
 /// The settings text with the chappe hooks added, or `None` when it already has them.
 /// An empty text counts as `{}`; text that is not a JSON object is an error, never overwritten.
 pub(crate) fn merge_hooks(existing: &str) -> Result<Option<String>, String> {
-    if !hook_commands_in(existing).is_empty() {
-        return Ok(None);
-    }
     let mut settings: Value = if existing.trim().is_empty() {
         Value::Object(Map::new())
     } else {
@@ -33,13 +30,21 @@ pub(crate) fn merge_hooks(existing: &str) -> Result<Option<String>, String> {
         .or_insert_with(|| Value::Object(Map::new()))
         .as_object_mut()
         .ok_or("`hooks` is not a JSON object")?;
+    let mut added = false;
     for (event, groups) in template["hooks"].as_object().into_iter().flatten() {
         let list = hooks
             .entry(event.clone())
             .or_insert_with(|| Value::Array(Vec::new()))
             .as_array_mut()
             .ok_or_else(|| format!("`hooks.{event}` is not a JSON array"))?;
-        list.extend(groups.as_array().into_iter().flatten().cloned());
+        // An event that has a chappe hook is left as the user has it.
+        if hook_commands_in(&json!({"hooks": {event: list.clone()}}).to_string()).is_empty() {
+            list.extend(groups.as_array().into_iter().flatten().cloned());
+            added = true;
+        }
+    }
+    if !added {
+        return Ok(None);
     }
     let mut text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
     text.push('\n');

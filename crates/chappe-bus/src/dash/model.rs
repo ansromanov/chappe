@@ -40,6 +40,12 @@ pub struct Thresholds {
     pub active_within: i64,
     pub live_max_age: i64,
     pub table_rows: usize,
+    /// How long a subagent counts after it was last heard of.
+    pub subagent_live: i64,
+    /// An account at this share of its weekly limit gets advice to move work away.
+    pub account_full: i64,
+    /// Work is moved only to an account under this share of its weekly limit.
+    pub account_room: i64,
     /// How long the queue keeps a message (`messaging.queue_ttl`).
     pub queue_ttl: i64,
 }
@@ -67,6 +73,9 @@ impl Thresholds {
             active_within: get(policy::DASH_ACTIVE_WITHIN),
             live_max_age: get(policy::DASH_LIVE_MAX_AGE),
             table_rows: get(policy::DASH_TABLE_ROWS) as usize,
+            subagent_live: get(policy::DASH_SUBAGENT_LIVE),
+            account_full: get(policy::REVIEW_WEEK_FULL),
+            account_room: get(policy::REVIEW_WEEK_HALF),
             queue_ttl: get(policy::QUEUE_TTL),
         }
     }
@@ -113,6 +122,10 @@ pub struct Facts {
     pub pulls: Vec<DashPull>,
     pub queued: Vec<(String, i64)>,
     pub wakes: Vec<WakeCount>,
+    /// The wakes of the last `attention_window`, for the line of a machine.
+    pub recent_wakes: Vec<WakeCount>,
+    /// Subagents at work, by the handle of their session.
+    pub subagents: BTreeMap<String, usize>,
     pub activity: Vec<Activity>,
     /// Events of pull requests: project and time.
     pub events: Vec<(String, i64)>,
