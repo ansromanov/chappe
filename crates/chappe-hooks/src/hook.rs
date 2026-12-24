@@ -56,7 +56,17 @@ pub fn run_hook(
     let mut payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     let event = match tool {
         Tool::Claude => {
-            if !should_deliver(&payload) {
+            if let Some((agent, done)) = subagent_of(event, &payload) {
+                if let (Some(session), Ok(token), Ok(url)) = (
+                    payload["session_id"].as_str().filter(|s| safe_name(s)),
+                    env.token(),
+                    env.url(),
+                ) {
+                    report_subagent(&Client::new(&url, token), env, session, agent, done);
+                }
+                return 0;
+            }
+            if !should_deliver(&payload) || event == "SubagentStop" {
                 return 0;
             }
             event.as_str()
@@ -143,6 +153,50 @@ pub fn run_hook(
 /// stays in the inbox and the parent's next hook delivers it.
 fn should_deliver(payload: &Value) -> bool {
     payload["agent_id"].as_str().is_none_or(str::is_empty)
+}
+
+/// What a hook inside a subagent says of it: its id, and whether it has stopped.
+fn subagent_of<'a>(event: &str, payload: &'a Value) -> Option<(&'a str, bool)> {
+    let done = match event {
+        "PostToolBatch" => false,
+        "SubagentStop" => true,
+        _ => return None,
+    };
+    let agent = payload["agent_id"].as_str().filter(|a| safe_name(a))?;
+    Some((agent, done))
+}
+
+/// How often a working subagent is reported; the service keeps it for minutes.
+const SUBAGENT_GAP: Duration = Duration::from_secs(30);
+
+/// Tells the service of the parent's registered session. Whatever the service answers (an
+/// older one does not know the address), the hook says nothing.
+fn report_subagent(client: &Client, env: &Env, session_id: &str, agent: &str, done: bool) {
+    let Some(handle) = env.remembered_handle(session_id) else {
+        return;
+    };
+    let marker = env
+        .handles_dir()
+        .map(|d| d.join(format!("{session_id}.{agent}.sub")));
+    if let Some(marker) = &marker {
+        if done {
+            let _ = std::fs::remove_file(marker);
+        } else {
+            let recent = std::fs::metadata(marker)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| SystemTime::now().duration_since(t).ok())
+                .is_some_and(|age| age < SUBAGENT_GAP);
+            if recent {
+                return;
+            }
+            let _ = std::fs::write(marker, b"");
+        }
+    }
+    client.post_json(
+        "/v1/subagents",
+        &json!({"handle": handle, "agent": agent, "done": done}),
+    );
 }
 
 /// The tool whose hook runs.

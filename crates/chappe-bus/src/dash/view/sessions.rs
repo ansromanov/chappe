@@ -31,7 +31,6 @@ pub fn sessions_page(
     forge_leases: &[Lease],
     filter: &SessionFilter,
 ) -> String {
-    let now = facts.now;
     let shown: Vec<&Session> = facts.sessions.iter().filter(|s| filter.keeps(s)).collect();
     let mut machines: BTreeSet<&str> = shown.iter().map(|s| s.machine.as_str()).collect();
     if filter.project.is_none() {
@@ -44,10 +43,15 @@ pub fn sessions_page(
         );
     }
     let mut body = String::from("<section>");
+    let subagents = shown.iter().map(|s| subagents_of(facts, s)).sum::<usize>();
+    let subagents = match subagents {
+        0 => String::new(),
+        n => format!(" · {}", subagents_count(f, n)),
+    };
     body.push_str(&top(
         f.t("Who works", "Кто работает"),
         &format!(
-            "{} · {}",
+            "{} · {}{subagents}",
             f.count(
                 shown.len(),
                 ["session", "sessions"],
@@ -70,7 +74,7 @@ pub fn sessions_page(
     }
     for machine in machines {
         let host = facts.hosts.iter().find(|h| h.machine == machine);
-        body.push_str(&host_head(f, machine, host, th, now));
+        body.push_str(&host_head(f, facts, machine, host, th));
         let rows: String = shown
             .iter()
             .filter(|s| s.machine == machine)
@@ -91,6 +95,40 @@ pub fn sessions_page(
     body.push_str(&resources(f, facts, forge_leases));
     body.push_str("</section>");
     shell(f, "/sessions", f.t("Sessions", "Сессии"), &body)
+}
+
+fn subagents_of(facts: &Facts, s: &Session) -> usize {
+    facts.subagents.get(&s.handle).copied().unwrap_or(0)
+}
+
+fn subagents_count(f: Frame, n: usize) -> String {
+    f.count(
+        n,
+        ["subagent", "subagents"],
+        ["субагент", "субагента", "субагентов"],
+    )
+}
+
+/// "wakes in 1 d: 3 of 4"; nothing when nobody tried to wake a session of the machine.
+fn wakes_of(f: Frame, facts: &Facts, machine: &str, window: i64) -> Option<String> {
+    let outcome = |name: &str| -> i64 {
+        facts
+            .recent_wakes
+            .iter()
+            .filter(|w| w.machine == machine && w.outcome == name)
+            .map(|w| w.count)
+            .sum()
+    };
+    let woken = outcome("woken") + outcome("listener");
+    let tries = woken + outcome("failed");
+    (tries > 0).then(|| {
+        format!(
+            "{} {}: {woken} {} {tries}",
+            f.t("wakes in", "пробуждения за"),
+            f.span(window),
+            f.t("of", "из"),
+        )
+    })
 }
 
 fn filters(f: Frame, facts: &Facts, filter: &SessionFilter) -> String {
@@ -128,7 +166,14 @@ fn filters(f: Frame, facts: &Facts, filter: &SessionFilter) -> String {
     out
 }
 
-fn host_head(f: Frame, machine: &str, host: Option<&HostRow>, th: &Thresholds, now: i64) -> String {
+fn host_head(
+    f: Frame,
+    facts: &Facts,
+    machine: &str,
+    host: Option<&HostRow>,
+    th: &Thresholds,
+) -> String {
+    let now = facts.now;
     let mut pill = String::new();
     let mut note = String::new();
     if let Some(h) = host {
@@ -154,6 +199,7 @@ fn host_head(f: Frame, machine: &str, host: Option<&HostRow>, th: &Thresholds, n
         if let Some(v) = &h.daemon.version {
             parts.push(format!("v{}", escape(v)));
         }
+        parts.extend(wakes_of(f, facts, machine, th.attention_window));
         if let Some(a) = h.actions.first() {
             parts.push(escape(&a.text));
         }
@@ -228,6 +274,10 @@ fn session_row(f: Frame, facts: &Facts, th: &Thresholds, s: &Session) -> String 
     } else {
         format!(" · {}: {}", f.t("holds", "занял"), held.join(", "))
     };
+    let subagents = match subagents_of(facts, s) {
+        0 => String::new(),
+        n => format!(" · {}", subagents_count(f, n)),
+    };
     let dead = state != State::Active
         && (s.process_gone_at.is_some() || now - s.last_seen >= th.quiet_after);
     let end = if dead {
@@ -255,7 +305,7 @@ fn session_row(f: Frame, facts: &Facts, th: &Thresholds, s: &Session) -> String 
             format!(", {} <code>{}</code>", f.t("branch", "ветка"), escape(b))
         });
     format!(
-        r#"<div class="ses"><div><b>{name}</b><div class="sub">{tool} · {roles}</div></div><div class="task">{task}<div class="sub">{project}{branch}{held}</div></div><div class="pr">{pull}</div><div class="st"><span class="pill {class}">{word}</span><div class="sub">{ago}</div></div><div class="acts">{write}{end}</div></div>"#,
+        r#"<div class="ses"><div><b>{name}</b><div class="sub">{tool} · {roles}{subagents}</div></div><div class="task">{task}<div class="sub">{project}{branch}{held}</div></div><div class="pr">{pull}</div><div class="st"><span class="pill {class}">{word}</span><div class="sub">{ago}</div></div><div class="acts">{write}{end}</div></div>"#,
         name = escape(name),
         tool = escape(&s.tool),
         roles = escape(&s.roles.join(", ")),

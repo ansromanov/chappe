@@ -34,8 +34,8 @@ that hold a `settings.json`, `.claude.json` or `projects`) and warns about each 
 hooks.
 
 `chappe install-hooks [--config-dir DIR]` adds the hooks to `DIR/settings.json`, or to each config
-directory found (`~/.claude`, `CLAUDE_CONFIG_DIR`, the `~/.claude*` ones). It only adds: a file that
-has the hooks is left alone, your other settings and hooks stay, and a changed file is first copied
+directory found (`~/.claude`, `CLAUDE_CONFIG_DIR`, the `~/.claude*` ones). It only adds: an event that
+has a chappe hook is left alone (run it again after an update to add new events), your other settings and hooks stay, and a changed file is first copied
 to `settings.json.bak` (`.bak.1`, ... if that exists). The `env` block is not copied; set
 `CHAPPE_PROJECT` and `CHAPPE_ROLES` yourself. The installer runs it only when asked:
 `CHAPPE_INSTALL_HOOKS=1` (and `CHAPPE_CONFIG_DIR=DIR` for one directory).
@@ -47,6 +47,7 @@ What the hooks do:
 | `SessionStart` | `chappe hook claude SessionStart` | Registers the session and tells the agent its handle, the absolute path of the `chappe` binary, and who else works in the project, on which issue and branch, and which shared resources are held. |
 | `PostToolBatch` | `chappe hook claude PostToolBatch` | After a round of tool calls, hands the agent what is waiting for it (asks, answers, notices), at most every three seconds. |
 | `UserPromptSubmit` | `chappe hook claude UserPromptSubmit` | The same, when the user types. |
+| `PostToolBatch` in a subagent, `SubagentStop` | `chappe hook claude PostToolBatch`, `... SubagentStop` | Says that the subagent works, at most every 30 seconds, and that it stopped: the [Sessions page](dashboard.md) counts them. A subagent gets no messages. |
 | `Stop`, `SessionStart` | `chappe hook claude Wait` | The waiter of an idle session: wakes it within seconds when someone needs an answer. See [Waking idle sessions](waking.md). |
 
 A hook never gets in the agent's way: it exits with 0 and prints nothing when it has nothing to say

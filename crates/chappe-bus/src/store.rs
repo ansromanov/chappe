@@ -73,6 +73,8 @@ pub struct Store {
     /// Per machine, the version of the client that last registered there. Not stored: it is
     /// told again with the next registration.
     client_versions: Mutex<BTreeMap<String, String>>,
+    /// The subagents at work, per session (see `subagents.rs`).
+    pub(crate) subagents: crate::subagents::Subagents,
     /// Pages a coordination request changed, until the next sweep takes them.
     changed: Mutex<std::collections::BTreeSet<String>>,
     /// The switch and prices of the usage statistics ([`Store::set_usage`]).
@@ -116,6 +118,7 @@ impl Store {
             repositories_mode: crate::repos::Mode::default(),
             policy: RwLock::default(),
             client_versions: Mutex::default(),
+            subagents: Default::default(),
             changed: Mutex::default(),
             usage: RwLock::default(),
         }

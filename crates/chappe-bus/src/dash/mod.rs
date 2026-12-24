@@ -1,5 +1,6 @@
 //! The owner's new pages (#308): now, messages, sessions, metrics.
 
+mod advice;
 pub mod facts;
 pub mod model;
 mod routes;

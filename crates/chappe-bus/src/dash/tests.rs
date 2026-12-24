@@ -540,3 +540,86 @@ async fn the_notifications_leave_test_projects_out() {
     let (_, _, page) = call(&app, get_req("/notifications")).await;
     assert!(!page.contains("which database?"), "{page}");
 }
+
+async fn report_subagent(
+    app: &Router,
+    token: &str,
+    handle: &str,
+    agent: &str,
+    done: bool,
+) -> StatusCode {
+    let body = format!(r#"{{"handle":"{handle}","agent":"{agent}","done":{done}}}"#);
+    call(app, api("POST", "/v1/subagents", Some(token), Some(&body)))
+        .await
+        .0
+}
+
+#[tokio::test]
+async fn sessions_count_the_subagents_that_work_right_now() {
+    let (app, _) = app();
+    let (a, ..) = seeded(&app).await;
+    let (_, _, page) = call(&app, get_req("/sessions")).await;
+    assert!(!page.contains("subagent"), "{page}");
+    for agent in ["a1", "a2", "a2"] {
+        let status = report_subagent(&app, TOKEN, &a, agent, false).await;
+        assert!(status.is_success(), "{status}");
+    }
+    let (_, _, page) = call(&app, get_req("/sessions")).await;
+    assert!(page.contains("claude · dev · 2 subagents"), "{page}");
+    assert!(page.contains("2 machines · 2 subagents"), "{page}");
+    report_subagent(&app, TOKEN, &a, "a1", true).await;
+    let (_, _, page) = call(&app, get_req("/sessions")).await;
+    assert!(page.contains("claude · dev · 1 subagent<"), "{page}");
+    assert_eq!(
+        report_subagent(&app, TOKEN_MAC, &a, "a3", false).await,
+        StatusCode::FORBIDDEN,
+        "only the session's own machine and tool report its subagents"
+    );
+}
+
+#[tokio::test]
+async fn metrics_advise_to_move_work_from_a_full_account_to_one_with_room() {
+    let (app, state) = app();
+    state.store.set_usage(true, None);
+    let reading = |account: &str, used_permille: i64, observed_at: i64| crate::storage::LimitRow {
+        account: account.into(),
+        tool: "claude".into(),
+        window: "seven_day".into(),
+        at: observed_at / 3600 * 3600,
+        used_permille,
+        resets_at: now() + 86_400,
+        observed_at,
+    };
+    let put = |rows: &[crate::storage::LimitRow]| {
+        state.store.atomic(|tx| tx.put_limits(rows)).unwrap();
+    };
+    put(&[reading("aaaa", 960, now()), reading("bbbb", 800, now())]);
+    let (_, _, page) = call(&app, get_req("/stats")).await;
+    assert!(!page.contains("Advice:"), "nobody has room: {page}");
+    put(&[reading("bbbb", 310, now())]);
+    let (_, _, page) = call(&app, get_req("/stats")).await;
+    assert!(
+        page.contains("Advice: move part of the work from aaaa to bbbb, which has 69 % of its weekly limit free"),
+        "{page}"
+    );
+}
+
+#[tokio::test]
+async fn a_machine_says_how_its_wakes_of_the_last_day_went() {
+    let (app, state) = app();
+    seeded(&app).await;
+    for (outcome, ago) in [
+        ("listener", 200_000),
+        ("failed", 190_000),
+        ("woken", 60),
+        ("failed", 50),
+        ("unsupported", 40),
+    ] {
+        state
+            .store
+            .log_wake("host-a", outcome, now() - ago)
+            .unwrap();
+    }
+    let (_, _, page) = call(&app, get_req("/sessions")).await;
+    assert!(page.contains("wakes in 1 d: 1 of 2"), "{page}");
+}

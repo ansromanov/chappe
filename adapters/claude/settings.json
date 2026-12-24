@@ -40,6 +40,16 @@
         ]
       }
     ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH chappe hook claude SubagentStop"
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

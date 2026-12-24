@@ -85,6 +85,7 @@ PRICES = {
     "accounts": {
         "0123456789abcdef": {"label": "main account", "monthly": [{"from": "2020-01-01", "price": 100}]},
         "fedcba9876543210": {"label": "second account", "monthly": [{"from": "2020-01-01", "price": 20}]},
+        "1111222233334444": {"label": "spare account", "monthly": [{"from": "2020-01-01", "price": 20}]},
     },
 }
 
@@ -131,7 +132,8 @@ def usage_report(now, sessions):
         ],
         "rows": rows,
         "limits": [
-            limit("0123456789abcdef", "seven_day", 840, 120),
+            limit("0123456789abcdef", "seven_day", 960, 120),
+            limit("1111222233334444", "seven_day", 200, 120),
             limit("0123456789abcdef", "five_hour", 310, 3 * 3600),
         ],
     }
@@ -234,6 +236,8 @@ def seed(server):
         worktree="/made/up/worktrees/demo-long",
     )
     audio = register("host-b.codex", roles=["audio"], project="demo", branch="main", session_id=RUNS[2])
+    for agent in ("a1", "a2"):
+        server.post("/v1/subagents", {"handle": builder, "agent": agent}, "host-a.claude")
     server.post(
         "/v1/inbox",
         {

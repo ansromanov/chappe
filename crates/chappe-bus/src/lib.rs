@@ -38,6 +38,7 @@ pub mod session_label;
 pub mod stats;
 pub mod storage;
 pub mod store;
+pub mod subagents;
 pub mod tasks;
 pub mod usage;
 pub mod wakes;
