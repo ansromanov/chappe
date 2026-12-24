@@ -43,7 +43,7 @@ pub(super) fn sent_report(row: &SentRow, kind: &str) -> String {
         let codex = matches!(row.receivers.as_slice(), [r] if r.agent.starts_with("codex@"));
         let wake = match row.wake.as_deref() {
             Some("not_needed") if kind == "ask" => {
-                "The session is working: this waits for the end of its turn.\n"
+                "The session is working: it gets this at its next checkpoint, which may be inside its current turn.\n"
             }
             Some("requested") if codex => {
                 "The session is idle: the host of its machine was asked to wake it. An open Codex window takes it at once; if it cannot, you are told.\n"
@@ -89,7 +89,7 @@ pub(super) fn sent_report(row: &SentRow, kind: &str) -> String {
             row.topic
         );
     }
-    let mut out = String::from("Not sent yet. Who would get it (the board):\n");
+    let mut out = String::from("NOT SENT. Who would get it (the board):\n");
     for r in &row.receivers {
         let issue = r.issue.as_deref().unwrap_or("-");
         let state = if r.active { "active" } else { "idle" };

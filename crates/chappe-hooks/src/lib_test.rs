@@ -127,7 +127,7 @@ fn the_report_of_a_sent_ask_says_what_became_of_the_wake() {
     assert_eq!(sent_report(&row(None), "ask"), first);
     let working = sent_report(&row(Some("not_needed")), "ask");
     assert!(
-        working.contains("waits for the end of its turn"),
+        working.contains("next checkpoint") && !working.contains("end of its turn"),
         "{working}"
     );
     for (wake, says) in [

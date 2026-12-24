@@ -740,7 +740,9 @@ pub(super) fn budget_refusal(
     approvals: Option<ApprovalCounts>,
     b: &Budget<'_>,
 ) -> Option<(&'static str, String)> {
-    if facts.duplicate {
+    // An answer is a duplicate only as a second answer to one ask, which the routing refuses:
+    // two asks may well have the same answer.
+    if facts.duplicate && kind != Kind::Answer {
         return Some((
             "duplicate",
             format!(
