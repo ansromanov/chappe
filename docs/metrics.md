@@ -75,6 +75,9 @@ Notes on reading some of them:
 | `chappe_http_request_duration_seconds` | histogram | `route` | Time to answer an HTTP request, by route. |
 | `chappe_build_info` | gauge | `version` | The version of the service; the value is always 1. |
 
+Once, after the update that split `cache_write` and `direct`, both series drop by what moved to
+`cache_write_1h` and `subagent` as the daemons read their logs again: `rate()` takes that for a counter reset.
+
 ## Dashboard
 
 [`docs/grafana/chappe.json`](https://github.com/ansromanov/chappe/blob/main/docs/grafana/chappe.json)
