@@ -142,6 +142,8 @@ pub struct Session {
     pub activity: Option<crate::activity::Activity>,
     /// A short-lived run that never leaves: `gone` [`ephemeral_ttl`] after its last signal.
     pub ephemeral: bool,
+    /// When the host daemon last saw a live process of it (#329).
+    pub alive_at: Option<i64>,
 }
 
 impl Session {
@@ -158,10 +160,19 @@ impl Session {
         if self.process_gone(now) {
             return State::Gone;
         }
-        if self.ephemeral && now - self.last_seen >= ephemeral_ttl() {
+        if self.ephemeral && now - self.heard() >= ephemeral_ttl() {
             return State::Gone;
         }
-        state(self.last_seen, self.left_at, now)
+        // A silent session with a live process is idle, not gone.
+        match state(self.last_seen, self.left_at, now) {
+            State::Gone if !ended(self.heard(), self.left_at, now) => State::Idle,
+            state => state,
+        }
+    }
+
+    /// The last sign of life: its own signal, or the host seeing its process.
+    fn heard(&self) -> i64 {
+        self.last_seen.max(self.alive_at.unwrap_or(0))
     }
 
     /// The host daemon found no process for it, and it was silent long enough.
@@ -183,7 +194,7 @@ impl Session {
         if self.steward {
             return self.left_at.is_some();
         }
-        ended(self.last_seen, self.left_at, now)
+        ended(self.heard(), self.left_at, now)
     }
 
     /// `claude@host-a`.

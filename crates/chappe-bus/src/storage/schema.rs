@@ -1,6 +1,7 @@
 //! The schema of both backends: one list of steps, each with its SQLite DDL and its
 //! PostgreSQL DDL side by side (ADR 0004, decision 7).
 
+mod alive;
 mod postgres;
 mod repos;
 mod usage;
@@ -654,16 +655,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     ALTER TABLE messages ADD COLUMN meant_for TEXT;
 ",
     },
-    Migration {
-        sqlite: "
-    -- Why a session cannot be woken: set by a wake that failed for good, cleared when the
-    -- session registers again (#306).
-    ALTER TABLE sessions ADD COLUMN wake_blocked TEXT;
-",
-        postgres: "
-    ALTER TABLE sessions ADD COLUMN wake_blocked TEXT;
-",
-    },
+    alive::WAKE_BLOCKED,
     Migration {
         sqlite: "
     -- Leases, quiet requests and watched pull requests (#307). `scope` is the project of a
@@ -786,6 +778,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     },
     usage::COUNTERS,
     repos::FILES,
+    alive::ALIVE_AT,
 ];
 
 /// The index of the first step whose PostgreSQL side is not [`BEFORE_POSTGRES`].

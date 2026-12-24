@@ -26,6 +26,12 @@ does not find is closed once it has been silent for `sessions.process_gone_after
 its handle for when it registers again. See [who gets a message](agent-api.md#delivery-who-gets-a-message-to-a-handle). `chappe doctor` and the hosts page say when a client
 or daemon is older than the service and how to update it.
 
+| Claude Code session | Busy | Idle |
+|---|---|---|
+| In a terminal | next checkpoint | waiter |
+| Served by `claude remote-control` | next checkpoint | waiter |
+| `claude -p`, CI | next checkpoint | not woken: it has no waiter |
+
 A session that is not open anywhere (a closed terminal, a Codex session) is woken by the host
 daemon `chappe-host`, one per machine, through the adapter of its tool; its templates are in
 [adapters/host](https://github.com/ansromanov/chappe/tree/main/adapters/host).

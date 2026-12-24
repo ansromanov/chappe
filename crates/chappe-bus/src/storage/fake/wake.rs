@@ -50,6 +50,7 @@ macro_rules! wake_over_state {
                         f.idle_since = Some(now);
                         f.waiter_seen = Some(now);
                         f.session.process_gone_at = None;
+                        f.session.ephemeral = false;
                     }
                 });
                 Ok(())
@@ -87,7 +88,8 @@ macro_rules! wake_over_state {
                             s.machine == machine
                                 && s.tool == tool
                                 && s.left_at.is_none()
-                                && s.last_seen > seen_after
+                                && (s.last_seen > seen_after
+                                    || s.alive_at.is_some_and(|t| t > seen_after))
                                 && !s.steward
                         })
                         .filter_map(|s| {
@@ -99,6 +101,15 @@ macro_rules! wake_over_state {
                         })
                         .collect()
                 }))
+            }
+
+            fn set_alive(&self, handle: &str, now: i64) -> Result<()> {
+                self.with(|st| {
+                    if let Some(f) = st.sessions.get_mut(handle) {
+                        f.session.alive_at = Some(now);
+                    }
+                });
+                Ok(())
             }
 
             fn set_process_gone(&self, handle: &str, at: Option<i64>) -> Result<()> {

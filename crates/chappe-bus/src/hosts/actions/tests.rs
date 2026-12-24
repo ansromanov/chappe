@@ -54,6 +54,7 @@ fn session(handle: &str, tool: &str) -> Session {
         steward: false,
         activity: None,
         ephemeral: false,
+        alive_at: None,
     }
 }
 

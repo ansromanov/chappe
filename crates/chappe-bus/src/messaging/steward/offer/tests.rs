@@ -27,6 +27,7 @@ fn session(handle: &str, roles: &[&str], last_seen: i64) -> Session {
         steward: false,
         activity: None,
         ephemeral: false,
+        alive_at: None,
     }
 }
 

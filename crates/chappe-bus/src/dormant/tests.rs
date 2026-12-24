@@ -23,6 +23,7 @@ fn session(handle: &str, registered_at: i64) -> Session {
         steward: false,
         activity: None,
         ephemeral: false,
+        alive_at: None,
     }
 }
 

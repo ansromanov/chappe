@@ -897,6 +897,7 @@ fn s_for(agent: &Agent) -> Session {
         steward: false,
         activity: None,
         ephemeral: false,
+        alive_at: None,
     }
 }
 

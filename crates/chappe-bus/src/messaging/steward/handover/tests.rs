@@ -27,6 +27,7 @@ fn session(handle: &str, branch: Option<&str>, steward: bool) -> Session {
         steward,
         activity: None,
         ephemeral: false,
+        alive_at: None,
     }
 }
 

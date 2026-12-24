@@ -136,6 +136,7 @@ contract_tests! {
                     steward: false,
                     activity: None,
                     ephemeral: false,
+                    alive_at: None,
                 }
             );
             assert!(r.session("other").unwrap().is_none());

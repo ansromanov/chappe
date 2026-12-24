@@ -310,6 +310,12 @@ impl Store {
                 for (handle, at) in process_changes(&records, &alive, now) {
                     tx.set_process_gone(&handle, at)?;
                 }
+                let running = records
+                    .iter()
+                    .filter(|r| alive.contains(r.session_id.as_str()));
+                for record in running {
+                    tx.set_alive(&record.handle, now)?;
+                }
             }
             Ok(())
         })

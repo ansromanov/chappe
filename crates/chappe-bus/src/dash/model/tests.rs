@@ -27,6 +27,7 @@ fn session(handle: &str, project: &str, machine: &str) -> Session {
         steward: false,
         activity: None,
         ephemeral: false,
+        alive_at: None,
     }
 }
 

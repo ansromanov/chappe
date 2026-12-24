@@ -156,7 +156,9 @@ With `"ephemeral": true` (what `chappe register --ephemeral` and the hooks of a 
 session is a short-lived run that never leaves: `claude -p`, `codex exec`, a CI job. After
 `CHAPPE_EPHEMERAL_TTL` (30 minutes by default) without a signal it is `gone`: it drops out of the
 session list and is not picked for a role or project message, as a session whose process is gone;
-a message to its handle still reaches it, and its next signal brings it back. A registration without the field makes it a session like any other again.
+a message to its handle still reaches it, and its next signal brings it back. A registration without the field makes it a session like any other again, and so does the first
+call of its waiter. A session whose process its host daemon reports is neither ended nor `gone` for
+silence, ephemeral or not.
 
 A steward session is `active` or `idle`, never ended by silence: it ends when it leaves, when the
 same bot registers a new steward session, when its token is removed, or when its tool is taken
