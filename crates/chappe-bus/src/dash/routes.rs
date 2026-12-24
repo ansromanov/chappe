@@ -8,7 +8,7 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Router};
 
-use super::model::{delivery, live, needs, pulse};
+use super::model::{delivery, last_said, live, needs, pulse, split_active};
 use super::view::{
     Frame, OtherLogs, SessionFilter, live_page, metrics_page, now_page, sessions_page,
 };
@@ -55,9 +55,9 @@ fn frame(state: &Shared, headers: &HeaderMap) -> Result<Frame> {
         .get(header::ACCEPT_LANGUAGE)
         .and_then(|h| h.to_str().ok());
     Ok(Frame {
-        ru: Frame::russian(state.store.language(), accept),
+        ru: crate::i18n::russian(state.store.language(), accept),
         refresh: state.store.thresholds().refresh,
-        unseen: state.store.unseen_notifications(now())?,
+        unseen: state.store.waiting_count(now())?,
     })
 }
 
@@ -73,12 +73,8 @@ async fn now_view(State(state): State<Shared>, headers: HeaderMap) -> Response {
         let f = frame(&state, &headers)?;
         let facts = state.store.dash_facts(now())?;
         let th = state.store.thresholds();
-        Ok(now_page(
-            f,
-            &needs(&facts, &th),
-            &pulse(&facts, &th),
-            facts.now,
-        ))
+        let (active, quiet) = split_active(pulse(&facts, &th), facts.now, &th);
+        Ok(now_page(f, &needs(&facts, &th), &active, &quiet, facts.now))
     })
 }
 
@@ -90,7 +86,8 @@ async fn live_view(State(state): State<Shared>, headers: HeaderMap) -> Response 
         Ok(live_page(
             f,
             &live(&facts, &th),
-            th.live_messages,
+            last_said(&facts),
+            th.live_max_age,
             facts.now,
         ))
     })
@@ -122,7 +119,10 @@ async fn metrics_view(State(state): State<Shared>, headers: HeaderMap) -> Respon
         let facts = state.store.dash_facts(at)?;
         let th = state.store.thresholds();
         let usage = state.store.dash_usage(at)?;
-        let (period, webhooks, wakes) = state.store.activity_since(at - th.stats_window, at)?;
+        let (period, mut webhooks, wakes) =
+            state.store.activity_since(th.window_start(at) - 1, at)?;
+        // A delivery refused before its body was read names no repository.
+        webhooks.retain(|w| w.repo != "?");
         let other = OtherLogs {
             refusals: &period.rejections,
             webhooks: &webhooks,

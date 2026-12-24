@@ -189,7 +189,7 @@ fn session_row(f: Frame, facts: &Facts, th: &Thresholds, s: &Session) -> String 
     let state = s.state(now);
     let (class, word) = match state {
         State::Active => ("good", f.t("working", "работает")),
-        State::Idle => ("warn", f.t("waiting", "ждёт")),
+        State::Idle => ("", f.t("free", "свободна")),
         _ => ("", f.t("asleep", "спит")),
     };
     let name = s.name.as_deref().unwrap_or(&s.handle);
@@ -244,20 +244,28 @@ fn session_row(f: Frame, facts: &Facts, th: &Thresholds, s: &Session) -> String 
         || format!(r#"<span class="sub">{queue}</span>"#),
         |p| format!(r#"{p}<div class="sub">{queue}</div>"#),
     );
+    let branch = s
+        .branch
+        .as_deref()
+        .filter(|b| {
+            !b.trim_matches(|c| c == '-' || c == '—' || c == '–')
+                .is_empty()
+        })
+        .map_or_else(String::new, |b| {
+            format!(", {} <code>{}</code>", f.t("branch", "ветка"), escape(b))
+        });
     format!(
-        r#"<div class="ses"><div><b>{name}</b><div class="sub">{tool} · {roles}</div></div><div class="task">{task}<div class="sub">{project}, {branch_word} <code>{branch}</code>{held}</div></div><div class="pr">{pull}</div><div class="st"><span class="pill {class}">{word}</span><div class="sub">{ago}</div></div><div class="acts">{write}{end}</div></div>"#,
+        r#"<div class="ses"><div><b>{name}</b><div class="sub">{tool} · {roles}</div></div><div class="task">{task}<div class="sub">{project}{branch}{held}</div></div><div class="pr">{pull}</div><div class="st"><span class="pill {class}">{word}</span><div class="sub">{ago}</div></div><div class="acts">{write}{end}</div></div>"#,
         name = escape(name),
         tool = escape(&s.tool),
         roles = escape(&s.roles.join(", ")),
         project = escape(&s.project),
-        branch_word = f.t("branch", "ветка"),
-        branch = escape(s.branch.as_deref().unwrap_or("—")),
         ago = f.ago(s.last_seen, now),
         write = button_link(&session_url(&s.handle), f.t("Write", "Написать")),
     )
 }
 
-/// How much of the lease has passed, as a bar.
+/// How much of the lease is left, as a bar.
 fn bar(part: i64, whole: i64) -> String {
     let pct = (part.max(0) * 100 / whole.max(1)).min(100);
     format!(
@@ -284,13 +292,13 @@ fn resources(f: Frame, facts: &Facts, forge: &[Lease]) -> String {
             cards,
             r#"<div><b>{resource}</b>{bar}<div class="sub">{holder}, {mode}, {until} {left}. {queue}</div>{release}</div>"#,
             resource = escape(&l.resource),
-            bar = bar(now - l.since, l.until - l.since),
+            bar = bar(l.until - now, l.until - l.since),
             holder = escape(&facts.name_of(&l.holder)),
             mode = match l.mode {
                 crate::storage::Mode::Exclusive => f.t("alone", "один"),
                 crate::storage::Mode::Use => f.t("shared", "вместе с другими"),
             },
-            until = f.t("ends in", "ещё"),
+            until = f.t("time left", "осталось"),
             left = f.span(l.until - now),
             release = action(
                 "/leases/release",

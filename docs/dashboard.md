@@ -7,10 +7,22 @@ keyboard is on them, and rows move without animation when the system asks for re
 
 | Section | Address | What |
 | --- | --- | --- |
-| Now | `/` | What needs you (questions, approvals, asks past their deadline, messages nobody got, silent machines, leases held long, quiet requests), then the pulse of each project. |
-| Messages | `/live` | The last few messages with the first line and the way of each: queued, delivered, read, answered. |
+| Now | `/` | What needs you (questions, approvals, asks past their deadline, messages nobody got, silent machines, leases held long, quiet requests), then the pulse of each project active lately; the quiet ones fold into one line. |
+| Messages | `/live` | What agents wrote in the last few minutes (not the notes of the service or the forge), with the first line and the way of each: queued, delivered, read, answered. |
 | Sessions | `/sessions` | Who works on each machine, with task, branch, pull request, unread queue and leases; the held resources. `?project=` and `?machine=` filter. |
 | Metrics | `/stats` | [Usage](usage.md) by account, agent and project; limits with the time they were measured (old ones are marked stale); delivery. |
+
+The pulse counts the work of a project, not only its messages: answers of models and direct
+messages from the [usage statistics](usage.md), messages of the bus and events of pull requests
+(webhooks). Red hours have a question nobody answered or a message nobody got.
+
+The counter next to "Notifications" is the number of things under "Needs attention", on every page.
+A page is in Russian when the browser asks for it first (or `CHAPPE_LANGUAGE=ru`).
+
+The Metrics window is whole UTC days, today included. The money of test projects stays where it was
+spent and is one line of the spend tables; their messages are left out. "Unsupported" wakes (a
+session that cannot be woken at all) are not counted in the success share. The old address `/board`
+leads to Sessions.
 
 The state of a project is fixed rules over known facts, never a model's text: **stuck** (a question
 or approval waits for you longer than `dashboard.stuck_after`), else **failing** (a silent machine,
@@ -20,8 +32,9 @@ session signal within `dashboard.quiet_after`), else **quiet**.
 ## Your actions
 
 Write to a session, answer or decide (on the thread), end a session that no longer works, release a
-lease, deliver an unread message again, mark everything as read. A page only marks something read
-when you touch it (click, key, scroll), so a monitoring check of the address changes nothing. Every
+lease, deliver an unread message again, mark everything as read. Only what is addressed to you is
+unread, and it is marked read only by your action (a click in the list, a reply, "Mark all as read"),
+so loading or scrolling a page, as a monitoring check does, changes nothing. Every
 action is a form post that must come from the page's own origin.
 
 ## Settings
@@ -31,7 +44,11 @@ The numbers are keys of the [policy file](configuration.md#policy), the other tw
 
 | Key | Meaning |
 | --- | --- |
-| `dashboard.live_messages` | Messages on the Messages section. |
+| `dashboard.live_messages` | At most this many messages on the Messages section. |
+| `dashboard.live_max_age` | Older messages leave the Messages section. |
+| `dashboard.active_within` | A project with work within this stands on the Now section; the rest fold. |
+| `dashboard.table_rows` | Lines of a spend table before "other N". |
+| `dashboard.far_from_goal_percent` | A delivery number this many points under its goal is red. |
 | `dashboard.pulse_hours` | Hours of the pulse bars, one bar an hour. |
 | `dashboard.line_chars` | The longest first line shown, in characters. |
 | `dashboard.refresh` | How often an open page fetches itself again. |

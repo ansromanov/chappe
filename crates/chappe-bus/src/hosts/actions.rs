@@ -5,6 +5,7 @@
 use serde::Serialize;
 
 use super::health::HostRow;
+use crate::i18n::t;
 
 /// Whether a harness works, apart from how healthy it looks. `not_used` is not a fault: the
 /// tool has a token or is known to the daemon, but no session of it has ever signalled.
@@ -48,18 +49,22 @@ pub fn harness_state(faults: usize, used: bool) -> HarnessState {
 /// points at `chappe doctor`, which shows the details on the machine.
 pub fn check_hint(name: &str) -> Option<&'static str> {
     match name {
-        "host_token_file" => {
-            Some("chmod 600 the host token file; `chappe doctor` shows which file")
-        }
-        "hooks_on_path" => {
-            Some("run `chappe doctor`: it shows whether a hook finds `chappe` and how to link it")
-        }
-        "wait_hook" => Some(
+        "host_token_file" => Some(t(
+            "chmod 600 the host token file; `chappe doctor` shows which file",
+            "выполнить chmod 600 для файла токена службы; какой файл, покажет `chappe doctor`",
+        )),
+        "hooks_on_path" => Some(t(
+            "run `chappe doctor`: it shows whether a hook finds `chappe` and how to link it",
+            "запустить `chappe doctor`: покажет, находят ли хуки `chappe` и как это исправить",
+        )),
+        "wait_hook" => Some(t(
             "add the hooks of adapters/claude/settings.json to the Claude Code settings and run `chappe doctor`",
-        ),
-        "token_files" => {
-            Some("run `chappe doctor`: it shows where `chappe` looks for the agent token")
-        }
+            "добавить хуки из adapters/claude/settings.json в настройки Claude Code и запустить `chappe doctor`",
+        )),
+        "token_files" => Some(t(
+            "run `chappe doctor`: it shows where `chappe` looks for the agent token",
+            "запустить `chappe doctor`: покажет, где `chappe` ищет токен агента",
+        )),
         _ => None,
     }
 }
@@ -68,9 +73,15 @@ pub fn check_hint(name: &str) -> Option<&'static str> {
 /// the hooks and the agent tokens are; the host token file is the daemon's.
 pub fn check_problem(name: &str, tool: &str) -> Option<&'static str> {
     match name {
-        "hooks_on_path" => Some("hooks are not on PATH"),
-        "wait_hook" if tool == "claude" => Some("the Wait hook is not in the Claude Code settings"),
-        "token_files" => Some("no agent token file is on this machine"),
+        "hooks_on_path" => Some(t("hooks are not on PATH", "хуков нет в PATH")),
+        "wait_hook" if tool == "claude" => Some(t(
+            "the Wait hook is not in the Claude Code settings",
+            "хук Wait не прописан в настройках Claude Code",
+        )),
+        "token_files" => Some(t(
+            "no agent token file is on this machine",
+            "на машине нет файла токена агента",
+        )),
         _ => None,
     }
 }
@@ -78,15 +89,15 @@ pub fn check_problem(name: &str, tool: &str) -> Option<&'static str> {
 /// A check's result in words.
 pub fn check_result(ok: Option<bool>) -> &'static str {
     match ok {
-        Some(true) => "ok",
-        Some(false) => "failed",
-        None => "not applicable",
+        Some(true) => t("ok", "в порядке"),
+        Some(false) => t("failed", "не прошла"),
+        None => t("not applicable", "не применимо"),
     }
 }
 
 /// The action of a failed check that no harness took as its own.
 pub fn check_action(name: &str, detail: &str) -> Action {
-    let mut text = format!("{name} failed");
+    let mut text = format!("{name} {}", t("failed", "не прошла"));
     if !detail.is_empty() {
         text.push_str(": ");
         text.push_str(detail);

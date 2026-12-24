@@ -6,7 +6,7 @@ use super::{Frame, action, button_link, shell, top};
 use crate::dash::model::{Headline, Need, Pulse, PulseState};
 use crate::html::{escape, path_escape};
 
-pub fn now_page(f: Frame, needs: &[Need], pulse: &[Pulse], now: i64) -> String {
+pub fn now_page(f: Frame, needs: &[Need], active: &[Pulse], quiet: &[Pulse], now: i64) -> String {
     let mut body = String::from("<section>");
     let oldest = needs.iter().map(Need::since).min();
     let note = match oldest {
@@ -55,23 +55,25 @@ pub fn now_page(f: Frame, needs: &[Need], pulse: &[Pulse], now: i64) -> String {
         ),
     ));
     body.push_str(r#"<div class="list" id="pulse" data-flip>"#);
-    if pulse.is_empty() {
+    if active.is_empty() {
         let _ = write!(
             body,
             r#"<div class="calm note">{}</div>"#,
             f.t(
-                "No project has been active yet.",
-                "Ни один проект пока не работал."
+                "No project has been active lately.",
+                "За последнее время ни один проект не работал."
             )
         );
     }
-    for p in pulse {
+    for p in active {
         body.push_str(&card(f, p, now));
     }
+    body.push_str("</div>");
+    body.push_str(&folded(f, quiet, now));
     let _ = write!(
         body,
-        r#"</div><p class="note legend"><i class="k-accent"></i>{} <i class="k-bad"></i>{} <i class="k-line"></i>{}</p></section>"#,
-        f.t("talking", "обмен идёт"),
+        r#"<p class="note legend"><i class="k-accent"></i>{} <i class="k-bad"></i>{} <i class="k-line"></i>{}</p></section>"#,
+        f.t("work", "идёт работа"),
         f.t(
             "unanswered or not delivered",
             "вопрос без ответа или не дошло"
@@ -79,6 +81,33 @@ pub fn now_page(f: Frame, needs: &[Need], pulse: &[Pulse], now: i64) -> String {
         f.t("quiet", "тихо"),
     );
     shell(f, "/", f.t("Now", "Сейчас"), &body)
+}
+
+/// The quiet projects as one line that opens.
+fn folded(f: Frame, quiet: &[Pulse], now: i64) -> String {
+    if quiet.is_empty() {
+        return String::new();
+    }
+    let names: String = quiet
+        .iter()
+        .map(|p| {
+            let last = p
+                .last
+                .map_or_else(String::new, |at| format!(" · {}", f.ago(at, now)));
+            format!(
+                r#"<li><a href="/p/{}/general">{}</a><span class="sub">{last}</span></li>"#,
+                path_escape(&p.project),
+                escape(&p.project)
+            )
+        })
+        .collect();
+    let more = match f.ru {
+        true => format!("ещё {} тихих", quiet.len()),
+        false => format!("{} more quiet", quiet.len()),
+    };
+    format!(
+        r#"<details class="rest" id="quiet"><summary>{more}</summary><ul>{names}</ul></details>"#
+    )
 }
 
 fn row(pill: &str, class: &str, text: &str, sub: &str, acts: &str) -> String {
@@ -271,6 +300,15 @@ fn headline(f: Frame, h: &Headline, now: i64) -> String {
             f.kind(kind).to_lowercase(),
             f.ago(*at, now)
         ),
+        Headline::Replies { replies, at } => format!(
+            "{}, {}",
+            f.count(
+                (*replies).max(0) as usize,
+                ["model reply", "model replies"],
+                ["ответ модели", "ответа модели", "ответов модели"]
+            ),
+            f.ago(*at, now)
+        ),
         Headline::Signal(at) => format!(
             "{} {}",
             f.t("Last signal", "Последний сигнал"),
@@ -364,10 +402,12 @@ fn card(f: Frame, p: &Pulse, now: i64) -> String {
         p.merged_pulls
     );
     format!(
-        r#"<details class="prj" id="p-{name}"><summary><span class="nm"><b>{name}</b><span class="pill {class}">{word}</span></span><span class="wt">{line}</span>{beat}<span class="ct"><span><b>{m}</b> {msgs}</span><br><span>{answers_label}: {answers}</span><br><span>{last}</span></span></summary><dl><div><dt>PR</dt><dd>{prs}</dd></div><div><dt>{who_label}</dt><dd>{pair}</dd></div><div><dt>{pending_label}</dt><dd>{pending}</dd></div><div><dt>{done_label}</dt><dd>{done}</dd></div><div><dd><a href="/p/{path}/general">{topic}</a> · <a href="/sessions?project={path}">{sessions}</a></dd></div></dl></details>"#,
+        r#"<details class="prj" id="p-{name}"><summary><span class="nm"><b>{name}</b><span class="pill {class}">{word}</span></span><span class="wt">{line}</span>{beat}<span class="ct"><span><b>{m}</b> {msgs} · <b>{r}</b> {replies_word}</span><br><span>{answers_label}: {answers}</span><br><span>{last}</span></span></summary><dl><div><dt>PR</dt><dd>{prs}</dd></div><div><dt>{who_label}</dt><dd>{pair}</dd></div><div><dt>{pending_label}</dt><dd>{pending}</dd></div><div><dt>{done_label}</dt><dd>{done}</dd></div><div><dd><a href="/p/{path}/general">{topic}</a> · <a href="/sessions?project={path}">{sessions}</a></dd></div></dl></details>"#,
         line = headline(f, &p.headline, now),
         beat = beat(f, &p.hours),
         m = p.messages,
+        r = p.replies,
+        replies_word = f.t("replies", "ответов"),
         msgs = f.t("messages", "сообщ."),
         answers_label = f.t("answers", "ответы"),
         who_label = f.t("Who with whom", "Кто с кем"),

@@ -115,6 +115,10 @@ pub const DASH_DELIVERY_TARGET: &str = "dashboard.delivery_target";
 pub const DASH_DELIVERY_GOAL: &str = "dashboard.delivery_goal_percent";
 pub const DASH_ANSWER_GOAL: &str = "dashboard.answer_goal_percent";
 pub const DASH_WAKE_GOAL: &str = "dashboard.wake_goal_percent";
+pub const DASH_FAR_FROM_GOAL: &str = "dashboard.far_from_goal_percent";
+pub const DASH_ACTIVE_WITHIN: &str = "dashboard.active_within";
+pub const DASH_LIVE_MAX_AGE: &str = "dashboard.live_max_age";
+pub const DASH_TABLE_ROWS: &str = "dashboard.table_rows";
 /// Every setting there is.
 pub const SETTINGS: &[Setting] = &[
     count(MAX_PER_HOUR, 60, 1, 10_000),
@@ -170,6 +174,10 @@ pub const SETTINGS: &[Setting] = &[
     global_count(DASH_DELIVERY_GOAL, 90, 1, 100),
     global_count(DASH_ANSWER_GOAL, 85, 1, 100),
     global_count(DASH_WAKE_GOAL, 90, 1, 100),
+    global_count(DASH_FAR_FROM_GOAL, 20, 0, 100),
+    secs(DASH_ACTIVE_WITHIN, 86400, 3600, false),
+    secs(DASH_LIVE_MAX_AGE, 600, 60, false),
+    global_count(DASH_TABLE_ROWS, 10, 1, 1000),
 ];
 
 fn setting(name: &str) -> Option<&'static Setting> {

@@ -27,6 +27,8 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/nav", get(nav))
         .route("/r/{project}", get(old_room))
+        // The board became the Sessions section.
+        .route("/board", get(|| async { Redirect::permanent("/sessions") }))
         .route("/m/{id}", get(message))
         .route("/notifications", get(notifications))
         .route("/notifications/read", post(read_notifications))
@@ -239,6 +241,12 @@ async fn post_reply(
     let back = format!("/t/{id}");
     match state.store.owner_reply(id, &form.text, now()) {
         Ok(dm) => {
+            if let Err(e) = state
+                .store
+                .mark_read(&dm.message.project, &dm.message.topic)
+            {
+                eprintln!("chappe-bus: marking read: {e}");
+            }
             state.notify(format!("msg:{}/{}", dm.message.project, dm.message.topic));
             Redirect::to(&back).into_response()
         }
@@ -517,6 +525,10 @@ async fn post_message(
             // The sessions of the project read it at their next checkpoint.
             if let Err(e) = state.store.deliver_owner_message(&message, now()) {
                 eprintln!("chappe-bus: delivering the owner's message: {e}");
+            }
+            // Writing in a topic is reading it.
+            if let Err(e) = state.store.mark_read(&message.project, &message.topic) {
+                eprintln!("chappe-bus: marking read: {e}");
             }
             state.notify(format!("msg:{}/{}", message.project, message.topic));
             Redirect::to(&topic_url(&message.project, &message.topic)).into_response()

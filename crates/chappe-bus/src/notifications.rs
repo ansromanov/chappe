@@ -16,6 +16,7 @@ use std::collections::HashSet;
 #[cfg(test)]
 use rusqlite::params;
 
+use crate::i18n::{ru, t};
 use crate::messaging::Approval;
 use crate::storage::{ClosedAsk, OwnerQuestion, SilentHost, Tx};
 use crate::store::{Result, Store};
@@ -86,7 +87,13 @@ pub(crate) fn notifications_of(
             .collect::<String>();
         item(
             format!("owner:{}", q.id),
-            format!("{} asks you in {}/{}: {first}", q.who, q.project, q.topic),
+            format!(
+                "{} {} {}/{}: {first}",
+                q.who,
+                t("asks you in", "спрашивает тебя в"),
+                q.project,
+                q.topic
+            ),
             format!("/m/{}", q.id),
             q.at,
         );
@@ -96,10 +103,17 @@ pub(crate) fn notifications_of(
     for c in facts.closed {
         item(
             format!("closed:{}", c.id),
-            format!(
-                "Request #{} of {} to {} was closed without an answer",
-                c.id, c.from, c.to
-            ),
+            if ru() {
+                format!(
+                    "Вопрос #{} от {} к {} закрыт без ответа",
+                    c.id, c.from, c.to
+                )
+            } else {
+                format!(
+                    "Request #{} of {} to {} was closed without an answer",
+                    c.id, c.from, c.to
+                )
+            },
             format!("/m/{}", c.id),
             c.at,
         );
@@ -109,11 +123,19 @@ pub(crate) fn notifications_of(
     for h in facts.silent_hosts {
         item(
             format!("host:{}:{}", h.machine, h.last_poll),
-            format!(
-                "The host daemon of {} has not answered since {} UTC: sessions there cannot be woken",
-                h.machine,
-                crate::message::format_hm(h.last_poll)
-            ),
+            if ru() {
+                format!(
+                    "Служба на {} не отвечает с {} UTC: сессии там нельзя разбудить",
+                    h.machine,
+                    crate::message::format_hm(h.last_poll)
+                )
+            } else {
+                format!(
+                    "The host daemon of {} has not answered since {} UTC: sessions there cannot be woken",
+                    h.machine,
+                    crate::message::format_hm(h.last_poll)
+                )
+            },
             "/".to_string(),
             h.last_poll,
         );
@@ -124,8 +146,11 @@ pub(crate) fn notifications_of(
         item(
             format!("approve:{}", a.id),
             format!(
-                "{} asks you to approve: {} {}",
-                a.handle, a.action, a.target
+                "{} {}: {} {}",
+                a.handle,
+                t("asks you to approve", "просит разрешить"),
+                a.action,
+                a.target
             ),
             format!("/t/{}", a.id),
             a.created_at,

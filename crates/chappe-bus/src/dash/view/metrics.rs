@@ -4,11 +4,10 @@
 use std::fmt::Write;
 
 use super::{Frame, shell, top};
-use crate::dash::facts::{AccountView, LimitReading, UsageView};
+use crate::dash::facts::{AccountView, AgentRow, LimitReading, Sums, UsageView};
 use crate::dash::model::{Delivery, Reason, Thresholds, percent};
 use crate::html::escape;
 use crate::stats::{WakeCount, WebhookHealth};
-use crate::usage::report::Row;
 
 /// What the logs of webhooks, wakes and refusals say of the window.
 pub struct OtherLogs<'a> {
@@ -53,13 +52,7 @@ pub fn metrics_page(
         [f.t("from cache", "из кеша"), f.t("new", "новые")],
         &u.days
             .iter()
-            .map(|r| {
-                (
-                    r.key.clone(),
-                    r.cache_read,
-                    r.input + r.cache_write + r.output,
-                )
-            })
+            .map(|d| (d.day, d.cached, d.fresh))
             .collect::<Vec<_>>(),
     ));
     body.push_str(&chart(
@@ -74,13 +67,13 @@ pub fn metrics_page(
         ],
         &u.days
             .iter()
-            .map(|r| (r.key.clone(), r.bus, r.direct.unwrap_or(0)))
+            .map(|d| (d.day, d.bus, d.direct))
             .collect::<Vec<_>>(),
     ));
     body.push_str("</div>");
     body.push_str(&accounts(f, u, &window, now));
-    body.push_str(&agents(f, u));
-    body.push_str(&projects(f, u));
+    body.push_str(&agents(f, u, th.table_rows));
+    body.push_str(&projects(f, u, th.table_rows));
     body.push_str("</section><section>");
     body.push_str(&top(
         f.t("Delivery", "Доставка"),
@@ -95,6 +88,7 @@ pub fn metrics_page(
 /// A large number with a short unit: `486M`, `1,9 млн`.
 fn big(f: Frame, n: i64) -> String {
     let (value, en, ru) = match n {
+        1_000_000_000.. => (n as f64 / 1e9, " bn", " млрд"),
         1_000_000.. => (n as f64 / 1e6, "M", " млн"),
         10_000.. => (n as f64 / 1e3, "k", " тыс."),
         _ => return n.to_string(),
@@ -170,19 +164,19 @@ fn tiles(f: Frame, u: &UsageView) -> String {
 }
 
 /// Two series stacked by day.
-fn chart(f: Frame, title: &str, names: [&str; 2], days: &[(String, i64, i64)]) -> String {
+fn chart(f: Frame, title: &str, names: [&str; 2], days: &[(i64, i64, i64)]) -> String {
     const W: i64 = 420;
     const H: i64 = 190;
     let max = days.iter().map(|d| d.1 + d.2).max().unwrap_or(0).max(1);
     let step = (W - 20) / (days.len().max(1) as i64);
     let mut bars = String::new();
     let mut rows = String::new();
-    for (i, (key, a, b)) in days.iter().enumerate() {
+    for (i, (day, a, b)) in days.iter().enumerate() {
         let x = 10 + i as i64 * step + step / 2;
         let height = |n: i64| n * (H - 50) / max;
         let (ha, hb) = (height(*a), height(*b));
         let base = H - 28;
-        let label = day_label(f, key);
+        let label = f.day(*day);
         let _ = write!(
             bars,
             r#"<rect class="f-accent" x="{bx}" y="{ay}" width="{w}" height="{ha}"/><rect class="f-warn" x="{bx}" y="{by}" width="{w}" height="{hb}"/><text x="{x}" y="{ty}" text-anchor="middle">{total}</text><text x="{x}" y="{ly}" text-anchor="middle">{label}</text>"#,
@@ -210,17 +204,6 @@ fn chart(f: Frame, title: &str, names: [&str; 2], days: &[(String, i64, i64)]) -
         names[0],
         names[1],
     )
-}
-
-/// `2026-12-23` (the key of a day row) as the short day of the page.
-fn day_label(f: Frame, key: &str) -> String {
-    let mut parts = key.split('-').skip(1).filter_map(|p| p.parse::<u32>().ok());
-    match (parts.next(), parts.next()) {
-        (Some(month), Some(date)) => {
-            format!("{date} {}", f.month(month))
-        }
-        _ => escape(key),
-    }
 }
 
 fn window_name(f: Frame, window: &str) -> String {
@@ -308,68 +291,161 @@ fn accounts(f: Frame, u: &UsageView, window: &str, now: i64) -> String {
     )
 }
 
-fn agents(f: Frame, u: &UsageView) -> String {
-    let currency = u.currency.as_deref();
-    let mut rows = String::new();
-    for a in &u.agents {
-        let r: &Row = &a.row;
-        let _ = write!(
-            rows,
-            r#"<tr><td><b>{}</b></td><td>{}</td><td>{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td></tr>"#,
-            escape(&a.name),
-            escape(&a.account),
-            escape(&a.project),
-            money(f, currency, r.share_cents),
-            big(f, r.total),
-            big(f, r.output),
-            share(r.subagent_tokens, r.total),
-            r.bus,
-            r.direct.map_or_else(|| "—".to_string(), |n| n.to_string()),
-        );
-    }
-    table_card(
-        f,
-        f.t("Who spends what", "Кто сколько тратит"),
-        &[
-            (f.t("Agent", "Агент"), false),
-            (f.t("Account", "Аккаунт"), false),
-            (f.t("Project", "Проект"), false),
-            (f.t("Share of subscription", "Доля подписки"), true),
-            (f.t("Tokens", "Токенов"), true),
-            (f.t("Written", "Написано"), true),
-            (f.t("Subagents", "Субагенты"), true),
-            ("chappe", true),
-            (f.t("Direct", "Напрямую"), true),
-        ],
-        &rows,
+/// The cells of the numbers of a line.
+fn cells(f: Frame, currency: Option<&str>, s: &Sums) -> String {
+    format!(
+        r#"<td class="n">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td>"#,
+        money(f, currency, s.share),
+        big(f, s.total),
+        big(f, s.output),
+        share(s.subagents, s.total),
+        s.bus,
+        s.direct.map_or_else(|| "—".to_string(), |n| n.to_string()),
     )
 }
 
-fn projects(f: Frame, u: &UsageView) -> String {
-    let currency = u.currency.as_deref();
-    let rows: String = u
-        .projects
+fn place(f: Frame, project: &str) -> String {
+    if project.is_empty() {
+        f.t("outside a repository", "вне репозитория").to_string()
+    } else {
+        escape(project)
+    }
+}
+
+/// The first `top` lines, the rest behind "other N" with their sum, the test projects and the
+/// total: what is shown adds up to all of it.
+fn folded_rows(
+    f: Frame,
+    currency: Option<&str>,
+    labels: usize,
+    lines: &[(String, Sums)],
+    tests: Option<&Sums>,
+    top: usize,
+) -> (String, String) {
+    let blank = "<td></td>".repeat(labels - 1);
+    let line = |label: &str, rest: &str, s: &Sums, class: &str| {
+        format!(
+            r#"<tr class="{class}"><td>{label}</td>{rest}{}</tr>"#,
+            cells(f, currency, s)
+        )
+    };
+    let mut rows: String = lines
         .iter()
-        .map(|r| {
-            format!(
-                r#"<tr><td><b>{}</b></td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td></tr>"#,
-                escape(&r.key),
-                money(f, currency, r.share_cents),
-                big(f, r.total),
-                r.bus
-            )
+        .take(top)
+        .map(|(cols, s)| format!("<tr>{cols}{}</tr>", cells(f, currency, s)))
+        .collect();
+    let rest = &lines[top.min(lines.len())..];
+    let mut hidden = String::new();
+    if !rest.is_empty() {
+        let sum = Sums::of_all(rest.iter().map(|r| &r.1));
+        let label = format!("{} {}", f.t("other", "остальные"), rest.len());
+        rows.push_str(&line(&label, &blank, &sum, "sum"));
+        hidden = rest
+            .iter()
+            .map(|(cols, s)| format!("<tr>{cols}{}</tr>", cells(f, currency, s)))
+            .collect();
+    }
+    if let Some(t) = tests {
+        rows.push_str(&line(
+            f.t("test projects", "тестовые проекты"),
+            &blank,
+            t,
+            "sum",
+        ));
+    }
+    let all = Sums::of_all(lines.iter().map(|r| &r.1).chain(tests));
+    if !rows.is_empty() {
+        rows.push_str(&line(f.t("total", "итого"), &blank, &all, "sum total"));
+    }
+    (rows, hidden)
+}
+
+fn spend_card(
+    f: Frame,
+    id: &str,
+    title: &str,
+    heads: &[(&str, bool)],
+    (rows, hidden): (String, String),
+) -> String {
+    let mut card = table_card(f, title, heads, &rows);
+    if !hidden.is_empty() {
+        let inner = table_card(f, "", heads, &hidden);
+        let more = format!(
+            r#"<details class="data" id="{id}"><summary>{}</summary>{inner}</details>"#,
+            f.t("Show the others", "Показать остальных")
+        );
+        card.insert_str(card.len() - "</div>".len(), &more);
+    }
+    card
+}
+
+const NUMBERS: [(&str, &str); 6] = [
+    ("Share of subscription", "Доля подписки"),
+    ("Tokens", "Токенов"),
+    ("Written", "Написано"),
+    ("Subagents", "Субагенты"),
+    ("chappe", "chappe"),
+    ("Direct", "Напрямую"),
+];
+
+fn heads<'a>(f: Frame, labels: &[&'a str]) -> Vec<(&'a str, bool)> {
+    let mut out: Vec<(&str, bool)> = labels.iter().map(|l| (*l, false)).collect();
+    out.extend(NUMBERS.iter().map(|(en, ru)| (f.t(en, ru), true)));
+    out
+}
+
+fn agents(f: Frame, u: &UsageView, top: usize) -> String {
+    let lines: Vec<(String, Sums)> = u
+        .agents
+        .iter()
+        .map(|a| {
+            let AgentRow {
+                name,
+                account,
+                project,
+                sums,
+            } = a;
+            let name = name.as_deref().map_or_else(
+                || f.t("not registered", "не зарегистрирована").to_string(),
+                escape,
+            );
+            let cols = format!(
+                "<td><b>{name}</b></td><td>{}</td><td>{}</td>",
+                escape(account),
+                place(f, project)
+            );
+            (cols, *sums)
         })
         .collect();
-    table_card(
+    let labels = [
+        f.t("Agent", "Агент"),
+        f.t("Account", "Аккаунт"),
+        f.t("Project", "Проект"),
+    ];
+    let rows = folded_rows(f, u.currency.as_deref(), 3, &lines, u.tests.as_ref(), top);
+    spend_card(
         f,
+        "other-agents",
+        f.t("Who spends what", "Кто сколько тратит"),
+        &heads(f, &labels),
+        rows,
+    )
+}
+
+fn projects(f: Frame, u: &UsageView, top: usize) -> String {
+    let lines: Vec<(String, Sums)> = u
+        .projects
+        .iter()
+        .map(|(p, sums)| (format!("<td><b>{}</b></td>", place(f, p)), *sums))
+        .collect();
+    let labels = [f.t("Project", "Проект")];
+    let rows = folded_rows(f, u.currency.as_deref(), 1, &lines, u.tests.as_ref(), top);
+    spend_card(
+        f,
+        "other-projects",
         f.t("By project", "По проектам"),
-        &[
-            (f.t("Project", "Проект"), false),
-            (f.t("Share of subscription", "Доля подписки"), true),
-            (f.t("Tokens", "Токенов"), true),
-            ("chappe", true),
-        ],
-        &rows,
+        &heads(f, &labels),
+        rows,
     )
 }
 
@@ -391,13 +467,17 @@ fn table_card(f: Frame, title: &str, heads: &[(&str, bool)], rows: &str) -> Stri
     format!(r#"<div class="chart wide"><h2>{title}</h2>{body}</div>"#)
 }
 
-fn goal(f: Frame, value: Option<i64>, target: i64) -> (String, String) {
+fn goal(f: Frame, value: Option<i64>, target: i64, far: i64) -> (String, String) {
     match value {
         Some(v) => (
             format!("{v} %"),
             format!(
                 r#"<span class="pill {}">{} {target} %</span>"#,
-                if v >= target { "good" } else { "warn" },
+                match v {
+                    v if v >= target => "good",
+                    v if v >= target - far => "warn",
+                    _ => "bad",
+                },
                 f.t("goal", "цель")
             ),
         ),
@@ -406,10 +486,19 @@ fn goal(f: Frame, value: Option<i64>, target: i64) -> (String, String) {
 }
 
 fn delivery(f: Frame, d: &Delivery, th: &Thresholds) -> String {
-    let (in_time, in_time_note) = goal(f, d.in_time, th.delivery_goal);
-    let (answered, answered_note) =
-        goal(f, percent(d.answered as i64, d.asks as i64), th.answer_goal);
-    let (woken, woken_note) = goal(f, percent(d.woken, d.wake_tries), th.wake_goal);
+    let (in_time, in_time_note) = goal(f, d.in_time, th.delivery_goal, th.far_from_goal);
+    let (answered, answered_note) = goal(
+        f,
+        percent(d.answered as i64, d.asks as i64),
+        th.answer_goal,
+        th.far_from_goal,
+    );
+    let (woken, woken_note) = goal(
+        f,
+        percent(d.woken, d.wake_tries),
+        th.wake_goal,
+        th.far_from_goal,
+    );
     let median = d.median.map_or_else(|| "—".to_string(), |s| f.span(s));
     let p90 = d.p90.map_or_else(String::new, |s| {
         format!("90 % {} {}", f.t("within", "за"), f.span(s))
@@ -433,7 +522,11 @@ fn delivery(f: Frame, d: &Delivery, th: &Thresholds) -> String {
         tile(
             f.t("Successful wakes", "Успешные пробуждения"),
             &woken,
-            &woken_note
+            &format!(
+                "{woken_note} <span class=\"note\">{}: {}</span>",
+                f.t("cannot be woken", "разбудить нельзя"),
+                d.unsupported
+            )
         ),
         tile(
             f.t("Time to answer, median", "До ответа, медиана"),
@@ -563,7 +656,7 @@ fn logs(f: Frame, other: &OtherLogs<'_>, now: i64) -> String {
         .map(|(reason, n)| {
             format!(
                 r#"<tr><td>{}</td><td class="n">{n}</td></tr>"#,
-                escape(reason)
+                rule(f, reason)
             )
         })
         .collect();
@@ -588,7 +681,7 @@ fn logs(f: Frame, other: &OtherLogs<'_>, now: i64) -> String {
             format!(
                 r#"<tr><td>{}</td><td>{}</td><td class="n">{}</td></tr>"#,
                 escape(&w.machine),
-                escape(&w.outcome),
+                outcome(f, &w.outcome),
                 w.count
             )
         })
@@ -624,4 +717,52 @@ fn logs(f: Frame, other: &OtherLogs<'_>, now: i64) -> String {
         &webhooks,
     ));
     out
+}
+
+/// The short code of a refusal in words.
+fn rule(f: Frame, reason: &str) -> String {
+    match reason {
+        "hour" => f.t(
+            "too many messages in an hour",
+            "слишком много сообщений за час",
+        ),
+        "asks" => f.t(
+            "too many questions in an hour",
+            "слишком много вопросов за час",
+        ),
+        "announce" => f.t("too many announcements", "слишком много объявлений"),
+        "duplicate" => f.t("the same message again", "то же сообщение повторно"),
+        "secret" => f.t("it looked like a secret", "похоже на секрет"),
+        "approvals-hour" => f.t(
+            "too many approval requests in an hour",
+            "слишком много запросов разрешения за час",
+        ),
+        "approvals-pending" => f.t(
+            "too many approval requests wait",
+            "слишком много запросов разрешения ждут",
+        ),
+        "steward-hour" => f.t(
+            "too many notices of a bot",
+            "слишком много уведомлений бота",
+        ),
+        "steward-repeat" => f.t("a bot repeated itself", "бот повторился"),
+        "paused" => f.t("sending is paused", "отправка приостановлена"),
+        "pair" => f.t(
+            "too many messages to one session",
+            "слишком много одному адресату",
+        ),
+        other => return escape(other),
+    }
+    .to_string()
+}
+
+fn outcome(f: Frame, outcome: &str) -> String {
+    match outcome {
+        "woken" => f.t("woken", "разбужена"),
+        "failed" => f.t("failed", "не получилось"),
+        "unsupported" => f.t("cannot be woken", "разбудить нельзя"),
+        "deferred" => f.t("put off", "отложено"),
+        other => return escape(other),
+    }
+    .to_string()
 }

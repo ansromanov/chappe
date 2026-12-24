@@ -148,7 +148,7 @@ mod page {
     }
 
     #[tokio::test]
-    async fn a_question_to_the_owner_shows_in_the_list_and_the_badge_clears_when_it_is_read() {
+    async fn a_question_to_the_owner_is_counted_until_the_owner_answers() {
         let (app, _) = app();
         let dev = register(&app).await;
         let (_, _, nav) = call(&app, get_req("/nav")).await;
@@ -177,9 +177,18 @@ mod page {
         let post = form_req("/notifications/read", "", Some("https://chappe-bus.test"));
         assert_eq!(call(&app, post).await.0, StatusCode::NO_CONTENT);
         let (_, _, nav) = call(&app, get_req("/nav")).await;
-        assert!(!nav.contains(r#"title="1 new""#), "{nav}");
+        // The question still waits, so the counter does: it clears when the owner answers.
+        assert!(nav.contains(r#"title="1 new""#), "{nav}");
         let (_, _, page) = call(&app, get_req("/notifications")).await;
         assert!(page.contains(r#"<li class="seen">"#), "{page}");
+        let reply = form_req(
+            "/p/demo/general/post",
+            "text=the+first",
+            Some("https://chappe-bus.test"),
+        );
+        assert_eq!(call(&app, reply).await.0, StatusCode::SEE_OTHER);
+        let (_, _, nav) = call(&app, get_req("/nav")).await;
+        assert!(!nav.contains(r#"title="1 new""#), "{nav}");
     }
 }
 

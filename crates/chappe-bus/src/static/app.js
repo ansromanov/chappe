@@ -212,20 +212,14 @@
   if (scrim) scrim.addEventListener('click', close);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 
-  // A page is read when the viewer touches it, not when something (a check) merely loads it.
+  // Read is what the viewer acts on: a click in the feed or the list, or a reply. Loading or
+  // scrolling a page (as a check does) marks nothing.
   const readUrl = project
     ? '/p/' + encodeURIComponent(project) + '/' + encodeURIComponent(topic) + '/read'
     : (location.pathname === '/notifications' ? '/notifications/read' : null);
-  if (readUrl && window.fetch) {
-    const mark = () => {
-      events.forEach((name) => document.removeEventListener(name, mark));
-      fetch(readUrl, { method: 'POST' }).catch(() => {});
-    };
-    const events = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
-    const arm = () => events.forEach((name) => document.addEventListener(name, mark, { once: true, passive: true }));
-    arm();
-    // New messages can be read again.
-    window.addEventListener('focus', arm);
+  const list = feed || document.querySelector('.notes');
+  if (readUrl && list && window.fetch) {
+    list.addEventListener('click', () => { fetch(readUrl, { method: 'POST' }).catch(() => {}); });
   }
 
   localise(document);

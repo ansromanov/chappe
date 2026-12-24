@@ -883,7 +883,7 @@ async fn the_page_shows_agent_messages_with_their_target_and_the_refusals() {
     );
     let (_, _, page) = call(&app, get_req("/stats")).await;
     assert!(
-        page.contains("Refused") && page.contains("duplicate"),
+        page.contains("Refused") && page.contains("the same message again"),
         "{page}"
     );
 }

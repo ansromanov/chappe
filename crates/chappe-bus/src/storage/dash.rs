@@ -56,6 +56,11 @@ pub trait DashStore {
     fn dash_pulls(&self, since: i64) -> Result<Vec<DashPull>>;
     /// Queues message `id` again for the sessions that have not read it; says for how many.
     fn requeue(&self, id: i64) -> Result<Vec<String>>;
+    /// The accepted deliveries of pull requests (opened, pushed, checks, merged) after `since`:
+    /// repository and time, oldest first.
+    fn dash_forge_events(&self, since: i64) -> Result<Vec<(String, i64)>>;
+    /// Every session ever registered: handle, name and project, by handle.
+    fn dash_names(&self) -> Result<Vec<(String, Option<String>, String)>>;
     /// The owner has read every topic.
     fn mark_all_read(&self) -> Result<()>;
 }
@@ -68,4 +73,6 @@ pub(crate) const METHODS: &[&str] = &[
     "dash_pulls",
     "requeue",
     "mark_all_read",
+    "dash_forge_events",
+    "dash_names",
 ];

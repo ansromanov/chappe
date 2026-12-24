@@ -37,7 +37,7 @@ h2 { font-size: 19px; line-height: 1.25; margin: 0; text-wrap: balance; }
 .pill.good { background: var(--good-soft); color: var(--good); }
 .pill.warn { background: var(--warn-soft); color: var(--warn); }
 .pill.bad { background: var(--bad-soft); color: var(--bad); }
-.acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-start; }
 .acts form, section > form { margin: 0; }
 section > form { margin-top: 8px; }
 button, .button { display: inline-block; font: 500 13.5px/1 system-ui, sans-serif; color: var(--accent); background: none; border: 1px solid var(--line); border-radius: 6px; padding: 9px 11px; cursor: pointer; text-decoration: none; }
@@ -46,7 +46,7 @@ button:hover, .button:hover { border-color: var(--accent); }
 .host .sub { font-weight: 400; }
 .filters { margin-bottom: 4px; }
 .filters a { border: 1px solid var(--line); padding: 4px 10px; font-size: 13px; }
-.ses { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.7fr) minmax(0, 170px) 96px auto; gap: 4px 18px; padding: 11px 16px; border-top: 1px solid var(--line); align-items: center; overflow-wrap: anywhere; }
+.ses { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.7fr) 170px 110px 230px; gap: 4px 18px; padding: 11px 16px; border-top: 1px solid var(--line); align-items: center; overflow-wrap: anywhere; }
 .sub { color: var(--mute); font-size: 13px; }
 code { font: 400 12.5px/1.4 ui-monospace, Consolas, monospace; }
 .held { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px; }
@@ -125,5 +125,15 @@ td.n, th.n { text-align: right; }
   .ses .task, .ses .pr, .ses .acts { grid-column: 1 / -1; }
   .ses .st { grid-row: 1; grid-column: 2; }
   .more { margin-left: 0; width: 100%; }
+  header > nav { width: 100%; flex-wrap: nowrap; justify-content: space-between; gap: 0; }
+  header > nav a { padding: 7px 8px; font-size: 14px; white-space: nowrap; }
   button, .button, .filters a, nav a { min-height: 40px; display: inline-flex; align-items: center; }
 }
+.rest { margin-top: 8px; }
+.rest > summary { cursor: pointer; color: var(--mute); padding: 8px 0; }
+.rest ul { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 18px; }
+.rest li { overflow-wrap: anywhere; }
+tr.sum td { border-top: 1px solid var(--line); color: var(--mute); }
+tr.total td { color: var(--ink); font-weight: 600; }
+.chart .chart { border: 0; padding: 0; margin-top: 0; }
+.chart .chart h2 { display: none; }

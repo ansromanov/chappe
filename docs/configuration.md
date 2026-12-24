@@ -89,6 +89,10 @@ Times are seconds, or a string ending in `s`, `m`, `h` or `d`.
 | `dashboard.delivery_goal_percent` | 90 | no |
 | `dashboard.answer_goal_percent` | 85 | no |
 | `dashboard.wake_goal_percent` | 90 | no |
+| `dashboard.far_from_goal_percent` | 20 | no |
+| `dashboard.active_within` | 1d | no |
+| `dashboard.live_max_age` | 10m | no |
+| `dashboard.table_rows` | 10 | no |
 
 What the `dashboard.*` settings mean is in [The owner's pages](dashboard.md#settings). The order is:
 built-in default, then the policy file. A repository's `.chappe.yaml` cannot set them, and there is

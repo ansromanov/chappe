@@ -79,6 +79,36 @@ macro_rules! dash_over_state {
                 }))
             }
 
+            fn dash_forge_events(&self, since: i64) -> Result<Vec<(String, i64)>> {
+                Ok(self.with(|st| {
+                    let mut out: Vec<(i64, String)> = st
+                        .forge
+                        .webhook_log
+                        .iter()
+                        .filter(|(at, _, _, event, outcome)| {
+                            *at > since
+                                && outcome == "accepted"
+                                && ["pull", "pushed", "run", "merged"].contains(&event.as_str())
+                        })
+                        .map(|(at, _, repo, ..)| (*at, repo.clone()))
+                        .collect();
+                    out.sort();
+                    out.into_iter().map(|(at, repo)| (repo, at)).collect()
+                }))
+            }
+
+            fn dash_names(&self) -> Result<Vec<(String, Option<String>, String)>> {
+                Ok(self.with(|st| {
+                    st.sessions
+                        .values()
+                        .map(|s| {
+                            let s = &s.session;
+                            (s.handle.clone(), s.name.clone(), s.project.clone())
+                        })
+                        .collect()
+                }))
+            }
+
             fn requeue(&self, id: i64) -> Result<Vec<String>> {
                 Ok(self.with(|st| {
                     let mut handles = Vec::new();

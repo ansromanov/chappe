@@ -35,6 +35,7 @@ WIDTHS = (1440, 390)
 NOT_PAGES = {
     "/app.css",
     "/app.js",
+    "/board",
     "/dash.css",
     "/dash.js",
     "/events",

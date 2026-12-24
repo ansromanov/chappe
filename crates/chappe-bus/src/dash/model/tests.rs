@@ -1,5 +1,5 @@
 use super::*;
-use crate::storage::Mode;
+use crate::storage::{ClosedAsk, Mode};
 
 const NOW: i64 = 2_000_000_000;
 
@@ -271,4 +271,108 @@ fn notes_of_the_service_are_not_a_projects_pulse() {
         pulse(&f, &th()).is_empty(),
         "the channel to everyone had no talk"
     );
+}
+
+/// Fifty projects, almost no messages, many tokens: what the pages of a real service look like.
+fn busy_without_talk() -> Facts {
+    let mut f = facts();
+    f.projects = (0..50).map(|n| format!("p{n:02}")).collect();
+    f.activity = ["p00", "p01", "p02", "p03"]
+        .iter()
+        .enumerate()
+        .flat_map(|(i, p)| {
+            (0..3).map(move |h| Activity {
+                project: (*p).into(),
+                at: NOW - HOUR * (i as i64 * 2 + h),
+                replies: 40,
+                direct: 2,
+            })
+        })
+        .collect();
+    f.messages = vec![read(message(1, "p01", "a", "b", "notice", 120), 3)];
+    f.events = vec![("p04".into(), NOW - HOUR)];
+    f
+}
+
+#[test]
+fn work_without_messages_is_activity_of_a_project() {
+    let f = busy_without_talk();
+    let p = pulse_of(&f, "p00");
+    assert_eq!(p.state, PulseState::Working);
+    assert_eq!(
+        p.headline,
+        Headline::Replies {
+            replies: 120,
+            at: NOW
+        }
+    );
+    assert_eq!(
+        p.hours[23],
+        (42, false),
+        "replies and direct messages are in the bar"
+    );
+    assert_eq!(p.replies, 120);
+    let p = pulse_of(&f, "p04");
+    assert_eq!(
+        p.state,
+        PulseState::Working,
+        "an event of a pull request counts"
+    );
+    assert_eq!(p.hours.iter().map(|h| h.0).sum::<usize>(), 1);
+}
+
+#[test]
+fn home_shows_the_active_projects_and_folds_the_rest() {
+    let f = busy_without_talk();
+    let (active, quiet): (Vec<Pulse>, Vec<Pulse>) = split_active(pulse(&f, &th()), NOW, &th());
+    assert_eq!((active.len(), quiet.len()), (5, 45));
+    assert_eq!(active[0].project, "p00");
+}
+
+#[test]
+fn writing_now_holds_recent_messages_of_agents_only() {
+    let mut f = facts();
+    f.messages = vec![
+        message(1, "api", "a", "b", "notice", 7200),
+        message(2, "api", "forge", "b", "notice", 60),
+        message(3, "api", "chappe", "b", "notice", 30),
+        message(4, "api", "a", "b", "notice", 100),
+        message(5, "api", "a", "b", "notice", 40),
+    ];
+    assert_eq!(
+        live(&f, &th()).iter().map(|l| l.id).collect::<Vec<_>>(),
+        [5, 4]
+    );
+    assert_eq!(last_said(&f), Some(NOW - 40));
+    f.messages.truncate(3);
+    assert!(live(&f, &th()).is_empty());
+    assert_eq!(last_said(&f), Some(NOW - 7200));
+}
+
+#[test]
+fn the_window_is_whole_calendar_days_including_today() {
+    let now = 20_000 * DAY + 5 * HOUR;
+    assert_eq!(th().window_start(now), 19_994 * DAY);
+    let mut f = facts();
+    f.now = now;
+    assert_eq!(delivery(&f, &th()).days.len(), 7);
+}
+
+#[test]
+fn a_closed_ask_the_owner_has_not_seen_needs_attention_once() {
+    let mut f = facts();
+    f.closed = vec![ClosedAsk {
+        id: 4,
+        from: "a".into(),
+        to: "b".into(),
+        at: NOW - 100,
+    }];
+    assert!(matches!(
+        needs(&f, &th())[..],
+        [Need::Overdue { id: 4, .. }]
+    ));
+    let mut late = read(message(4, "api", "a", "b", "ask", 3600), 3);
+    late.reply_by = Some(NOW - 100);
+    f.messages = vec![late];
+    assert_eq!(needs(&f, &th()).len(), 1, "not twice");
 }

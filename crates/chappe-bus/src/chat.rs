@@ -217,7 +217,8 @@ impl Store {
 
     /// [`Store::nav`] as of `now`.
     pub fn nav_at(&self, now: i64) -> Result<Nav> {
-        let unseen = self.unseen_notifications(now)?;
+        // One rule for every counter: what needs the owner.
+        let unseen = self.waiting_count(now)?;
         let live = self.registry().live_sessions(Filter::default(), now)?;
         let live_in = |project: &str| {
             live.iter()

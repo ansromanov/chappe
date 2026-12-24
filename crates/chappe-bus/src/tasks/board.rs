@@ -43,11 +43,11 @@ impl BoardState {
 
     pub fn label(self) -> &'static str {
         match self {
-            BoardState::Stale => "stale",
-            BoardState::Claimed => "claimed",
-            BoardState::InReview => "in review",
-            BoardState::Open => "open",
-            BoardState::Closed => "closed",
+            BoardState::Stale => crate::i18n::t("stale", "залежалась"),
+            BoardState::Claimed => crate::i18n::t("claimed", "взята"),
+            BoardState::InReview => crate::i18n::t("in review", "на проверке"),
+            BoardState::Open => crate::i18n::t("open", "открыта"),
+            BoardState::Closed => crate::i18n::t("closed", "закрыта"),
         }
     }
 }

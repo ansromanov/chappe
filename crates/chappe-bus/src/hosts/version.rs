@@ -19,7 +19,13 @@ pub fn stale(program: &str, version: &str, os: Option<&str>) -> Option<String> {
         Some("windows") => format!("irm {repo}/install.ps1 | iex"),
         _ => format!("curl -fsSL {repo}/install.sh | sh"),
     };
-    Some(format!(
-        "{program} {version} is older than the service ({service}): update with `{command}` and restart chappe-host"
-    ))
+    Some(if crate::i18n::ru() {
+        format!(
+            "{program} {version} старше сервиса ({service}): обновить командой `{command}` и перезапустить chappe-host"
+        )
+    } else {
+        format!(
+            "{program} {version} is older than the service ({service}): update with `{command}` and restart chappe-host"
+        )
+    })
 }

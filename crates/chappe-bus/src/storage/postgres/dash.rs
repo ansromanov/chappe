@@ -75,6 +75,28 @@ fn dash_pulls(c: &mut Client, since: i64) -> Result<Vec<DashPull>> {
     .collect()
 }
 
+fn dash_forge_events(c: &mut Client, since: i64) -> Result<Vec<(String, i64)>> {
+    c.query(
+        "SELECT repo, at FROM webhook_log
+         WHERE at > $1 AND outcome = 'accepted' AND event IN ('pull', 'pushed', 'run', 'merged')
+         ORDER BY at, repo COLLATE \"C\"",
+        &[&since],
+    )?
+    .iter()
+    .map(|r| Ok((r.try_get(0)?, r.try_get(1)?)))
+    .collect()
+}
+
+fn dash_names(c: &mut Client) -> Result<Vec<(String, Option<String>, String)>> {
+    c.query(
+        "SELECT handle, name, project FROM sessions ORDER BY handle COLLATE \"C\"",
+        &[],
+    )?
+    .iter()
+    .map(|r| Ok((r.try_get(0)?, r.try_get(1)?, r.try_get(2)?)))
+    .collect()
+}
+
 fn requeue(c: &mut Client, id: i64) -> Result<Vec<String>> {
     let mut handles: Vec<String> = c
         .query(
@@ -110,6 +132,12 @@ on_both! {
         }
         fn dash_pulls(&self, since: i64) -> Result<Vec<DashPull>> {
             self.on(move |c| dash_pulls(c, since))
+        }
+        fn dash_forge_events(&self, since: i64) -> Result<Vec<(String, i64)>> {
+            self.on(move |c| dash_forge_events(c, since))
+        }
+        fn dash_names(&self) -> Result<Vec<(String, Option<String>, String)>> {
+            self.on(dash_names)
         }
         fn requeue(&self, id: i64) -> Result<Vec<String>> {
             self.on(move |c| requeue(c, id))

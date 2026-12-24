@@ -61,9 +61,9 @@ impl State {
 
     pub fn label(self) -> &'static str {
         match self {
-            State::Active => "active",
-            State::Idle => "idle",
-            State::Gone => "ended",
+            State::Active => crate::i18n::t("active", "работает"),
+            State::Idle => crate::i18n::t("idle", "свободна"),
+            State::Gone => crate::i18n::t("ended", "завершена"),
         }
     }
 }

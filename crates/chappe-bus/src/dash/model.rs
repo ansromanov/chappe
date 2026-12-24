@@ -6,12 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::settings::TestProjects;
 use crate::hosts::health::{DaemonStatus, HostRow};
-use crate::messaging::{Approval, percentile};
+use crate::messaging::Approval;
 use crate::policy::{self, Policy};
 use crate::registry::Session;
 use crate::stats::WakeCount;
 use crate::storage::{
-    BusLease, DashMessage, DashPull, LeaseWait, OwnerQuestion, Quiet, QuietMember,
+    BusLease, ClosedAsk, DashMessage, DashPull, LeaseWait, OwnerQuestion, Quiet, QuietMember,
 };
 
 const HOUR: i64 = 3600;
@@ -36,6 +36,10 @@ pub struct Thresholds {
     pub delivery_goal: i64,
     pub answer_goal: i64,
     pub wake_goal: i64,
+    pub far_from_goal: i64,
+    pub active_within: i64,
+    pub live_max_age: i64,
+    pub table_rows: usize,
 }
 
 impl Thresholds {
@@ -57,7 +61,17 @@ impl Thresholds {
             delivery_goal: get(policy::DASH_DELIVERY_GOAL),
             answer_goal: get(policy::DASH_ANSWER_GOAL),
             wake_goal: get(policy::DASH_WAKE_GOAL),
+            far_from_goal: get(policy::DASH_FAR_FROM_GOAL),
+            active_within: get(policy::DASH_ACTIVE_WITHIN),
+            live_max_age: get(policy::DASH_LIVE_MAX_AGE),
+            table_rows: get(policy::DASH_TABLE_ROWS) as usize,
         }
+    }
+
+    /// The first second of the statistics window: whole UTC days, today included.
+    pub fn window_start(&self, now: i64) -> i64 {
+        let days = (self.stats_window + DAY - 1) / DAY;
+        (now.div_euclid(DAY) - (days - 1)) * DAY
     }
 }
 
@@ -66,6 +80,18 @@ impl Thresholds {
 pub struct QuietFacts {
     pub quiet: Quiet,
     pub members: Vec<QuietMember>,
+}
+
+/// What the usage of one hour in one project says: its sessions worked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Activity {
+    pub project: String,
+    /// The start of the hour.
+    pub at: i64,
+    /// Answers of models.
+    pub replies: i64,
+    /// Messages sent past chappe.
+    pub direct: i64,
 }
 
 /// Everything the views are made of.
@@ -84,6 +110,13 @@ pub struct Facts {
     pub pulls: Vec<DashPull>,
     pub queued: Vec<(String, i64)>,
     pub wakes: Vec<WakeCount>,
+    pub activity: Vec<Activity>,
+    /// Events of pull requests: project and time.
+    pub events: Vec<(String, i64)>,
+    /// Every session ever: handle, name, project.
+    pub names: Vec<(String, Option<String>, String)>,
+    /// Asks closed unanswered that the owner has not marked as seen.
+    pub closed: Vec<ClosedAsk>,
 }
 
 impl Facts {
@@ -98,6 +131,10 @@ impl Facts {
         self.leases.retain(|l| l.scope.is_empty() || real(&l.scope));
         self.waits.retain(|w| w.scope.is_empty() || real(&w.scope));
         self.pulls.retain(|p| real(repo_name(&p.repo)));
+        self.activity.retain(|a| real(&a.project));
+        self.events.retain(|e| real(&e.0));
+        let ids: BTreeSet<i64> = self.messages.iter().map(|m| m.id).collect();
+        self.closed.retain(|c| ids.contains(&c.id));
         self
     }
 
@@ -107,6 +144,10 @@ impl Facts {
             .iter()
             .find(|s| s.handle == handle)
             .and_then(|s| s.name.clone())
+            .or_else(|| {
+                let found = self.names.iter().find(|n| n.0 == handle);
+                found.and_then(|n| n.1.clone())
+            })
             .unwrap_or_else(|| handle.to_string())
     }
 
@@ -275,6 +316,21 @@ pub fn needs(f: &Facts, th: &Thresholds) -> Vec<Need> {
             });
         }
     }
+    for c in &f.closed {
+        let listed = out.iter().any(
+            |n| matches!(n, Need::Overdue { id, .. } | Need::Undelivered { id, .. } if *id == c.id),
+        );
+        let message = f.messages.iter().find(|m| m.id == c.id);
+        if !listed {
+            out.push(Need::Overdue {
+                id: c.id,
+                from: c.from.clone(),
+                to: c.to.clone(),
+                project: message.map_or_else(String::new, |m| m.project.clone()),
+                by: c.at,
+            });
+        }
+    }
     let machines: BTreeSet<&str> = f.sessions.iter().map(|s| s.machine.as_str()).collect();
     for h in &f.hosts {
         if let Some(since) = f
@@ -340,6 +396,11 @@ pub enum Headline {
     Overdue(usize),
     RedPull(i64),
     OpenPull(i64),
+    /// The sessions worked without writing to each other.
+    Replies {
+        replies: i64,
+        at: i64,
+    },
     Message {
         from: String,
         to: String,
@@ -358,6 +419,8 @@ pub struct Pulse {
     /// Messages in each hour, oldest first, and whether one went unanswered or undelivered.
     pub hours: Vec<(usize, bool)>,
     pub messages: usize,
+    /// Answers of models in the hours shown.
+    pub replies: i64,
     pub asks: usize,
     pub answered: usize,
     pub last: Option<i64>,
@@ -433,6 +496,28 @@ fn project_pulse(f: &Facts, th: &Thresholds, project: &str) -> Pulse {
         hours[slot].0 += 1;
         hours[slot].1 |= undelivered(m, f.now, th.stuck_after) || overdue(m, f.now);
     }
+    let slot_of = |at: i64| ((at - start - 1) / HOUR).clamp(0, th.pulse_hours - 1) as usize;
+    let mut replies = 0;
+    let mut worked = None;
+    for a in f
+        .activity
+        .iter()
+        .filter(|a| a.project == project && a.at > start - HOUR && a.at <= f.now)
+    {
+        hours[slot_of(a.at.max(start + 1))].0 += (a.replies + a.direct) as usize;
+        replies += a.replies;
+        // The counters are by the hour: the work may be of its end.
+        worked = worked.max(Some((a.at + HOUR - 1).min(f.now)));
+    }
+    let mut event = None;
+    for (_, at) in f
+        .events
+        .iter()
+        .filter(|e| e.0 == project && e.1 > start && e.1 <= f.now)
+    {
+        hours[slot_of(*at)].0 += 1;
+        event = event.max(Some(*at));
+    }
     let sessions: Vec<&Session> = f.sessions.iter().filter(|s| s.project == project).collect();
     let pulls: Vec<&DashPull> = f
         .pulls
@@ -464,7 +549,8 @@ fn project_pulse(f: &Facts, th: &Thresholds, project: &str) -> Pulse {
     let red = pulls.iter().find(|p| p.state == "red").map(|p| p.number);
     let last_message = messages.iter().max_by_key(|m| (m.created_at, m.id));
     let signal = sessions.iter().map(|s| s.last_seen).max();
-    let last = last_message.map(|m| m.created_at).max(signal);
+    let said = last_message.map(|m| m.created_at);
+    let last = said.max(signal).max(worked).max(event);
     let recent = last.is_some_and(|at| f.now - at < th.quiet_after);
     let stuck = question
         .as_ref()
@@ -488,6 +574,8 @@ fn project_pulse(f: &Facts, th: &Thresholds, project: &str) -> Pulse {
         Headline::RedPull(n)
     } else if let Some(p) = pulls.iter().find(|p| p.state == "open") {
         Headline::OpenPull(p.number)
+    } else if let Some(at) = worked.filter(|at| said.is_none_or(|said| *at > said)) {
+        Headline::Replies { replies, at }
     } else if let Some(m) = last_message {
         Headline::Message {
             from: f.sender_of(m),
@@ -509,6 +597,7 @@ fn project_pulse(f: &Facts, th: &Thresholds, project: &str) -> Pulse {
         headline,
         hours,
         messages: messages.len(),
+        replies,
         asks,
         answered,
         last,
@@ -526,6 +615,8 @@ pub fn pulse(f: &Facts, th: &Thresholds) -> Vec<Pulse> {
     let mut names: BTreeSet<&str> = f.projects.iter().map(String::as_str).collect();
     names.extend(f.sessions.iter().map(|s| s.project.as_str()));
     names.extend(f.messages.iter().map(|m| m.project.as_str()));
+    names.extend(f.activity.iter().map(|a| a.project.as_str()));
+    names.retain(|n| !n.is_empty());
     let mut out: Vec<Pulse> = names
         .into_iter()
         .map(|p| project_pulse(f, th, p))
@@ -534,6 +625,27 @@ pub fn pulse(f: &Facts, th: &Thresholds) -> Vec<Pulse> {
         .collect();
     out.sort_by(|a, b| b.last.cmp(&a.last).then_with(|| a.project.cmp(&b.project)));
     out
+}
+
+/// The projects with something lately (or waiting), and the rest.
+pub fn split_active(all: Vec<Pulse>, now: i64, th: &Thresholds) -> (Vec<Pulse>, Vec<Pulse>) {
+    all.into_iter().partition(|p| {
+        p.state != PulseState::Quiet || p.last.is_some_and(|at| now - at < th.active_within)
+    })
+}
+
+/// A message of an agent, not a note of the service or of the forge, nor the owner's.
+fn of_agent(m: &&DashMessage) -> bool {
+    m.sender != OWNER && !crate::message::is_service(&m.sender)
+}
+
+/// When an agent last wrote.
+pub fn last_said(f: &Facts) -> Option<i64> {
+    f.messages
+        .iter()
+        .filter(of_agent)
+        .map(|m| m.created_at)
+        .max()
 }
 
 /// A station on the way of a message.
@@ -580,17 +692,19 @@ fn steps(m: &DashMessage, now: i64, th: &Thresholds) -> Vec<Step> {
 
 /// The last messages, newest first.
 pub fn live(f: &Facts, th: &Thresholds) -> Vec<Live> {
-    f.messages
+    let mut recent: Vec<&DashMessage> = f
+        .messages
         .iter()
-        .rev()
+        .filter(of_agent)
+        .filter(|m| f.now - m.created_at < th.live_max_age)
+        .collect();
+    recent.sort_by_key(|m| std::cmp::Reverse((m.created_at, m.id)));
+    recent
+        .into_iter()
         .take(th.live_messages)
         .map(|m| Live {
             id: m.id,
-            from: if m.sender == OWNER {
-                OWNER.to_string()
-            } else {
-                f.sender_of(m)
-            },
+            from: f.sender_of(m),
             to: f.receiver_of(m),
             kind: m.kind.clone(),
             project: m.project.clone(),
@@ -601,111 +715,8 @@ pub fn live(f: &Facts, th: &Thresholds) -> Vec<Live> {
         .collect()
 }
 
-/// Why messages did not arrive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Reason {
-    HostSilent,
-    SessionEnded,
-    Waiting,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Delivery {
-    /// Of the messages queued for a session, the percentage read within the target.
-    pub in_time: Option<i64>,
-    pub asks: usize,
-    pub answered: usize,
-    pub median: Option<i64>,
-    pub p90: Option<i64>,
-    pub woken: i64,
-    pub wake_tries: i64,
-    /// UTC day number, percentage in time, messages through chappe.
-    pub days: Vec<(i64, Option<i64>, usize)>,
-    pub why: Vec<(Reason, usize)>,
-    pub pairs: Vec<PairCount>,
-}
-
-/// The percentage, rounded to the nearest whole; `None` of nothing.
-pub fn percent(part: i64, whole: i64) -> Option<i64> {
-    (whole > 0).then(|| (part * 100 + whole / 2) / whole)
-}
-
-/// How delivery went in the statistics window.
-pub fn delivery(f: &Facts, th: &Thresholds) -> Delivery {
-    let start = f.now - th.stats_window;
-    let messages: Vec<&DashMessage> = f.messages.iter().filter(|m| m.created_at > start).collect();
-    // A message younger than the target cannot be late yet.
-    let judged = |m: &&&DashMessage| m.deliveries > 0 && f.now - m.created_at >= th.delivery_target;
-    let in_time = |m: &&&DashMessage| {
-        m.delivered_at
-            .is_some_and(|at| at - m.created_at <= th.delivery_target)
-    };
-    let share = |set: &[&DashMessage]| {
-        let all = set.iter().filter(judged).count() as i64;
-        percent(
-            set.iter().filter(judged).filter(in_time).count() as i64,
-            all,
-        )
-    };
-    let mut by_day: BTreeMap<i64, Vec<&DashMessage>> = BTreeMap::new();
-    for day in start.div_euclid(DAY) + 1..=f.now.div_euclid(DAY) {
-        by_day.insert(day, Vec::new());
-    }
-    for m in &messages {
-        by_day
-            .entry(m.created_at.div_euclid(DAY))
-            .or_default()
-            .push(m);
-    }
-    let mut times: Vec<i64> = messages
-        .iter()
-        .filter(|m| m.kind == "ask")
-        .filter_map(|m| Some((m.answered_at? - m.created_at).max(0)))
-        .collect();
-    times.sort_unstable();
-    let mut why: BTreeMap<Reason, usize> = BTreeMap::new();
-    for m in messages
-        .iter()
-        .filter(|m| undelivered(m, f.now, th.stuck_after))
-    {
-        let session = f
-            .sessions
-            .iter()
-            .find(|s| Some(&s.handle) == m.to_handle.as_ref());
-        let reason = match session {
-            Some(s) if f.silent(&s.machine, th).is_some() => Reason::HostSilent,
-            Some(s) if !s.ended(f.now) => Reason::Waiting,
-            Some(_) => Reason::SessionEnded,
-            // The list of sessions holds only those that have not ended.
-            None if m.to_handle.is_some() => Reason::SessionEnded,
-            None => Reason::Waiting,
-        };
-        *why.entry(reason).or_default() += 1;
-    }
-    let outcome = |o: &str| {
-        f.wakes
-            .iter()
-            .filter(|w| w.outcome == o)
-            .map(|w| w.count)
-            .sum::<i64>()
-    };
-    let (woken, failed) = (outcome("woken"), outcome("failed"));
-    Delivery {
-        in_time: share(&messages),
-        asks: messages.iter().filter(|m| m.kind == "ask").count(),
-        answered: times.len(),
-        median: percentile(&times, 50),
-        p90: percentile(&times, 90),
-        woken,
-        wake_tries: woken + failed,
-        days: by_day
-            .into_iter()
-            .map(|(d, set)| (d, share(&set), set.len()))
-            .collect(),
-        why: why.into_iter().collect(),
-        pairs: pairs(f, &messages),
-    }
-}
+mod delivery;
+pub use delivery::{Delivery, Reason, delivery, percent};
 
 #[cfg(test)]
 mod tests;

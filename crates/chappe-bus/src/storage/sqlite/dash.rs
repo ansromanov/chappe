@@ -66,6 +66,22 @@ fn dash_pulls(conn: &Connection, since: i64) -> rusqlite::Result<Vec<DashPull>> 
     .collect()
 }
 
+fn dash_forge_events(conn: &Connection, since: i64) -> rusqlite::Result<Vec<(String, i64)>> {
+    conn.prepare(
+        "SELECT repo, at FROM webhook_log
+         WHERE at > ?1 AND outcome = 'accepted' AND event IN ('pull', 'pushed', 'run', 'merged')
+         ORDER BY at, repo",
+    )?
+    .query_map([since], |r| Ok((r.get(0)?, r.get(1)?)))?
+    .collect()
+}
+
+fn dash_names(conn: &Connection) -> rusqlite::Result<Vec<(String, Option<String>, String)>> {
+    conn.prepare("SELECT handle, name, project FROM sessions ORDER BY handle")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect()
+}
+
 fn requeue(conn: &Connection, id: i64) -> rusqlite::Result<Vec<String>> {
     let handles: Vec<String> = conn
         .prepare(
@@ -101,6 +117,12 @@ impl<T: OnConn> DashStore for T {
     }
     fn dash_pulls(&self, since: i64) -> Result<Vec<DashPull>> {
         self.on(|c| dash_pulls(c, since))
+    }
+    fn dash_forge_events(&self, since: i64) -> Result<Vec<(String, i64)>> {
+        self.on(|c| dash_forge_events(c, since))
+    }
+    fn dash_names(&self) -> Result<Vec<(String, Option<String>, String)>> {
+        self.on(dash_names)
     }
     fn requeue(&self, id: i64) -> Result<Vec<String>> {
         self.in_tx(|c| requeue(c, id))

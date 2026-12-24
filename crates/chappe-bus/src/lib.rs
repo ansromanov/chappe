@@ -21,6 +21,7 @@ pub mod hooks;
 pub mod hosts;
 pub mod html;
 pub mod http;
+pub mod i18n;
 pub mod links;
 pub mod message;
 pub mod messaging;

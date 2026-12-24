@@ -14,7 +14,6 @@ pub use metrics::{OtherLogs, metrics_page};
 pub use now::now_page;
 pub use sessions::{SessionFilter, sessions_page};
 
-use super::settings::Language;
 use crate::html::{escape, path_escape};
 
 /// What the frame of a page needs.
@@ -28,19 +27,6 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// The setting, else the first language the browser asks for.
-    pub fn russian(setting: Language, accept: Option<&str>) -> bool {
-        match setting {
-            Language::En => false,
-            Language::Ru => true,
-            Language::Auto => accept.is_some_and(|a| {
-                a.split(',')
-                    .next()
-                    .is_some_and(|first| first.trim().to_ascii_lowercase().starts_with("ru"))
-            }),
-        }
-    }
-
     pub fn t(self, en: &'static str, ru: &'static str) -> &'static str {
         if self.ru { ru } else { en }
     }

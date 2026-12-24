@@ -170,6 +170,14 @@ impl Store {
         Ok(report::build(&data, &self.usage_prices(), query))
     }
 
+    /// [`Store::usage_report`] with the messages of test projects left out.
+    pub(crate) fn real_usage_report(&self, query: &Query) -> Result<report::Report> {
+        let mut data = self.usage_data(query.since, query.now)?;
+        let tests = self.test_projects();
+        data.bus.retain(|b| !tests.is_test(&b.project));
+        Ok(report::build(&data, &self.usage_prices(), query))
+    }
+
     pub fn stats_report(&self, query: &Query) -> Result<StatsReport> {
         let (since, now) = (query.since, query.now);
         let data = self.usage_data(since, now)?;

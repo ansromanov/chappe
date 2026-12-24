@@ -8,6 +8,7 @@
 use std::fmt::Write;
 
 use crate::chat::{AskState, Message, Nav, TopicInfo};
+use crate::i18n::{ru, t};
 use crate::message::{
     CHAPPE, FORGE, GENERAL, MAX_TEXT_CHARS, MAX_TOPIC_CHARS, OWNER, day_of, format_date, format_hm,
     is_service, iso_utc,
@@ -83,15 +84,17 @@ fn next_scheme(s: &str) -> Option<(usize, &'static str)> {
 /// "just now", "5 min ago", "3 h ago" for an age in seconds.
 pub fn format_ago(secs: i64) -> String {
     match secs.max(0) {
-        0..=59 => "just now".to_string(),
+        0..=59 => t("just now", "только что").to_string(),
+        s @ 60..=3599 if ru() => format!("{} мин назад", s / 60),
         s @ 60..=3599 => format!("{} min ago", s / 60),
+        s if ru() => format!("{} ч назад", s / 3600),
         s => format!("{} h ago", s / 3600),
     }
 }
 
 fn sender_label(sender: &str) -> String {
     if sender == OWNER {
-        "owner".to_string()
+        t("owner", "владелец").to_string()
     } else if sender == FORGE {
         "Forge".to_string()
     } else if sender == CHAPPE {
@@ -125,19 +128,25 @@ fn avatar_class(sender: &str) -> String {
 /// come first, expanded; quiet ones are folded into one group (see [`crate::nav_view`]).
 pub fn nav_fragment(nav: &Nav, current: Option<(&str, &str)>) -> String {
     let mut out = format!(
-        r#"<a class="board-link" href="/notifications">🔔 Notifications{}</a>"#,
+        r#"<a class="board-link" href="/notifications">🔔 {}{}</a>"#,
+        t("Notifications", "Уведомления"),
         if nav.unseen > 0 {
             format!(
-                r#" <span class="unread" title="{n} new">{n}</span>"#,
-                n = nav.unseen
+                r#" <span class="unread" title="{n} {new}">{n}</span>"#,
+                n = nav.unseen,
+                new = t("new", "новых")
             )
         } else {
             String::new()
         }
     );
-    out.push_str(r#"<a class="board-link" href="/stats">📊 Metrics</a>"#);
-    out.push_str(r#"<a class="board-link" href="/hosts">🖥 Hosts</a>"#);
-    out.push_str(r#"<a class="board-link" href="/tasks">☑ Tasks</a>"#);
+    let _ = write!(
+        out,
+        r#"<a class="board-link" href="/stats">📊 {}</a><a class="board-link" href="/hosts">🖥 {}</a><a class="board-link" href="/tasks">☑ {}</a>"#,
+        t("Metrics", "Метрики"),
+        t("Hosts", "Машины"),
+        t("Tasks", "Задачи")
+    );
     let view = nav_view(nav, current);
     for project in &view.active {
         project_html(&mut out, project, current, true);
@@ -159,7 +168,10 @@ pub fn nav_fragment(nav: &Nav, current: Option<(&str, &str)>) -> String {
 /// ` 3` in a red badge, or nothing.
 fn unread_badge(unread: i64) -> String {
     if unread > 0 {
-        format!(r#" <span class="unread" title="{unread} unread">{unread}</span>"#)
+        format!(
+            r#" <span class="unread" title="{unread} {word}">{unread}</span>"#,
+            word = t("unread", "непрочитанных")
+        )
     } else {
         String::new()
     }
@@ -168,7 +180,8 @@ fn unread_badge(unread: i64) -> String {
 /// The summary of the folded group, with what is unread in it so it is not missed.
 fn quiet_group_summary(projects: usize, unread: i64) -> String {
     format!(
-        "<summary>Quiet projects ({projects}){}</summary>",
+        "<summary>{} ({projects}){}</summary>",
+        t("Quiet projects", "Тихие проекты"),
         unread_badge(unread)
     )
 }
@@ -192,13 +205,17 @@ fn project_html(
     if view.topics.is_empty() {
         let _ = write!(
             out,
-            r#"<li class="none"><a href="/p/{p}/{GENERAL}">No messages yet</a></li>"#
+            r#"<li class="none"><a href="/p/{p}/{GENERAL}">{}</a></li>"#,
+            t("No messages yet", "Сообщений пока нет")
         );
     }
     for topic in &view.topics {
         let is_current = current == Some((project.name.as_str(), topic.name.as_str()));
         let count = match (topic.unread, topic.messages) {
-            (n, _) if n > 0 => format!(r#"<span class="unread" title="{n} unread">{n}</span>"#),
+            (n, _) if n > 0 => format!(
+                r#"<span class="unread" title="{n} {}">{n}</span>"#,
+                t("unread", "непрочитанных")
+            ),
             (_, m) if m > 0 => format!(r#"<span class="count">{m}</span>"#),
             _ => String::new(),
         };
@@ -216,7 +233,10 @@ fn project_html(
     if active {
         let _ = write!(
             out,
-            r#"<details class="new-topic"><summary>+ New topic</summary><form method="post" action="/p/{p}/topics"><input name="name" placeholder="topic name" maxlength="{MAX_TOPIC_CHARS}" required autocomplete="off"><button type="submit">Create</button></form></details>"#,
+            r#"<details class="new-topic"><summary>+ {new}</summary><form method="post" action="/p/{p}/topics"><input name="name" placeholder="{name}" maxlength="{MAX_TOPIC_CHARS}" required autocomplete="off"><button type="submit">{create}</button></form></details>"#,
+            new = t("New topic", "Новая тема"),
+            name = t("topic name", "название темы"),
+            create = t("Create", "Создать"),
         );
     }
     out.push_str("</details>");
@@ -249,14 +269,35 @@ fn ask_state_line(m: &Message, now: i64) -> String {
         )
     };
     let (class, text) = match info.state(now) {
-        AskState::Queued => ("wait", "waiting for delivery".to_string()),
-        AskState::Handed => ("wait", "handed to the session, not yet seen".to_string()),
-        AskState::Delivered(secs) => ("sent", at("delivered at", secs)),
-        AskState::Answered(secs) => ("ok", at("answered at", secs)),
-        AskState::NotDelivered => ("bad", "not delivered, deadline passed".to_string()),
+        AskState::Queued => (
+            "wait",
+            t("waiting for delivery", "ждёт доставки").to_string(),
+        ),
+        AskState::Handed => (
+            "wait",
+            t(
+                "handed to the session, not yet seen",
+                "передано сессии, ещё не прочитано",
+            )
+            .to_string(),
+        ),
+        AskState::Delivered(secs) => ("sent", at(t("delivered at", "доставлено в"), secs)),
+        AskState::Answered(secs) => ("ok", at(t("answered at", "отвечено в"), secs)),
+        AskState::NotDelivered => (
+            "bad",
+            t(
+                "not delivered, deadline passed",
+                "не доставлено, срок прошёл",
+            )
+            .to_string(),
+        ),
         AskState::Expired => (
             "bad",
-            "delivered, deadline passed with no answer".to_string(),
+            t(
+                "delivered, deadline passed with no answer",
+                "доставлено, срок прошёл без ответа",
+            )
+            .to_string(),
         ),
     };
     format!(r#"<div class="ask-state s-{class}">{text}</div>"#)
@@ -286,21 +327,29 @@ fn message_html(
     // the anchor of the message. A message that follows another has no
     // header, so its id sits in the margin.
     let link = format!(
-        r#"<a class="mid" href="/p/{p}/{t}#m{id}" title="Link to this message">#{id}</a>"#,
+        r#"<a class="mid" href="/p/{p}/{t}#m{id}" title="{title}">#{id}</a>"#,
+        title = t("Link to this message", "Ссылка на это сообщение"),
         p = path_escape(&m.project),
         t = path_escape(&m.topic),
         id = m.id,
     );
     let quoted = match (parent, m.answers) {
         (Some(q), _) => format!(
-            r##"<a class="quote" href="#m{id}">↳ re #{id} {who}: {text}</a>"##,
+            r##"<a class="quote" href="#m{id}">↳ {re} #{id} {who}: {text}</a>"##,
+            re = t("re", "ответ на"),
             id = q.id,
             who = escape(q.sender_name.as_deref().unwrap_or(&q.sender)),
             text = escape(&quote(&q.text)),
         ),
-        (None, Some(id)) => format!(r#"<span class="quote">↳ re #{id}</span>"#),
+        (None, Some(id)) => format!(
+            r#"<span class="quote">↳ {} #{id}</span>"#,
+            t("re", "ответ на")
+        ),
         (None, None) => m.reply_to.map_or(String::new(), |root| {
-            format!(r#"<a class="quote" href="/t/{root}">↳ in thread #{root}</a>"#)
+            format!(
+                r#"<a class="quote" href="/t/{root}">↳ {} #{root}</a>"#,
+                t("in thread", "в ветке")
+            )
         }),
     };
     // A message of a session opens a thread; the owner's own words and the service's do not.
@@ -308,8 +357,9 @@ fn message_html(
         String::new()
     } else {
         format!(
-            r#"<a class="thread-link" href="/t/{}">Thread</a>"#,
-            m.reply_to.unwrap_or(m.id)
+            r#"<a class="thread-link" href="/t/{}">{}</a>"#,
+            m.reply_to.unwrap_or(m.id),
+            t("Thread", "Ветка")
         )
     };
     format!(
@@ -364,7 +414,13 @@ pub fn messages_fragment(messages: &[Message], now: i64) -> String {
 /// The feed, with the registered sessions among the senders labelled from the registry.
 pub fn messages_fragment_with(messages: &[Message], senders: &Senders, now: i64) -> String {
     if messages.is_empty() {
-        return r#"<p class="empty">Nothing here yet. Write the first message.</p>"#.to_string();
+        return format!(
+            r#"<p class="empty">{}</p>"#,
+            t(
+                "Nothing here yet. Write the first message.",
+                "Здесь пока пусто. Напиши первое сообщение."
+            )
+        );
     }
     let on_page = |id: i64| messages.iter().find(|m| m.id == id);
     let mut out = String::new();
@@ -402,21 +458,26 @@ pub fn messages_fragment_with(messages: &[Message], senders: &Senders, now: i64)
 /// a signal for `quiet_after_secs` are folded behind "Show inactive".
 pub fn people_fragment(sessions: &[Session], now: i64, quiet_after_secs: i64) -> String {
     if sessions.is_empty() {
-        return r#"<h2>In the project now</h2><p class="empty">Nobody.</p>"#.to_string();
+        return format!(
+            r#"<h2>{}</h2><p class="empty">{}</p>"#,
+            t("In the project now", "Сейчас в проекте"),
+            t("Nobody.", "Никого.")
+        );
     }
     let (shown, folded): (Vec<&Session>, Vec<&Session>) = sessions.iter().partition(|s| {
         session_visibility(s.last_seen, now, quiet_after_secs) == SessionView::Shown
     });
-    let mut out = String::from("<h2>In the project now</h2>");
+    let mut out = format!("<h2>{}</h2>", t("In the project now", "Сейчас в проекте"));
     if shown.is_empty() {
-        out.push_str(r#"<p class="empty">Nobody.</p>"#);
+        let _ = write!(out, r#"<p class="empty">{}</p>"#, t("Nobody.", "Никого."));
     } else {
         people_list(&mut out, &shown, now);
     }
     if !folded.is_empty() {
         let _ = write!(
             out,
-            r#"<details class="inactive" data-fold="inactive"><summary>Show inactive ({})</summary>"#,
+            r#"<details class="inactive" data-fold="inactive"><summary>{} ({})</summary>"#,
+            t("Show inactive", "Показать неактивных"),
             folded.len()
         );
         people_list(&mut out, &folded, now);
@@ -451,15 +512,16 @@ fn people_list(out: &mut String, sessions: &[&Session], now: i64) {
 
 /// A duration for the owner: `45 s`, `2 min 5 s`, `1 h 10 min`.
 fn format_duration(secs: i64) -> String {
+    let (h, min, sec) = (t("h", "ч"), t("min", "мин"), t("s", "с"));
     match secs.max(0) {
-        s @ 0..=59 => format!("{s} s"),
+        s @ 0..=59 => format!("{s} {sec}"),
         s @ 60..=3599 => match s % 60 {
-            0 => format!("{} min", s / 60),
-            r => format!("{} min {r} s", s / 60),
+            0 => format!("{} {min}", s / 60),
+            r => format!("{} {min} {r} {sec}", s / 60),
         },
         s => match s % 3600 / 60 {
-            0 => format!("{} h", s / 3600),
-            m => format!("{} h {m} min", s / 3600),
+            0 => format!("{} {h}", s / 3600),
+            m => format!("{} {h} {m} {min}", s / 3600),
         },
     }
 }
@@ -477,7 +539,14 @@ fn issue_cell(s: &Session, claims: &[Claim]) -> String {
                 Some(url) => format!(r#"<a href="{url}">{text}</a>"#),
                 None => text,
             };
-            format!("{cell}{}", if c.merged { " · merged" } else { "" })
+            format!(
+                "{cell}{}",
+                if c.merged {
+                    t(" · merged", " · влит")
+                } else {
+                    ""
+                }
+            )
         }
         None => "—".to_string(),
     }
@@ -493,7 +562,7 @@ fn shell(
 ) -> String {
     format!(
         r#"<!doctype html>
-<html lang="en">
+<html lang="{lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -504,11 +573,11 @@ fn shell(
 <div class="app">
 <aside id="side" class="side">
 <a class="brand" href="/">chappe-bus</a>
-<a class="board-link" href="/">◎ Now</a>
-<a class="board-link" href="/live">💬 Messages</a>
-<a class="board-link" href="/sessions">👥 Sessions</a>
-<div class="side-title">Projects</div>
-<input type="search" id="nav-filter" placeholder="Filter" aria-label="Filter projects and topics" autocomplete="off" hidden>
+<a class="board-link" href="/">◎ {home}</a>
+<a class="board-link" href="/live">💬 {live}</a>
+<a class="board-link" href="/sessions">👥 {sessions}</a>
+<div class="side-title">{projects}</div>
+<input type="search" id="nav-filter" placeholder="{filter}" aria-label="{filter_label}" autocomplete="off" hidden>
 <div id="nav">{nav}</div>
 </aside>
 <div class="main"{main_attrs}>
@@ -520,6 +589,13 @@ fn shell(
 </body>
 </html>
 "#,
+        lang = t("en", "ru"),
+        home = t("Now", "Сейчас"),
+        live = t("Messages", "Сообщения"),
+        sessions = t("Sessions", "Сессии"),
+        projects = t("Projects", "Проекты"),
+        filter = t("Filter", "Фильтр"),
+        filter_label = t("Filter projects and topics", "Фильтр проектов и тем"),
         title = escape(title),
         nav = nav_fragment(nav, current),
     )
@@ -534,16 +610,20 @@ pub fn topic_page(
     now: i64,
 ) -> String {
     let p = path_escape(project);
-    let t = path_escape(&topic.name);
+    let topic_path = path_escape(&topic.name);
     let main = format!(
-        r##"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><span class="crumb">{project_e}</span><h1># {topic_e}</h1><span class="about">{about}</span></div><button id="people-toggle" class="icon" aria-label="Who is in the project">👥</button></header>
+        r##"<header class="topbar"><button id="menu" class="icon" aria-label="{menu}">☰</button><div class="title"><span class="crumb">{project_e}</span><h1># {topic_e}</h1><span class="about">{about}</span></div><button id="people-toggle" class="icon" aria-label="{who}">👥</button></header>
 <div class="cols">
 <section class="chat">
 <div id="messages" class="feed">{feed}</div>
-<form class="composer" method="post" action="/p/{p}/{t}/post"><textarea name="text" rows="1" maxlength="{MAX_TEXT_CHARS}" placeholder="Message in # {topic_e}" required></textarea><button type="submit">Send</button></form>
+<form class="composer" method="post" action="/p/{p}/{topic_path}/post"><textarea name="text" rows="1" maxlength="{MAX_TEXT_CHARS}" placeholder="{message_in} # {topic_e}" required></textarea><button type="submit">{send}</button></form>
 </section>
 <aside id="people" class="people">{people}</aside>
 </div>"##,
+        menu = t("Menu", "Меню"),
+        who = t("Who is in the project", "Кто в проекте"),
+        message_in = t("Message in", "Сообщение в"),
+        send = t("Send", "Отправить"),
         project_e = escape(project),
         topic_e = escape(&topic.name),
         about = escape(topic.about.as_deref().unwrap_or("")),

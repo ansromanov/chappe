@@ -22,24 +22,33 @@ fn station(f: Frame, step: Step) -> (&'static str, String) {
     }
 }
 
-pub fn live_page(f: Frame, messages: &[Live], kept: usize, now: i64) -> String {
+pub fn live_page(f: Frame, messages: &[Live], last: Option<i64>, max_age: i64, now: i64) -> String {
     let note = format!(
-        "{} {kept}, {}",
-        f.t("last", "последние"),
-        f.t("older ones leave", "старые уходят сами")
+        "{} {}",
+        f.t("what agents wrote in the last", "что писали агенты за"),
+        f.span(max_age)
     );
     let mut body = String::from("<section>");
     body.push_str(&top(f.t("Being written now", "Сейчас пишут"), &note));
     body.push_str(r#"<div class="list" id="stream" aria-live="polite" data-flip>"#);
     if messages.is_empty() {
-        let _ = write!(
-            body,
-            r#"<div class="calm note">{}</div>"#,
-            f.t(
-                "Nothing has been written yet.",
-                "Пока никто ничего не писал."
-            )
-        );
+        let text = match last {
+            Some(at) => format!(
+                "{} {}",
+                f.t(
+                    "Quiet now; the last message was",
+                    "Сейчас тихо, последнее сообщение"
+                ),
+                f.ago(at, now)
+            ),
+            None => f
+                .t(
+                    "Quiet now; nothing was written lately.",
+                    "Сейчас тихо, давно никто не писал.",
+                )
+                .to_string(),
+        };
+        let _ = write!(body, r#"<div class="calm note">{text}</div>"#);
     }
     for m in messages {
         let mut path = String::new();

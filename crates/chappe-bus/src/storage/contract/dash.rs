@@ -111,3 +111,29 @@ fn every_method_has_a_contract_test() {
         );
     }
 }
+
+mod more {
+    use super::*;
+    use crate::registry::NewSession;
+    use crate::store::Agent;
+
+    contract_tests! {
+        dash_forge_events_are_the_accepted_events_of_pull_requests => |s| {
+            for (event, outcome) in [("pull", "accepted"), ("merged", "accepted"), ("other", "ignored"), ("comment", "accepted"), ("run", "error")] {
+                s.atomic(|tx| tx.log_webhook("gitea", "acme/demo", event, outcome, T0 + 5)).unwrap();
+            }
+            assert_eq!(s.dash().dash_forge_events(T0).unwrap(), [("acme/demo".to_string(), T0 + 5), ("acme/demo".to_string(), T0 + 5)]);
+            assert!(s.dash().dash_forge_events(T0 + 5).unwrap().is_empty());
+        }
+        dash_names_are_of_every_session_ever => |s| {
+            let agent = Agent { machine: "host-a".into(), tool: "claude".into() };
+            let new = NewSession { project: "demo".into(), name: Some("Builder".into()), ..NewSession::default() };
+            s.messages().ensure_project("demo").unwrap();
+            s.atomic(|tx| {
+                tx.insert_session("dev-1", &agent, &new, false, T0)?;
+                tx.end_session("dev-1", T0 + 1)
+            }).unwrap();
+            assert_eq!(s.dash().dash_names().unwrap(), [("dev-1".to_string(), Some("Builder".to_string()), "demo".to_string())]);
+        }
+    }
+}

@@ -131,7 +131,12 @@ async fn messages_are_a_live_view_of_the_last_ones_with_their_way() {
     seeded(&app).await;
     let (status, _, page) = call(&app, get_req("/live")).await;
     assert_eq!(status, StatusCode::OK);
-    for part in ["check the sound", "Builder → Synth", "queued", "last 5"] {
+    for part in [
+        "check the sound",
+        "Builder → Synth",
+        "queued",
+        "in the last 10 min",
+    ] {
         assert!(page.contains(part), "{part}: {page}");
     }
 }
@@ -247,7 +252,10 @@ async fn owner_actions_need_the_own_origin_and_do_their_job() {
         StatusCode::SEE_OTHER
     );
     let (_, _, nav) = call(&app, get_req("/nav")).await;
-    assert!(!nav.contains("unread"), "{nav}");
+    assert!(!nav.contains(r#"title="1 unread""#), "{nav}");
+    // The question still waits: one rule for the counter and for the list.
+    let (_, _, page) = call(&app, get_req("/")).await;
+    assert!(page.contains("which database?"), "{page}");
 }
 
 #[tokio::test]
@@ -279,4 +287,137 @@ async fn the_statistics_agents_read_leave_test_projects_out() {
     assert!(report.projects.is_empty(), "{:?}", report.projects);
     assert!(report.messages.messages.iter().all(|m| m.project != "demo"));
     assert_eq!((report.messages.asks, report.messages.answered), (0, 0));
+}
+
+#[tokio::test]
+async fn the_counter_and_the_list_of_what_waits_follow_one_rule() {
+    let (app, state) = app();
+    let (_, _, page) = call(&app, get_req("/")).await;
+    assert!(page.contains("nothing waits for you"), "{page}");
+    assert!(!page.contains(r#"pill bad">"#), "{page}");
+    seeded(&app).await;
+    assert_eq!(state.store.waiting_count(now()).unwrap(), 1);
+    let (_, _, page) = call(&app, get_req("/")).await;
+    assert!(
+        page.contains(r#" <span class="pill bad">1</span>"#),
+        "{page}"
+    );
+    let (_, _, nav) = call(&app, get_req("/nav")).await;
+    assert!(nav.contains(r#"title="1 new""#), "{nav}");
+}
+
+#[tokio::test]
+async fn the_old_board_address_leads_to_the_sessions() {
+    let (app, _) = app();
+    let (status, headers, _) = call(&app, get_req("/board")).await;
+    assert_eq!(status, StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(headers[header::LOCATION], "/sessions");
+}
+
+#[tokio::test]
+async fn quiet_projects_fold_into_one_line() {
+    let (app, state) = app();
+    let many: Vec<String> = (0..5).map(|n| format!("p{n}")).collect();
+    state.store.ensure_projects(&many).unwrap();
+    let (_, _, page) = call(&app, get_req("/")).await;
+    assert!(
+        page.contains("6 more quiet") && !page.contains(r#"class="prj""#),
+        "{page}"
+    );
+}
+
+#[tokio::test]
+async fn a_quiet_live_view_says_when_someone_last_wrote() {
+    let (app, state) = app();
+    seeded(&app).await;
+    state
+        .store
+        .conn()
+        .execute("UPDATE messages SET created_at = created_at - 7200", [])
+        .unwrap();
+    let (_, _, page) = call(&app, get_req("/live")).await;
+    assert!(
+        page.contains("Quiet now; the last message was 2 h ago"),
+        "{page}"
+    );
+}
+
+#[tokio::test]
+async fn the_older_pages_are_in_russian_for_a_russian_browser() {
+    let (app, _) = app();
+    let (a, _, ask) = seeded(&app).await;
+    post_json(
+        &app,
+        TOKEN,
+        "/v1/leases",
+        format!(r#"{{"handle":"{a}","resource":"host:host-a","mode":"exclusive","for":"1h"}}"#),
+    )
+    .await;
+    let pages = [
+        (
+            "/p/demo/general".to_string(),
+            vec![
+                "Сообщение в",
+                "Отправить",
+                "Сейчас в проекте",
+                "Фильтр",
+                "Вопрос",
+            ],
+        ),
+        (format!("/t/{ask}"), vec!["Ветка", "Закрыть", "Ответить"]),
+        (
+            format!("/s/{a}"),
+            vec!["Машина", "Ветка", "Последний сигнал", "Отправить"],
+        ),
+        ("/hosts".to_string(), vec!["Машины", "служб"]),
+        ("/tasks".to_string(), vec!["Задачи"]),
+        (
+            "/notifications".to_string(),
+            vec!["Уведомления", "Только то, что ждёт тебя"],
+        ),
+    ];
+    for (uri, words) in pages {
+        let mut req = get_req(&uri);
+        req.headers_mut()
+            .insert(header::ACCEPT_LANGUAGE, "ru".parse().unwrap());
+        let (status, _, page) = call(&app, req).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert!(page.contains(r#"<html lang="ru""#), "{uri}");
+        for w in words {
+            assert!(page.contains(w), "{uri}: {w}: {page}");
+        }
+        for english in [
+            ">Send<",
+            ">Close<",
+            ">Reply<",
+            ">Hosts<",
+            ">Machine<",
+            "Who works",
+            "just now",
+            "In the project now",
+        ] {
+            assert!(!page.contains(english), "{uri}: {english}: {page}");
+        }
+    }
+    // And they stay English for everyone else.
+    let (_, _, page) = call(&app, get_req("/p/demo/general")).await;
+    assert!(page.contains(">Send<") && page.contains(r#"<html lang="en""#));
+}
+
+#[tokio::test]
+async fn a_delivery_that_named_no_repository_is_not_a_webhook_of_one() {
+    let (app, state) = app();
+    for _ in 0..30 {
+        state
+            .store
+            .log_webhook("gitea", "?", "other", "ignored", now())
+            .unwrap();
+    }
+    for uri in ["/hosts", "/stats"] {
+        let (_, _, page) = call(&app, get_req(uri)).await;
+        assert!(
+            !page.contains("<b>?</b>") && !page.contains("<td>?</td>"),
+            "{uri}: {page}"
+        );
+    }
 }
