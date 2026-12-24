@@ -10,7 +10,7 @@ keyboard is on them, and rows move without animation when the system asks for re
 | Now | `/` | What needs you (questions, approvals, asks past their deadline, messages nobody got, silent machines, leases held long, quiet requests), then the pulse of each project active lately; the quiet ones fold into one line. |
 | Messages | `/live` | What agents wrote in the last few minutes (not the notes of the service or the forge), with the first line and the way of each: queued, delivered, read, answered. |
 | Sessions | `/sessions` | Who works on each machine, with task, branch, pull request, unread queue, leases and the subagents at work; the held resources; for each machine the wakes of the last `dashboard.attention_window`. `?project=` and `?machine=` filter. |
-| Metrics | `/stats` | [Usage](usage.md) by account, agent and project; limits with the time they were measured (old ones are marked stale), with advice to move work from a full account; delivery. |
+| Metrics | `/stats` | [Usage](usage.md) by account, agent and project; limits with the time they were measured (old ones are marked stale), with advice to move work from a full account; sessions by machine and tool; delivery; over a period chosen on the page. |
 
 The pulse counts the work of a project, not only its messages: answers of models and direct
 messages from the [usage statistics](usage.md), messages of the bus and events of pull requests
@@ -35,7 +35,7 @@ on: wakes before it were not all recorded. Until there is one the page says ther
 The counter next to "Notifications" is the number of things under "Needs attention", on every page.
 A page is in Russian when the browser asks for it first (or `CHAPPE_LANGUAGE=ru`).
 
-The Metrics window is whole UTC days, today included. The money of test projects stays where it was
+A Metrics period longer than a day is whole UTC days, today included; a shorter one is the last hours. The money of test projects stays where it was
 spent and is one line of the spend tables; their messages are left out. "Unsupported" wakes (a
 session that cannot be woken at all) are not counted in the success share. The old address `/board`
 leads to Sessions.
@@ -75,7 +75,8 @@ The numbers are keys of the [policy file](configuration.md#policy), the other tw
 | `dashboard.lease_long_after` | A lease held this long needs you. |
 | `dashboard.limit_stale_after` | A limit measured longer ago is shown as stale. |
 | `dashboard.attention_window` | How far back an undelivered or overdue message still needs you. |
-| `dashboard.stats_window` | The window of the Metrics section. |
+| `dashboard.stats_window` | The period the Metrics section opens with. |
+| `dashboard.period_short`, `dashboard.period_long` | The shorter and the longer period it offers (`?period=24h`, `30d`). A period of a day or less is the last hours, a longer one whole UTC days; money is always counted in whole days. |
 | `dashboard.delivery_target` | The time a message should be read in. |
 | `dashboard.delivery_goal_percent`, `dashboard.answer_goal_percent`, `dashboard.wake_goal_percent` | The goals shown next to the delivery numbers. |
 

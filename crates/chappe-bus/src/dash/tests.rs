@@ -206,6 +206,92 @@ async fn metrics_show_accounts_agents_limits_and_delivery() {
     }
 }
 
+/// Usage of one session on two machines and tools: an hour, three and twenty days ago.
+fn usage_of(state: &Shared) {
+    state.store.set_usage(true, None);
+    let t = now();
+    for (machine, tool, session, age) in [
+        ("host-a", "claude", "s-new", 3600),
+        ("host-a", "claude", "s-week", 3 * 86_400),
+        ("mac", "codex", "s-old", 20 * 86_400),
+    ] {
+        let report = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "accounts": [],
+            "rows": [{"account": "0123456789abcdef", "tool": tool, "project": "demo",
+                      "session": session, "subagent": "", "model": "m", "at": t - age,
+                      "input": 1000, "cache_read": 0, "cache_write": 0, "output": 1,
+                      "calls": 1, "direct": 0}],
+            "limits": [],
+            "unknown": []
+        }))
+        .unwrap();
+        state
+            .store
+            .ingest_usage(machine, &report, t)
+            .unwrap()
+            .unwrap();
+    }
+}
+
+fn sessions_row(machine: &str, tool: &str, n: i64) -> String {
+    format!(r#"<tr><td><b>{machine}</b></td><td>{tool}</td><td class="n">{n}</td>"#)
+}
+
+#[tokio::test]
+async fn metrics_have_a_period_selector_and_count_sessions_by_machine_and_tool() {
+    let (app, state) = app();
+    usage_of(&state);
+    let get = async |uri: &str| call(&app, get_req(uri)).await.2;
+
+    let week = get("/stats").await;
+    for part in [
+        r#"href="/stats?period=24h""#,
+        r#"href="/stats?period=30d""#,
+        r#"href="/stats?period=7d" aria-current="true""#,
+        "Sessions by machine and tool",
+        &sessions_row("host-a", "claude", 2),
+    ] {
+        assert!(week.contains(part), "{part}: {week}");
+    }
+    assert!(!week.contains("<b>mac</b>"), "{week}");
+
+    let day = get("/stats?period=24h").await;
+    assert!(day.contains(&sessions_row("host-a", "claude", 1)), "{day}");
+    assert!(day.contains("over 24 h"), "{day}");
+
+    let month = get("/stats?period=30d").await;
+    for part in [
+        sessions_row("host-a", "claude", 2),
+        sessions_row("mac", "codex", 1),
+        "messages are kept for 14 d".to_string(),
+    ] {
+        assert!(month.contains(&part), "{part}: {month}");
+    }
+    assert!(!week.contains("messages are kept for"), "{week}");
+    assert!(month.contains(r#"href="/stats?period=7d""#), "{month}");
+    assert!(
+        get("/stats?period=nonsense")
+            .await
+            .contains(r#"period=7d" aria-current"#)
+    );
+}
+
+#[tokio::test]
+async fn the_periods_of_the_metrics_come_from_the_policy() {
+    use crate::policy::{self, Policy};
+    let (app, state) = app();
+    state.store.set_policy(Policy::with_env(&[
+        (policy::DASH_PERIOD_SHORT, 12 * 3600, "test"),
+        (policy::DASH_PERIOD_LONG, 14 * 86_400, "test"),
+    ]));
+    let page = call(&app, get_req("/stats")).await.2;
+    for part in ["period=12h", "period=14d"] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+    assert!(!page.contains("period=30d"), "{page}");
+}
+
 #[tokio::test]
 async fn owner_actions_need_the_own_origin_and_do_their_job() {
     let (app, state) = app();

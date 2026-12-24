@@ -112,13 +112,22 @@ async fn sessions_view(
     })
 }
 
-async fn metrics_view(State(state): State<Shared>, headers: HeaderMap) -> Response {
+async fn metrics_view(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     page(|| {
         let f = frame(&state, &headers)?;
         let at = now();
-        let facts = state.store.dash_facts(at)?;
-        let th = state.store.thresholds();
-        let usage = state.store.dash_usage(at)?;
+        let mut th = state.store.thresholds();
+        // `?period=` picks one of the offered periods; anything else is the configured one.
+        let asked = q.get("period");
+        if let Some((_, secs)) = th.periods().into_iter().find(|p| Some(&p.0) == asked) {
+            th.stats_window = secs;
+        }
+        let facts = state.store.dash_facts_with(at, &th)?;
+        let usage = state.store.dash_usage(at, &th)?;
         let (period, mut webhooks, _) = state.store.activity_since(th.window_start(at) - 1, at)?;
         // A delivery refused before its body was read names no repository.
         webhooks.retain(|w| w.repo != "?");

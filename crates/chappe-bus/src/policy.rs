@@ -120,6 +120,8 @@ pub const DASH_ACTIVE_WITHIN: &str = "dashboard.active_within";
 pub const DASH_LIVE_MAX_AGE: &str = "dashboard.live_max_age";
 pub const DASH_TABLE_ROWS: &str = "dashboard.table_rows";
 pub const DASH_SUBAGENT_LIVE: &str = "dashboard.subagent_live_after";
+pub const DASH_PERIOD_SHORT: &str = "dashboard.period_short";
+pub const DASH_PERIOD_LONG: &str = "dashboard.period_long";
 /// Every setting there is.
 pub const SETTINGS: &[Setting] = &[
     count(MAX_PER_HOUR, 60, 1, 10_000),
@@ -180,6 +182,8 @@ pub const SETTINGS: &[Setting] = &[
     secs(DASH_LIVE_MAX_AGE, 600, 60, false),
     global_count(DASH_TABLE_ROWS, 10, 1, 1000),
     secs(DASH_SUBAGENT_LIVE, 600, 60, false),
+    secs(DASH_PERIOD_SHORT, 86400, 3600, false),
+    secs(DASH_PERIOD_LONG, 2592000, 86400, false),
 ];
 
 fn setting(name: &str) -> Option<&'static Setting> {
