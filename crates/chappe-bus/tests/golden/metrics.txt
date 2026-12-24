@@ -72,8 +72,8 @@ chappe_sessions{state="idle",tool="codex"} 1
 chappe_database_size_bytes <size>
 # HELP chappe_database_schema_version The schema version of the database.
 # TYPE chappe_database_schema_version gauge
-chappe_database_schema_version 38
-# HELP chappe_usage_messages_total Messages of the sessions, by tool, machine, project and way (direct or chappe).
+chappe_database_schema_version 39
+# HELP chappe_usage_messages_total Messages of the sessions, by tool, machine, project and way (direct, subagent or chappe).
 # TYPE chappe_usage_messages_total counter
 chappe_usage_messages_total{tool="claude",machine="host-a",project="demo",way="chappe"} 4
 chappe_usage_messages_total{tool="codex",machine="mac",project="demo",way="chappe"} 1

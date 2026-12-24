@@ -276,7 +276,17 @@ async fn the_assets_of_the_pages_are_served() {
 #[tokio::test]
 async fn the_statistics_agents_read_leave_test_projects_out() {
     let (app, state) = app_with("dem*", Language::En);
-    seeded(&app).await;
+    let (a, _, _) = seeded(&app).await;
+    // Enough unanswered asks for the review to speak of them.
+    for what in ["check the mix", "check the tuning"] {
+        post_json(
+            &app,
+            TOKEN,
+            "/v1/messages",
+            format!(r#"{{"handle":"{a}","kind":"ask","to":"@audio","what":"{what}","why":"it changed","expect":"yes or no","by":"30m"}}"#),
+        )
+        .await;
+    }
     let at = now() + 1;
     let query = crate::usage::report::Query {
         since: at - 3600,
@@ -287,6 +297,13 @@ async fn the_statistics_agents_read_leave_test_projects_out() {
     assert!(report.projects.is_empty(), "{:?}", report.projects);
     assert!(report.messages.messages.iter().all(|m| m.project != "demo"));
     assert_eq!((report.messages.asks, report.messages.answered), (0, 0));
+    // The review says nothing about them either.
+    let review = state.store.review_report(at - 3600, at + 86_400).unwrap();
+    assert!(
+        review.findings.iter().all(|f| !f.subject.contains("demo")),
+        "{:?}",
+        review.findings
+    );
 }
 
 #[tokio::test]

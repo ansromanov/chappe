@@ -86,12 +86,12 @@ pub const SERIES: &[Series] = &[
     // Read from the database at scrape time (see `metrics/db.rs`).
     counter(
         "chappe_usage_tokens_total",
-        "Tokens the sessions used, by tool, machine, project, model and class (input, cache_read, cache_write, output).",
+        "Tokens the sessions used, by tool, machine, project, model and class (input, cache_read, cache_write, cache_write_1h, output).",
         &["tool", "machine", "project", "model", "class"],
     ),
     counter(
         "chappe_usage_messages_total",
-        "Messages of the sessions, by tool, machine, project and way (direct or chappe).",
+        "Messages of the sessions, by tool, machine, project and way (direct, subagent or chappe).",
         &["tool", "machine", "project", "way"],
     ),
     gauge(

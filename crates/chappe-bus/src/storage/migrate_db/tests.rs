@@ -249,7 +249,7 @@ fn fill_the_rest(c: &Connection) {
          INSERT INTO watches VALUES ('acme/app', 7, 'dev-2', 1800000000);
          INSERT INTO told_once VALUES ('k', 1800000000);
         INSERT INTO usage_counts VALUES ('m', 'claude', 's', '', 'x', 1800000000, 'a', 'demo', '',
-                                          1, 2, 3, 4, 5, 6);
+                                          1, 2, 3, 4, 5, 6, 2, 1);
          INSERT OR IGNORE INTO usage_bus VALUES ('m', 'claude', 's', 'demo', 'h', 1800000000, 1);
          INSERT INTO usage_limits VALUES ('a', 'codex', 'seven_day', 1800000000, 1, 2, 3);
          INSERT INTO usage_accounts VALUES ('a', 'claude', 'max', 1800000000);

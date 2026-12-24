@@ -353,3 +353,159 @@ fn an_answer_without_a_model_is_counted_as_unknown() {
     c.collect(T);
     assert_eq!(rows(&c)[0]["model"], "unknown");
 }
+
+fn line(id: &str, session: &str, cwd: &Path, content: Value) -> Value {
+    let mut v = answer(id, cwd, 1, content);
+    v["sessionId"] = json!(session);
+    v
+}
+
+fn repository(dir: &Dir, name: &str) -> PathBuf {
+    dir.text(
+        &format!("work/{name}/.git/config"),
+        &format!("[remote \"origin\"]\n\turl = https://host.test/owner/{name}.git\n"),
+    );
+    dir.0.join("work").join(name)
+}
+
+#[test]
+fn cache_written_for_an_hour_is_counted_apart() {
+    let dir = Dir::new("ttl");
+    let repo = repository(&dir, "demo");
+    let mut v = answer("m1", &repo, 1, json!([]));
+    v["message"]["usage"]["cache_creation_input_tokens"] = json!(30);
+    v["message"]["usage"]["cache_creation"] =
+        json!({"ephemeral_1h_input_tokens": 25, "ephemeral_5m_input_tokens": 5});
+    dir.write("claude/projects/p/s-1.jsonl", &[v]);
+    let mut c = Collector::open(dir.places());
+    c.collect(T + 3600);
+    let got = rows(&c);
+    assert_eq!(
+        (
+            got[0]["cache_write"].as_i64(),
+            got[0]["cache_write_1h"].as_i64()
+        ),
+        (Some(30), Some(25))
+    );
+}
+
+#[test]
+fn messages_to_own_subagents_are_counted_apart() {
+    let dir = Dir::new("kinds");
+    let repo = repository(&dir, "demo");
+    let send = |id: &str, to: &str, kind: Option<&str>| {
+        let mut input = json!({"to": to, "message": SECRET});
+        if let Some(kind) = kind {
+            input["recipient_kind"] = json!(kind);
+        }
+        json!({"type": "tool_use", "id": id, "name": "SendMessage", "input": input})
+    };
+    let content = json!([
+        send("t1", "another session", Some("name")),
+        send("t2", "another session", Some("session")),
+        send("t3", "a0123456789abcdef", Some("agent")),
+        // Logs of an older version have no kind.
+        send("t4", "a0123456789abcdef", None),
+        send("t5", "main", None),
+        send("t6", "another session", None),
+    ]);
+    dir.write(
+        "claude/projects/p/s-1.jsonl",
+        &[answer("m1", &repo, 1, content)],
+    );
+    let mut c = Collector::open(dir.places());
+    c.collect(T + 3600);
+    let got = rows(&c);
+    assert_eq!(
+        (got[0]["direct"].as_i64(), got[0]["direct_sub"].as_i64()),
+        (Some(6), Some(3))
+    );
+}
+
+#[test]
+fn a_subagent_counts_for_the_repository_it_works_in() {
+    let dir = Dir::new("worktree");
+    let (parent, other, third) = (
+        repository(&dir, "parent"),
+        repository(&dir, "other"),
+        repository(&dir, "third"),
+    );
+    let cd = json!([{"type": "tool_use", "id": "b1", "name": "Bash",
+                     "input": {"command": format!("cd {} && ls", other.display())}}]);
+    let edit = json!([{"type": "tool_use", "id": "e1", "name": "Edit",
+                       "input": {"file_path": third.join("src/lib.rs")}}]);
+    dir.write(
+        "claude/projects/p/s-1/subagents/agent-a.jsonl",
+        &[
+            line("m1", "s-1", &parent, cd),
+            line("m2", "s-1", &parent, json!([])),
+            // A file in no repository says nothing about where the work is.
+            line(
+                "m3",
+                "s-1",
+                &parent,
+                json!([{"type": "tool_use", "id": "w1", "name": "Write",
+                 "input": {"file_path": dir.0.join("scratch/notes")}}]),
+            ),
+        ],
+    );
+    dir.write(
+        "claude/projects/p/s-2/subagents/agent-b.jsonl",
+        &[
+            line("m4", "s-2", &parent, edit),
+            line("m5", "s-2", &parent, json!([])),
+            line("m8", "s-2", &parent, json!([])),
+        ],
+    );
+    // A session of its own stays where it is, whatever it looks into.
+    dir.write(
+        "claude/projects/p/s-3.jsonl",
+        &[
+            line(
+                "m6",
+                "s-3",
+                &parent,
+                json!([{"type": "tool_use", "id": "b2", "name": "Bash",
+                 "input": {"command": format!("cd '{}'; ls", other.display())}}]),
+            ),
+            line("m7", "s-3", &parent, json!([])),
+        ],
+    );
+    let mut c = Collector::open(dir.places());
+    c.collect(T + 3600);
+    let mut got: Vec<(String, String, i64)> = rows(&c)
+        .iter()
+        .map(|r| {
+            let text = |k: &str| r[k].as_str().unwrap().to_string();
+            (
+                text("session"),
+                text("project"),
+                r["calls"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    got.sort();
+    // m1 to m3 share an hour, session and type: the larger repository names them.
+    assert_eq!(
+        got,
+        vec![
+            ("s-1".into(), "other".into(), 3),
+            ("s-2".into(), "third".into(), 3),
+            ("s-3".into(), "parent".into(), 2),
+        ]
+    );
+}
+
+#[test]
+fn the_repository_file_names_the_project() {
+    let dir = Dir::new("named");
+    let repo = repository(&dir, "demo-checkout");
+    dir.text("work/demo-checkout/.chappe.yaml", "project: demo\n");
+    dir.write(
+        "claude/projects/p/s-1.jsonl",
+        &[answer("m1", &repo, 1, json!([]))],
+    );
+    let mut c = Collector::open(dir.places());
+    c.collect(T + 3600);
+    assert_eq!(rows(&c)[0]["project"], "demo");
+}

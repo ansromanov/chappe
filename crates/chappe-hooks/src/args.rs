@@ -58,7 +58,8 @@ with quotes: give `-` to read --what, --why, --expect or --result from standard 
       You are about to change a shared resource (goes to project `all`, to everyone).
   ask --to @ROLE|HANDLE|project:NAME --what TEXT --why TEXT --expect TEXT --by 30m [--link URL] [--wait] [--queue] [--send]
       You are blocked on something only that area can answer. Without --send it
-      only shows who would get it, to look first; the answer may be there already.
+      only shows who would get it (first line NOT SENT, exit code 1), to look first; the answer
+      may be there already.
       An idle receiver is woken (at most twice an hour); --wait lets its answer
       wake you in turn. A handle that is closed (and holds no branch) is refused at once:
       --queue keeps the ask for when it, or the next session on its branch, comes back.

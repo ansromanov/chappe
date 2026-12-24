@@ -226,13 +226,13 @@ impl Store {
     }
 
     pub fn review_report(&self, since: i64, now: i64) -> Result<ReviewReport> {
-        let data = self.usage_data(since, now)?;
-        let (asks, refusals, failed_wakes, formats) = self.atomic(|tx| {
+        let mut data = self.usage_data(since, now)?;
+        let (mut asks, mut refusals, failed_wakes, formats) = self.atomic(|tx| {
             Ok((
                 tx.ask_outcomes(since, now)?,
                 tx.refusals_since(since)?,
                 tx.failed_wakes_since(since)?,
-                tx.formats_since(now - FORMAT_SECS)?,
+                tx.formats_since(since.max(now - FORMAT_SECS))?,
             ))
         })?;
         let mut hosts = Vec::new();
@@ -247,6 +247,13 @@ impl Store {
                 }
             }
         }
+        // Test projects are no noise of the review.
+        let tests = self.test_projects();
+        data.usage.retain(|r| !tests.is_test(&r.project));
+        asks.retain(|a| !tests.is_test(&a.project));
+        refusals.retain(|r| !tests.is_test(&r.0));
+        let mut waits = self.atomic(|tx| tx.lease_waits())?;
+        waits.retain(|w| w.scope.is_empty() || !tests.is_test(&w.scope));
         let facts = Facts {
             data,
             prices: self.usage_prices(),
@@ -257,7 +264,7 @@ impl Store {
             failed_wakes,
             hosts,
             formats,
-            waits: self.atomic(|tx| tx.lease_waits())?,
+            waits,
         };
         Ok(ReviewReport {
             version: VERSION,
@@ -277,7 +284,8 @@ impl Store {
             let classes = [
                 ("input", r.input),
                 ("cache_read", r.cache_read),
-                ("cache_write", r.cache_write),
+                ("cache_write", r.cache_write - r.cache_write_1h),
+                ("cache_write_1h", r.cache_write_1h),
                 ("output", r.output),
             ];
             for (class, n) in classes {
@@ -285,10 +293,15 @@ impl Store {
                 *tokens.entry(labels.map(String::from).to_vec()).or_insert(0) += n;
             }
             if r.tool == "claude" {
-                let labels = [&r.tool, &r.machine, &r.project, "direct"];
-                *messages
-                    .entry(labels.map(String::from).to_vec())
-                    .or_insert(0) += r.direct;
+                for (way, n) in [
+                    ("direct", r.direct - r.direct_sub),
+                    ("subagent", r.direct_sub),
+                ] {
+                    let labels = [&r.tool, &r.machine, &r.project, way];
+                    *messages
+                        .entry(labels.map(String::from).to_vec())
+                        .or_insert(0) += n;
+                }
             }
         }
         for b in &data.bus {

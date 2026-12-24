@@ -128,7 +128,9 @@ fn put(st: &mut State, r: &UsageRow) {
         .max_by_key(|s| s.last_seen);
     if let Some(s) = registered {
         new.handle = s.handle.clone();
-        new.project = s.project.clone();
+        if new.subagent.is_empty() || new.project.is_empty() {
+            new.project = s.project.clone();
+        }
     }
     let Some(old) = st.usage.counts.get_mut(&key(&new)) else {
         st.usage.counts.insert(key(&new), new);
@@ -149,6 +151,8 @@ fn put(st: &mut State, r: &UsageRow) {
     old.output = old.output.max(new.output);
     old.calls = old.calls.max(new.calls);
     old.direct = old.direct.max(new.direct);
+    old.cache_write_1h = old.cache_write_1h.max(new.cache_write_1h);
+    old.direct_sub = old.direct_sub.max(new.direct_sub);
 }
 
 fn roll_up(u: &mut Usage, before: i64) {
@@ -165,6 +169,8 @@ fn roll_up(u: &mut Usage, before: i64) {
                 d.output += r.output;
                 d.calls += r.calls;
                 d.direct += r.direct;
+                d.cache_write_1h += r.cache_write_1h;
+                d.direct_sub += r.direct_sub;
             }
             None => {
                 u.counts.insert(key(&r), r);

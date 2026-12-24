@@ -1200,6 +1200,24 @@ fn agents_talk_without_a_limit_per_pair_when_the_owner_is_silent() {
 }
 
 #[test]
+fn the_same_result_answering_another_ask_is_not_a_duplicate() {
+    let w = world();
+    let first =
+        w.s.send(&gm(), ask(&w.browser, &w.audio, "one"), T0 + 1)
+            .unwrap();
+    let second =
+        w.s.send(&gm(), ask(&w.browser, &w.audio, "two"), T0 + 2)
+            .unwrap();
+    w.s.send(&mac(), answer(&w.audio, first.id.unwrap(), "ok"), T0 + 3)
+        .unwrap();
+    w.s.send(&mac(), answer(&w.audio, second.id.unwrap(), "ok"), T0 + 4)
+        .unwrap();
+    // A second answer to the same ask is the duplicate, whatever it says.
+    let why = unavailable_text(w.s.send(&mac(), answer(&w.audio, first.id.unwrap(), "no"), T0 + 5));
+    assert!(why.contains("already answered"), "{why}");
+}
+
+#[test]
 fn the_same_text_to_the_same_receiver_within_half_an_hour_is_dropped() {
     let w = world();
     w.s.send(

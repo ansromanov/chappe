@@ -711,7 +711,15 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
                 Some(kind) if KINDS.contains(&kind) => match serde_json::from_str::<SentRow>(&body)
                 {
                     Ok(row) => {
+                        if !row.dry_run && kind == "ask" && args.iter().any(|a| a == "--wait") {
+                            let _ =
+                                writeln!(out, "sent, not waiting here: the answer will wake you");
+                        }
                         let _ = write!(out, "{}", sent_report(&row, kind));
+                        // Looking is not sending: a script must not take it for done.
+                        if row.dry_run {
+                            return 1;
+                        }
                     }
                     Err(_) => return unexpected(err),
                 },

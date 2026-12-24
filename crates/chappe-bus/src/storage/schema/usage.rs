@@ -70,3 +70,15 @@ pub(super) const COUNTERS: Migration = Migration {
     CREATE TABLE usage_salt (one BIGINT PRIMARY KEY, salt TEXT NOT NULL);
 ",
 };
+
+/// Cache writes kept for an hour and messages inside a session are parts of two counters.
+pub(super) const PARTS: Migration = Migration {
+    sqlite: "
+    ALTER TABLE usage_counts ADD COLUMN cache_write_1h INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE usage_counts ADD COLUMN direct_sub INTEGER NOT NULL DEFAULT 0;
+",
+    postgres: "
+    ALTER TABLE usage_counts ADD COLUMN cache_write_1h BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE usage_counts ADD COLUMN direct_sub BIGINT NOT NULL DEFAULT 0;
+",
+};

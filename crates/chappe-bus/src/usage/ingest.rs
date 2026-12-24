@@ -54,6 +54,11 @@ pub struct Row {
     pub output: i64,
     pub calls: i64,
     pub direct: i64,
+    /// Absent in reports of an older daemon.
+    #[serde(default)]
+    pub cache_write_1h: i64,
+    #[serde(default)]
+    pub direct_sub: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -144,6 +149,8 @@ pub fn check(machine: &str, report: &Report, now: i64) -> Result<Stored, String>
             output: count("output", r.output)?,
             calls: count("calls", r.calls)?,
             direct: count("direct", r.direct)?,
+            cache_write_1h: count("cache_write_1h", r.cache_write_1h)?.min(r.cache_write),
+            direct_sub: count("direct_sub", r.direct_sub)?.min(r.direct),
         };
         if row.at >= hourly_from(now) && row.at <= now + DAY {
             out.rows.push(row);

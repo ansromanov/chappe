@@ -428,6 +428,25 @@ fn unnamed_manual_registrations_stay_distinct() {
 const ASK: &str = r#"--what "check the sound in the browser" --why "updated the driver" --expect "works or not" --by 30m"#;
 
 #[test]
+fn an_ask_that_waits_says_first_that_it_does_not_wait_here() {
+    let bus = Bus::start();
+    let (devbox, mac) = (bus.env(Some(DEVBOX)), bus.env(Some(MAC)));
+    let browser = register(&devbox, "browser", "demo");
+    register(&mac, "audio", "demo");
+    let sent = chappe(
+        &devbox,
+        &format!("ask --to @audio {ASK} --send --wait --handle {browser}"),
+    );
+    assert_eq!(sent.code, 0, "{}", sent.err);
+    assert!(
+        sent.out
+            .starts_with("sent, not waiting here: the answer will wake you\nsent #1 to "),
+        "{}",
+        sent.out
+    );
+}
+
+#[test]
 fn both_scenarios_of_the_owner_between_two_machines() {
     let bus = Bus::start();
     let (devbox, mac) = (bus.env(Some(DEVBOX)), bus.env(Some(MAC)));
@@ -440,9 +459,14 @@ fn both_scenarios_of_the_owner_between_two_machines() {
         &devbox,
         &format!("ask --to @audio {ASK} --handle {browser}"),
     );
-    assert_eq!(look.code, 0, "{}", look.err);
+    assert_eq!(look.code, 1, "{}", look.err);
     assert!(
-        look.out.contains("Not sent yet")
+        look.out.starts_with("NOT SENT"),
+        "the first line says so: {}",
+        look.out
+    );
+    assert!(
+        look.out.contains("Who would get it")
             && look.out.contains(&audio)
             && look.out.contains("codex@mac"),
         "{}",
@@ -461,7 +485,7 @@ fn both_scenarios_of_the_owner_between_two_machines() {
     assert_eq!(
         sent.out,
         format!(
-            "sent #1 to {audio} in demo/general\nThe session is working: this waits for the end of its turn.\n"
+            "sent #1 to {audio} in demo/general\nThe session is working: it gets this at its next checkpoint, which may be inside its current turn.\n"
         )
     );
 
