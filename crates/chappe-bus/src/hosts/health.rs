@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
+use crate::i18n::{ru, t};
+
 use super::actions::{
     Action, DAEMON, HarnessState, check_action, check_hint, check_problem, harness_state,
 };
@@ -134,10 +136,10 @@ pub struct SessionRow {
 /// `45 s`, `12 min`, `5 h`, `3 d`.
 pub fn duration(secs: i64) -> String {
     match secs.max(0) {
-        s @ 0..=119 => format!("{s} s"),
-        s @ 120..=7199 => format!("{} min", s / 60),
-        s @ 7200..=172_799 => format!("{} h", s / 3600),
-        s => format!("{} d", s / 86_400),
+        s @ 0..=119 => format!("{s} {}", t("s", "с")),
+        s @ 120..=7199 => format!("{} {}", s / 60, t("min", "мин")),
+        s @ 7200..=172_799 => format!("{} {}", s / 3600, t("h", "ч")),
+        s => format!("{} {}", s / 86_400, t("d", "д")),
     }
 }
 
@@ -154,8 +156,20 @@ pub fn daemon_status(has_token: bool, last_poll: Option<i64>, now: i64) -> Daemo
 fn wake_row(w: &LastWake) -> (WakeRow, Option<String>) {
     let (result, finding) = match w.state {
         WakeState::Done => ("woken", None),
-        WakeState::Expired => ("expired", Some("the last wake was given up")),
-        WakeState::Pending if w.attempts > 0 => ("failed", Some("the last wake failed")),
+        WakeState::Expired => (
+            "expired",
+            Some(t(
+                "the last wake was given up",
+                "последнее пробуждение отменено",
+            )),
+        ),
+        WakeState::Pending if w.attempts > 0 => (
+            "failed",
+            Some(t(
+                "the last wake failed",
+                "последнее пробуждение не удалось",
+            )),
+        ),
         WakeState::Pending => ("pending", None),
         WakeState::Claimed => ("claimed", None),
     };
@@ -208,13 +222,19 @@ fn harness(
     if !token {
         findings.push((
             Health::Broken,
-            format!("no token for {tool} on this machine: its sessions cannot join"),
+            if ru() {
+                format!("на этой машине нет токена {tool}: его сессии не могут подключиться")
+            } else {
+                format!("no token for {tool} on this machine: its sessions cannot join")
+            },
         ));
         actions.push(Action::new(
             tool,
-            format!(
-                "{tool}: sessions signal but this machine has no {tool} token: issue a {tool} token for this machine"
-            ),
+            if ru() {
+        format!("{tool}: сессии есть, а токена {tool} нет: выдать токен {tool} этой машине")
+    } else {
+        format!("{tool}: sessions signal but this machine has no {tool} token: issue a {tool} token for this machine")
+    },
         ));
     }
     let report = f.report.as_ref().map(|(_, r)| r);
@@ -226,21 +246,33 @@ fn harness(
         daemon != DaemonStatus::None && served == Some(true) && binary_found == Some(false);
     if daemon != DaemonStatus::None {
         if served == Some(false) {
-            notes.push(format!(
-                "idle sessions are not woken: the host daemon has no adapter for {tool}"
-            ));
+            notes.push(if ru() {
+                format!("свободные сессии не будятся: у службы нет адаптера для {tool}")
+            } else {
+                format!("idle sessions are not woken: the host daemon has no adapter for {tool}")
+            });
         }
         if command_missing {
             if used {
                 findings.push((
                     Health::Broken,
-                    format!(
-                        "the host daemon does not find the {tool} command: a wake cannot start it"
-                    ),
+                    if ru() {
+        format!("служба не находит команду {tool}: разбудить не получится")
+    } else {
+        format!("the host daemon does not find the {tool} command: a wake cannot start it")
+    },
                 ));
-                actions.push(Action::new(tool, format!("{tool}: sessions run but the host daemon does not find the {tool} command: install it or put it on the PATH of chappe-host")));
+                actions.push(Action::new(tool, if ru() {
+        format!("{tool}: сессии есть, но служба не находит команду {tool}: установить её или добавить в PATH chappe-host")
+    } else {
+        format!("{tool}: sessions run but the host daemon does not find the {tool} command: install it or put it on the PATH of chappe-host")
+    }));
             } else {
-                notes.push(format!("not used here: the host daemon does not find the {tool} command and no session has signalled"));
+                notes.push(if ru() {
+        format!("здесь не используется: служба не находит команду {tool}, и сессий не было")
+    } else {
+        format!("not used here: the host daemon does not find the {tool} command and no session has signalled")
+    });
             }
         }
     }
@@ -249,10 +281,15 @@ fn harness(
             if let Some(problem) = check_problem(&c.name, tool) {
                 taken.insert(c.name.clone());
                 findings.push((Health::Degraded, format!("{}: {problem}", c.name)));
-                let hint = check_hint(&c.name).unwrap_or("run `chappe doctor`");
+                let hint = check_hint(&c.name)
+                    .unwrap_or(t("run `chappe doctor`", "запустить `chappe doctor`"));
                 actions.push(Action::new(
                     tool,
-                    format!("{tool}: installed but {problem}: {hint}"),
+                    if ru() {
+                        format!("{tool}: установлен, но {problem}: {hint}")
+                    } else {
+                        format!("{tool}: installed but {problem}: {hint}")
+                    },
                 ));
             }
         }
@@ -261,7 +298,11 @@ fn harness(
         if let Some(text) = finding {
             actions.push(Action::new(
                 tool,
-                format!("{tool}: {text}: see the log of chappe-host"),
+                if ru() {
+                    format!("{tool}: {text}: см. журнал chappe-host")
+                } else {
+                    format!("{tool}: {text}: see the log of chappe-host")
+                },
             ));
             findings.push((Health::Degraded, text));
         }
@@ -271,16 +312,24 @@ fn harness(
     match last_signal {
         None if state == HarnessState::NotUsed => {
             if !command_missing {
-                notes.push("not used here: has a token but no session has ever signalled; remove the token if unwanted".into());
+                notes.push(t("not used here: has a token but no session has ever signalled; remove the token if unwanted", "здесь не используется: токен есть, но сессий не было; лишний токен удалить").into());
             }
         }
         None => findings.push((
             Health::Unknown,
-            format!("no session of {tool} has signalled yet"),
+            if ru() {
+                format!("ни одна сессия {tool} ещё не подавала сигнал")
+            } else {
+                format!("no session of {tool} has signalled yet")
+            },
         )),
         Some(t) if now - t >= QUIET_TOOL_SECS => findings.push((
             Health::Unknown,
-            format!("no signal from a session for {}", duration(now - t)),
+            if ru() {
+                format!("сигналов от сессий нет {}", duration(now - t))
+            } else {
+                format!("no signal from a session for {}", duration(now - t))
+            },
         )),
         Some(_) => {}
     }
@@ -324,11 +373,19 @@ pub fn host_health(f: &MachineFacts, now: i64) -> HostRow {
         .as_deref()
         .and_then(|v| version::stale("chappe", v, os));
     for (tool, version) in &f.formats {
-        let text = format!("{tool}: format not known, version {version}");
+        let text = if ru() {
+            format!("{tool}: неизвестный формат, версия {version}")
+        } else {
+            format!("{tool}: format not known, version {version}")
+        };
         findings.push((Health::Degraded, text));
         actions.push(Action::new(
             DAEMON,
-            format!("{tool}: the usage of its sessions is not counted: update chappe-host"),
+            if ru() {
+                format!("{tool}: расход его сессий не считается: обновить chappe-host")
+            } else {
+                format!("{tool}: the usage of its sessions is not counted: update chappe-host")
+            },
         ));
     }
     for text in daemon.into_iter().chain(client) {
@@ -339,25 +396,37 @@ pub fn host_health(f: &MachineFacts, now: i64) -> HostRow {
         (DaemonStatus::Stale, Some(t)) => {
             findings.push((
                 Health::Degraded,
-                format!(
-                    "the host daemon has not asked for work for {}: idle sessions are not woken",
-                    duration(now - t)
-                ),
+                if ru() {
+                    format!("служба не спрашивала работу {}: свободные сессии не будятся", duration(now - t))
+                } else {
+                    format!(
+                        "the host daemon has not asked for work for {}: idle sessions are not woken",
+                        duration(now - t)
+                    )
+                },
             ));
             actions.push(Action::new(
                 DAEMON,
-                format!(
-                    "host daemon has not asked for work for {}: check that chappe-host is running",
-                    duration(now - t)
-                ),
+                if ru() {
+                    format!("служба не спрашивала работу {}: проверить, что chappe-host запущен", duration(now - t))
+                } else {
+                    format!(
+                        "host daemon has not asked for work for {}: check that chappe-host is running",
+                        duration(now - t)
+                    )
+                },
             ));
         }
         (DaemonStatus::Never, _) => {
             findings.push((
                 Health::Degraded,
-                "the host daemon has a token but never asked for work".into(),
+                t(
+                    "the host daemon has a token but never asked for work",
+                    "у службы есть токен, но она ни разу не спрашивала работу",
+                )
+                .into(),
             ));
-            actions.push(Action::new(DAEMON, "host daemon has a token but never asked for work: start chappe-host, or remove the host token if this machine has no daemon".into()));
+            actions.push(Action::new(DAEMON, t("host daemon has a token but never asked for work: start chappe-host, or remove the host token if this machine has no daemon", "у службы есть токен, но она ни разу не спрашивала работу: запустить chappe-host или удалить токен, если службы на этой машине нет").into()));
         }
         _ => {}
     }
@@ -366,11 +435,19 @@ pub fn host_health(f: &MachineFacts, now: i64) -> HostRow {
     if matches!(status, DaemonStatus::Online | DaemonStatus::Stale) && f.report.is_none() {
         findings.push((
             Health::Degraded,
-            "no report: the daemon is older than 0.8.0 — update chappe-host".into(),
+            t(
+                "no report: the daemon is older than 0.8.0 — update chappe-host",
+                "нет отчёта: служба старше 0.8.0 — обновить chappe-host",
+            )
+            .into(),
         ));
         actions.push(Action::new(
             DAEMON,
-            "host daemon is older than 0.8.0 and sends no report: update chappe-host".into(),
+            t(
+                "host daemon is older than 0.8.0 and sends no report: update chappe-host",
+                "служба старше 0.8.0 и не присылает отчёт: обновить chappe-host",
+            )
+            .into(),
         ));
     }
     let checks = f

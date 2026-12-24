@@ -416,3 +416,19 @@ fn an_acknowledgement_for_a_session_that_left_is_refused() {
         Err(SessionError::Gone)
     ));
 }
+
+#[test]
+fn a_wake_through_the_waiter_is_noted_with_its_outcome_and_time() {
+    let w = world();
+    let t = T0 + 30;
+    wait(&w, true, t);
+    send(&w, ask(&w.other, &w.idle, "check the sound"), t + 5);
+    wait(&w, false, t + 6).expect("the waiter gets the ask");
+    let log: (String, String, i64) =
+        w.s.conn()
+            .query_row("SELECT machine, outcome, at FROM wake_log", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap();
+    assert_eq!(log, ("host-a".to_string(), "listener".to_string(), t + 6));
+}

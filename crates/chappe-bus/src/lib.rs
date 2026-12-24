@@ -11,6 +11,7 @@ mod closed_tests;
 pub mod collision;
 pub mod config;
 pub mod coord;
+pub mod dash;
 #[cfg(test)]
 mod delivery_tests;
 pub mod dormant;
@@ -20,6 +21,7 @@ pub mod hooks;
 pub mod hosts;
 pub mod html;
 pub mod http;
+pub mod i18n;
 pub mod links;
 pub mod message;
 pub mod messaging;

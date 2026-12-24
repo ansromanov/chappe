@@ -158,7 +158,12 @@ impl Store {
         self.atomic(|tx| {
             Ok(Data {
                 usage: tx.usage_since(day)?,
-                bus: tx.bus_since(day)?,
+                bus: {
+                    let tests = self.test_projects();
+                    let mut bus = tx.bus_since(day)?;
+                    bus.retain(|b| !tests.is_test(&b.project));
+                    bus
+                },
                 limits: tx.limits_since(now - LIMITS_SECS)?,
                 accounts: tx.accounts()?,
             })
@@ -192,6 +197,16 @@ impl Store {
             .collect();
         projects
             .sort_by(|a, b| (a.answer_percent, &a.project).cmp(&(b.answer_percent, &b.project)));
+        let tests = self.test_projects();
+        projects.retain(|p| !tests.is_test(&p.project));
+        messages.messages.retain(|m| !tests.is_test(&m.project));
+        messages.topics.retain(|m| !tests.is_test(&m.project));
+        // The totals of the asks are of the projects that are left.
+        if *tests != Default::default() {
+            messages.asks = projects.iter().map(|p| p.asks).sum();
+            messages.answered = projects.iter().map(|p| p.answered).sum();
+            messages.expired = projects.iter().map(|p| p.expired).sum();
+        }
         if let Some(only) = &query.project {
             projects.retain(|p| &p.project == only);
             messages.messages.retain(|m| &m.project == only);

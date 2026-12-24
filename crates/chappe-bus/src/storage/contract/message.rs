@@ -121,18 +121,21 @@ contract_tests! {
 
     topics_count_messages_and_what_the_owner_has_not_read => |s| {
         s.queue_ways(projects, |_, m| {
-            post(m, GENERAL, "dev-1", "one", T0);
+            // Only what is for the owner counts: agents talk among themselves without him.
+            let ask_owner = |text, at| m.add_message(&NewRecord::plain("demo", GENERAL, "dev-1", Kind::Owner, text, at)).unwrap();
+            m.add_message(&NewRecord { to_handle: Some("dev-2"), ..NewRecord::plain("demo", GENERAL, "dev-1", Kind::Ask, "between agents", T0 - 1) }).unwrap();
+            ask_owner("one", T0);
             post(m, GENERAL, OWNER, "mine", T0 + 5);
             let unread = |m: &dyn MessageStore| {
                 let topics = m.topics().unwrap();
                 let (_, t) = topics.iter().find(|(p, t)| p == "demo" && t.name == GENERAL).unwrap();
                 (t.messages, t.last_at, t.unread)
             };
-            assert_eq!(unread(m), (2, Some(T0 + 5), 1), "the owner's own message is never unread");
+            assert_eq!(unread(m), (3, Some(T0 + 5), 1), "only a question to the owner is unread");
             m.mark_read("demo", GENERAL).unwrap();
-            assert_eq!(unread(m), (2, Some(T0 + 5), 0));
-            post(m, GENERAL, "dev-1", "two", T0 + 6);
-            assert_eq!(unread(m).2, 1);
+            assert_eq!(unread(m), (3, Some(T0 + 5), 0));
+            m.add_message(&NewRecord { target: Some(OWNER), ..NewRecord::plain("demo", GENERAL, "dev-1", Kind::Notice, "for the owner", T0 + 6) }).unwrap();
+            assert_eq!(unread(m).2, 1, "a notice to the owner counts");
             m.mark_read("demo", "events").unwrap();
             m.mark_read("demo", GENERAL).unwrap();
             m.mark_read("demo", GENERAL).unwrap();

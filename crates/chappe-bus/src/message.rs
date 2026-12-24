@@ -73,12 +73,12 @@ impl Kind {
     /// Short label for the page.
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Announce => "announcement",
-            Kind::Ask => "request",
-            Kind::Answer => "answer",
-            Kind::Notice => "notice",
-            Kind::Owner => "to the owner",
-            Kind::Approve => "approval",
+            Kind::Announce => crate::i18n::t("announcement", "объявление"),
+            Kind::Ask => crate::i18n::t("request", "Вопрос"),
+            Kind::Answer => crate::i18n::t("answer", "Ответ"),
+            Kind::Notice => crate::i18n::t("notice", "Изменение"),
+            Kind::Owner => crate::i18n::t("to the owner", "Тебе"),
+            Kind::Approve => crate::i18n::t("approval", "Разрешение"),
         }
     }
 }

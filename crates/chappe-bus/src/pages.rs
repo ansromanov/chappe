@@ -1,4 +1,5 @@
-//! The owner's page: the board, projects and topics, the feed of a topic.
+//! The owner's pages of the chat: projects and topics, the feed of a topic, a session, a
+//! thread, hosts and tasks. The home page and the other new pages are in `dash/`.
 //!
 //! The ingress puts all of this behind the single sign-on; the service only
 //! checks that a post comes from its own page.
@@ -24,13 +25,13 @@ const PAGE_MESSAGES: usize = 200;
 
 pub fn routes() -> Router<Shared> {
     Router::new()
-        .route("/", get(board_page))
-        .route("/board", get(board))
         .route("/nav", get(nav))
         .route("/r/{project}", get(old_room))
+        // The board became the Sessions section.
+        .route("/board", get(|| async { Redirect::permanent("/sessions") }))
         .route("/m/{id}", get(message))
         .route("/notifications", get(notifications))
-        .route("/stats", get(stats))
+        .route("/notifications/read", post(read_notifications))
         .route("/hosts", get(hosts))
         .route("/hosts.json", get(hosts_json))
         .route("/tasks", get(tasks))
@@ -42,6 +43,7 @@ pub fn routes() -> Router<Shared> {
         .route("/p/{project}/{topic}", get(topic_page))
         .route("/p/{project}/{topic}/messages", get(messages))
         .route("/p/{project}/{topic}/post", post(post_message))
+        .route("/p/{project}/{topic}/read", post(read_topic))
         .route("/t/{id}", get(thread_page))
         .route("/t/{id}/reply", post(post_reply))
         .route("/t/{id}/state", post(set_state))
@@ -60,65 +62,6 @@ fn topic_url(project: &str, topic: &str) -> String {
         html::path_escape(project),
         html::path_escape(topic)
     )
-}
-
-async fn board_page(State(state): State<Shared>) -> Response {
-    let now = now();
-    let nav = match state.store.nav() {
-        Ok(n) => n,
-        Err(e) => return server_error(e),
-    };
-    let counters = match state.store.counters(now) {
-        Ok(c) => c,
-        Err(e) => return server_error(e),
-    };
-    let leases = match state.store.leases(now) {
-        Ok(l) => l,
-        Err(e) => return server_error(e),
-    };
-    let claims = match state.store.claims() {
-        Ok(c) => c,
-        Err(e) => return server_error(e),
-    };
-    let answers = match state.store.answer_stats(now) {
-        Ok(a) => a,
-        Err(e) => return server_error(e),
-    };
-    match state.store.sessions(Filter::default(), now) {
-        Ok(sessions) => Html(html::board_page(
-            &nav, &sessions, &leases, &claims, &counters, &answers, now,
-        ))
-        .into_response(),
-        Err(e) => server_error(e),
-    }
-}
-
-/// The board alone, for the page to refresh in place.
-async fn board(State(state): State<Shared>) -> Response {
-    let now = now();
-    let counters = match state.store.counters(now) {
-        Ok(c) => c,
-        Err(e) => return server_error(e),
-    };
-    let leases = match state.store.leases(now) {
-        Ok(l) => l,
-        Err(e) => return server_error(e),
-    };
-    let claims = match state.store.claims() {
-        Ok(c) => c,
-        Err(e) => return server_error(e),
-    };
-    let answers = match state.store.answer_stats(now) {
-        Ok(a) => a,
-        Err(e) => return server_error(e),
-    };
-    match state.store.sessions(Filter::default(), now) {
-        Ok(sessions) => Html(html::board_fragment_with(
-            &sessions, &leases, &claims, &counters, &answers, now,
-        ))
-        .into_response(),
-        Err(e) => server_error(e),
-    }
 }
 
 #[derive(Deserialize)]
@@ -173,10 +116,6 @@ async fn topic_page(
         Ok(None) => return not_found("no such topic"),
         Err(e) => return server_error(e),
     };
-    // Opening a topic is reading it: the sidebar below already shows it without a mark.
-    if let Err(e) = state.store.mark_read(&project, &topic) {
-        eprintln!("chappe-bus: marking {project}/{topic} read: {e}");
-    }
     let nav = match state.store.nav() {
         Ok(nav) => nav,
         Err(e) => return server_error(e),
@@ -302,6 +241,12 @@ async fn post_reply(
     let back = format!("/t/{id}");
     match state.store.owner_reply(id, &form.text, now()) {
         Ok(dm) => {
+            if let Err(e) = state
+                .store
+                .mark_read(&dm.message.project, &dm.message.topic)
+            {
+                eprintln!("chappe-bus: marking read: {e}");
+            }
             state.notify(format!("msg:{}/{}", dm.message.project, dm.message.topic));
             Redirect::to(&back).into_response()
         }
@@ -388,16 +333,13 @@ async fn set_state(
     }
 }
 
-/// What needs the owner. Opening the page is looking at it: the badge clears afterwards.
+/// What needs the owner. A GET changes nothing: a check of the page is not the owner looking.
 async fn notifications(State(state): State<Shared>) -> Response {
     let now = now();
     let items = match state.store.notifications(now) {
         Ok(items) => items,
         Err(e) => return server_error(e),
     };
-    if let Err(e) = state.store.mark_notifications_seen(&items, now) {
-        eprintln!("chappe-bus: marking notifications seen: {e}");
-    }
     let nav = match state.store.nav() {
         Ok(nav) => nav,
         Err(e) => return server_error(e),
@@ -405,17 +347,38 @@ async fn notifications(State(state): State<Shared>) -> Response {
     Html(html::notifications_page(&nav, &items, now)).into_response()
 }
 
-async fn stats(State(state): State<Shared>) -> Response {
+/// The script calls this when the viewer touches the list: the items on it are seen.
+async fn read_notifications(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "foreign origin").into_response();
+    }
     let now = now();
-    let stats = match state.store.stats(now) {
-        Ok(stats) => stats,
-        Err(e) => return server_error(e),
-    };
-    let nav = match state.store.nav() {
-        Ok(nav) => nav,
-        Err(e) => return server_error(e),
-    };
-    Html(html::stats_page(&nav, &stats, now)).into_response()
+    match state
+        .store
+        .notifications(now)
+        .and_then(|items| state.store.mark_notifications_seen(&items, now))
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => server_error(e),
+    }
+}
+
+/// The script calls this when the viewer touches the page of a topic: it is read.
+async fn read_topic(
+    State(state): State<Shared>,
+    Path((project, topic)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "foreign origin").into_response();
+    }
+    match state.store.mark_read(&project, &topic) {
+        Ok(()) => {
+            state.notify("nav".into());
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => server_error(e),
+    }
 }
 
 /// The Hosts page (ADR 0005), behind the sign-on like every page.
@@ -474,11 +437,6 @@ async fn messages(
 ) -> Response {
     match state.store.topic(&project, &topic) {
         Ok(Some(_)) => {
-            // Mark first, then read: the mark can only be older than what is shown, so a message
-            // that arrives in between stays unread instead of being lost.
-            if let Err(e) = state.store.mark_read(&project, &topic) {
-                eprintln!("chappe-bus: marking {project}/{topic} read: {e}");
-            }
             let now = now();
             let messages = match state.store.recent_messages(&project, &topic, PAGE_MESSAGES) {
                 Ok(messages) => messages,
@@ -526,7 +484,7 @@ struct TopicForm {
 
 /// The owner's cookie is sent with any request the browser makes, including
 /// one a foreign page triggers, so a post must come from this site.
-fn same_origin(headers: &HeaderMap) -> bool {
+pub(crate) fn same_origin(headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN) else {
         return true;
     };
@@ -567,6 +525,10 @@ async fn post_message(
             // The sessions of the project read it at their next checkpoint.
             if let Err(e) = state.store.deliver_owner_message(&message, now()) {
                 eprintln!("chappe-bus: delivering the owner's message: {e}");
+            }
+            // Writing in a topic is reading it.
+            if let Err(e) = state.store.mark_read(&message.project, &message.topic) {
+                eprintln!("chappe-bus: marking read: {e}");
             }
             state.notify(format!("msg:{}/{}", message.project, message.topic));
             Redirect::to(&topic_url(&message.project, &message.topic)).into_response()

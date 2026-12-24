@@ -14,6 +14,7 @@ use crate::store::{Result, StoreError};
 mod activity;
 pub(crate) mod approval;
 mod coord;
+mod dash;
 mod forge;
 mod host;
 mod message;

@@ -72,7 +72,8 @@ fn ensure_project(c: &mut Client, project: &str) -> Result<()> {
 fn topics(c: &mut Client) -> Result<Vec<(String, TopicInfo)>> {
     c.query(
         "SELECT t.project, t.name, t.about, COUNT(m.id), MAX(m.created_at),
-                COUNT(m.id) FILTER (WHERE m.sender <> 'owner' AND m.id > COALESCE(r.last_id, 0))
+                COUNT(m.id) FILTER (WHERE m.sender <> 'owner' AND (m.kind = 'owner' OR m.target = 'owner')
+                                    AND m.id > COALESCE(r.last_id, 0))
          FROM topics t
          LEFT JOIN messages m ON m.project = t.project AND m.topic = t.name
          LEFT JOIN owner_reads r ON r.project = t.project AND r.topic = t.name
@@ -239,7 +240,7 @@ fn add_message(c: &mut Client, n: &OwnedRecord) -> Result<i64> {
     let id = r.try_get(0)?;
     c.execute(
         &crate::storage::usage_sql::COUNT_BUS.replace('?', "$"),
-        &[&n.sender, &n.created_at],
+        &[&n.sender, &n.created_at, &n.to_handle],
     )?;
     Ok(id)
 }

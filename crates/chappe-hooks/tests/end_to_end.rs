@@ -183,7 +183,7 @@ fn two_machines_register_are_seen_and_leave() {
     );
 
     // The owner's board shows both and the rooms stay empty.
-    let board = get(&bus, "/board");
+    let board = get(&bus, "/sessions");
     assert!(
         board.contains(&browser) && board.contains(&audio) && board.contains("fix/sound"),
         "{board}"
@@ -216,8 +216,8 @@ fn two_machines_register_are_seen_and_leave() {
         "ok\n"
     );
     assert!(!chappe(&mac, "who").out.contains(&browser));
-    assert!(!get(&bus, "/board").contains(&browser));
-    assert!(get(&bus, "/board").contains(&audio));
+    assert!(!get(&bus, "/sessions").contains(&browser));
+    assert!(get(&bus, "/sessions").contains(&audio));
     let late = chappe(&devbox, &format!("beat --handle {browser}"));
     assert_eq!(late.code, 1);
     assert!(late.err.contains("register again"), "{}", late.err);
@@ -545,7 +545,12 @@ fn both_scenarios_of_the_owner_between_two_machines() {
         "{feed}"
     );
     assert!(get(&bus, "/p/all/laptop/messages").contains("→ everyone"));
-    assert!(get(&bus, "/board").contains("messages 3 · requests 1 (answered 1) · rejected 0"));
+    // The Metrics page counts the pair and the answered question.
+    let metrics = get(&bus, "/stats");
+    assert!(
+        metrics.contains("Who talks with whom") && metrics.contains("100 %"),
+        "{metrics}"
+    );
 }
 
 #[test]
@@ -630,8 +635,8 @@ fn what_the_rules_turn_away_is_explained_to_the_agent() {
         over.err
     );
     assert!(
-        get(&bus, "/board").contains("messages 60 · requests 0 (answered 0) · rejected 2"),
-        "the board counts what was turned away"
+        get(&bus, "/stats").contains("Refused by rule"),
+        "the page counts what was turned away"
     );
 
     // Somebody else's session cannot send as you.

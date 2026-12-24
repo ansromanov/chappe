@@ -867,7 +867,7 @@ async fn the_owners_post_reaches_the_sessions_of_the_project_with_its_own_header
 }
 
 #[tokio::test]
-async fn the_page_shows_agent_messages_with_their_target_and_the_noise_numbers() {
+async fn the_page_shows_agent_messages_with_their_target_and_the_refusals() {
     let (app, _) = app();
     let browser = register(&app, TOKEN, r#"{"roles":["browser"],"project":"demo"}"#).await;
     register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo"}"#).await;
@@ -881,10 +881,10 @@ async fn the_page_shows_agent_messages_with_their_target_and_the_noise_numbers()
     assert!(
         feed.contains(r#"<span class="kind k-ask">request</span>"#) && feed.contains("→ @audio")
     );
-    let (_, _, board) = call(&app, get_req("/board")).await;
+    let (_, _, page) = call(&app, get_req("/stats")).await;
     assert!(
-        board.contains("messages 1 · requests 1 (answered 0) · rejected 1"),
-        "{board}"
+        page.contains("Refused") && page.contains("the same message again"),
+        "{page}"
     );
 }
 

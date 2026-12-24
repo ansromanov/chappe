@@ -78,7 +78,7 @@ for ever. Days are UTC.
 | `subagent_tokens` | of `total`, used by subagents (counted for their parent session) | `subagents/`, Codex thread spawns | |
 | `calls` | answers of the model | one per message id (Claude) or per growth of the totals (Codex) | |
 | `direct` | messages an agent sent past chappe | `SendMessage` calls | every tool but Claude Code: "no data" |
-| `bus` | messages a registered session sent through chappe | counted by the service when it stores one | has no model and no subagent: the row `-` |
+| `bus` | messages from a registered session to another through chappe (not to the owner, a bot, everyone or oneself; test projects left out) | counted from the messages; for deleted ones from the counters written when stored | has no model and no subagent: the row `-` |
 | `weighted` | the tokens priced per class at the model's list price (USD) | the price table | a model without a price gets assumed weights, marked `*` |
 | `list_price` | the same, only where the model has a list price | the price table | empty for a model without one |
 | share (`share_cents`) | the part of the subscriptions | below | empty without a price |

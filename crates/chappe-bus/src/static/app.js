@@ -212,6 +212,16 @@
   if (scrim) scrim.addEventListener('click', close);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 
+  // Read is what the viewer acts on: a click in the feed or the list, or a reply. Loading or
+  // scrolling a page (as a check does) marks nothing.
+  const readUrl = project
+    ? '/p/' + encodeURIComponent(project) + '/' + encodeURIComponent(topic) + '/read'
+    : (location.pathname === '/notifications' ? '/notifications/read' : null);
+  const list = feed || document.querySelector('.notes');
+  if (readUrl && list && window.fetch) {
+    list.addEventListener('click', () => { fetch(readUrl, { method: 'POST' }).catch(() => {}); });
+  }
+
   localise(document);
   labelCells(document);
   applyFilter();

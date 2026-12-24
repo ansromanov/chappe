@@ -38,8 +38,27 @@ pub(crate) const USAGE_SINCE: &str =
     "SELECT machine, tool, session, subagent, model, at, account, project, handle, input,
      cache_read, cache_write, output, calls, direct FROM usage_counts WHERE at >= ?1";
 
+/// Messages from a session to another, by sender and hour: from the messages themselves, so
+/// that the count does not depend on when counting was switched on, and from the counters for
+/// hours whose messages retention has deleted (a counter at midnight may be a rolled-up day). A bot, the owner, the forge and chappe are no
+/// sessions here.
 pub(crate) const BUS_SINCE: &str =
-    "SELECT machine, tool, session, project, handle, at, n FROM usage_bus WHERE at >= ?1";
+    "SELECT s.machine, s.tool, COALESCE(s.session_id, s.handle), s.project, s.handle,
+         m.created_at - m.created_at % 3600, COUNT(*)
+     FROM messages m
+     JOIN sessions s ON s.handle = m.sender AND s.steward = 0
+     JOIN sessions r ON r.handle = m.to_handle
+     WHERE m.created_at >= ?1 AND m.to_handle <> m.sender
+     GROUP BY 1, 2, 3, 4, 5, 6
+     UNION ALL
+     SELECT b.machine, b.tool, b.session, b.project, b.handle, b.at, b.n FROM usage_bus b
+     WHERE b.at >= ?1 AND NOT EXISTS (
+         SELECT 1 FROM messages m
+         JOIN sessions s ON s.handle = m.sender
+         WHERE s.machine = b.machine AND s.tool = b.tool
+           AND COALESCE(s.session_id, s.handle) = b.session
+           AND m.created_at >= b.at
+           AND m.created_at < b.at + CASE WHEN b.at % 86400 = 0 THEN 86400 ELSE 3600 END)";
 
 /// Hourly rows before the boundary are added into the row of their day (the row of hour 0),
 /// then deleted.
@@ -69,12 +88,13 @@ pub(crate) const ROLL_UP: &[&str] = &[
     "DELETE FROM usage_bus WHERE at < ?1 AND at % 86400 <> 0",
 ];
 
-/// Counts a message of a registered session; nothing for the owner, the forge and chappe.
+/// Counts a message of one session to another (`?3`), kept for when the message is deleted.
 pub(crate) const COUNT_BUS: &str =
     "INSERT INTO usage_bus (machine, tool, session, project, handle, at, n)
      SELECT machine, tool, COALESCE(session_id, handle), project, handle,
          CAST(?2 AS BIGINT) - CAST(?2 AS BIGINT) % 3600, 1
-     FROM sessions WHERE handle = ?1
+     FROM sessions WHERE handle = ?1 AND steward = 0 AND handle <> CAST(?3 AS TEXT)
+         AND EXISTS (SELECT 1 FROM sessions WHERE handle = CAST(?3 AS TEXT))
      ON CONFLICT (machine, tool, session, at) DO UPDATE SET n = usage_bus.n + 1";
 
 pub(crate) const PUT_LIMIT: &str =

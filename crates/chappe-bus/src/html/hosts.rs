@@ -10,33 +10,58 @@ use super::{Nav, escape, format_ago, shell};
 use crate::hosts::actions::{HarnessState, Summary, check_result};
 use crate::hosts::health::{DaemonStatus, HarnessRow, Health, HostRow};
 use crate::hosts::{HostsView, UnusedHook};
+use crate::i18n::{ru, t};
 use crate::session_label::{Facts, label};
 
 fn health_badge(h: Health) -> &'static str {
     match h {
-        Health::Ok => r#"<span class="health h-ok">● ok</span>"#,
-        Health::Unknown => r#"<span class="health h-unknown">● unknown</span>"#,
-        Health::Degraded => r#"<span class="health h-degraded">● degraded</span>"#,
-        Health::Broken => r#"<span class="health h-broken">● broken</span>"#,
+        Health::Ok => t(
+            r#"<span class="health h-ok">● ok</span>"#,
+            r#"<span class="health h-ok">● в порядке</span>"#,
+        ),
+        Health::Unknown => t(
+            r#"<span class="health h-unknown">● unknown</span>"#,
+            r#"<span class="health h-unknown">● неизвестно</span>"#,
+        ),
+        Health::Degraded => t(
+            r#"<span class="health h-degraded">● degraded</span>"#,
+            r#"<span class="health h-degraded">● хуже обычного</span>"#,
+        ),
+        Health::Broken => t(
+            r#"<span class="health h-broken">● broken</span>"#,
+            r#"<span class="health h-broken">● сломано</span>"#,
+        ),
     }
 }
 
 fn state_badge(s: HarnessState) -> &'static str {
     match s {
-        HarnessState::Ok => r#"<span class="health h-ok">● ok</span>"#,
-        HarnessState::NotUsed => r#"<span class="health h-unknown">○ not used</span>"#,
-        HarnessState::Broken => r#"<span class="health h-broken">● broken</span>"#,
+        HarnessState::Ok => t(
+            r#"<span class="health h-ok">● ok</span>"#,
+            r#"<span class="health h-ok">● в порядке</span>"#,
+        ),
+        HarnessState::NotUsed => t(
+            r#"<span class="health h-unknown">○ not used</span>"#,
+            r#"<span class="health h-unknown">○ не используется</span>"#,
+        ),
+        HarnessState::Broken => t(
+            r#"<span class="health h-broken">● broken</span>"#,
+            r#"<span class="health h-broken">● сломано</span>"#,
+        ),
     }
 }
 
 fn ago(now: i64, at: Option<i64>) -> String {
-    at.map_or("never".into(), |t| format_ago(now - t))
+    at.map_or_else(
+        || crate::i18n::t("never", "никогда").to_string(),
+        |at| format_ago(now - at),
+    )
 }
 
 fn yes_no(v: Option<bool>) -> &'static str {
     match v {
-        Some(true) => "yes",
-        Some(false) => "no",
+        Some(true) => t("yes", "да"),
+        Some(false) => t("no", "нет"),
         None => "–",
     }
 }
@@ -55,38 +80,63 @@ fn list<'a>(out: &mut String, class: &str, items: impl IntoIterator<Item = &'a S
 
 fn daemon_line(h: &HostRow, now: i64) -> String {
     if h.never_joined {
-        return "Host daemon: never joined, no token and no signal yet".into();
+        return t(
+            "Host daemon: never joined, no token and no signal yet",
+            "Служба: ни разу не подключалась, нет ни токена, ни сигнала",
+        )
+        .into();
     }
     let d = &h.daemon;
     let status = match d.status {
-        DaemonStatus::Online => format!("online, asked for work {}", ago(now, d.last_poll)),
-        DaemonStatus::Stale => format!("stale since {}", ago(now, d.last_poll)),
-        DaemonStatus::Never => "never seen".into(),
-        DaemonStatus::None => "no host daemon token".into(),
+        DaemonStatus::Online => format!(
+            "{} {}",
+            t("online, asked for work", "на связи, спрашивала работу"),
+            ago(now, d.last_poll)
+        ),
+        DaemonStatus::Stale => format!(
+            "{} {}",
+            t("stale since", "молчит, последний раз"),
+            ago(now, d.last_poll)
+        ),
+        DaemonStatus::Never => t("never seen", "ни разу не отвечала").into(),
+        DaemonStatus::None => t("no host daemon token", "нет токена службы").into(),
     };
     let build = match (&d.version, &d.os) {
         (Some(v), Some(os)) => format!(
-            "; chappe-host {v} on {os}, reported {}",
+            "; chappe-host {v} {} {os}, {} {}",
+            t("on", "на"),
+            t("reported", "отчёт"),
             ago(now, d.reported_at)
         ),
-        _ if matches!(d.status, DaemonStatus::Online | DaemonStatus::Stale) => {
-            "; version: unknown (too old to report)".into()
-        }
+        _ if matches!(d.status, DaemonStatus::Online | DaemonStatus::Stale) => t(
+            "; version: unknown (too old to report)",
+            "; версия неизвестна (слишком старая)",
+        )
+        .into(),
         _ => String::new(),
     };
-    escape(&format!("Host daemon: {status}{build}"))
+    escape(&format!("{}: {status}{build}", t("Host daemon", "Служба")))
 }
 
 fn harness_html(out: &mut String, machine: &str, h: &HarnessRow, now: i64) {
     let wake = h.last_wake.as_ref().map_or("–".to_string(), |w| {
-        format!("{} {}", w.result, format_ago(now - w.at))
+        format!("{} {}", wake_word(w.result), format_ago(now - w.at))
     });
     let _ = write!(
         out,
-        r#"<h3>{tool} {badge}</h3><p class="about">token: {token} · served by the daemon: {served} · command found: {binary} · last signal: {signal} · last wake: {wake}</p>"#,
+        r#"<h3>{tool} {badge}</h3><p class="about">{token_w}: {token} · {served_w}: {served} · {binary_w}: {binary} · {signal_w}: {signal} · {wake_w}: {wake}</p>"#,
+        token_w = t("token", "токен"),
+        served_w = t("served by the daemon", "служба будит"),
+        binary_w = t("command found", "команда найдена"),
+        signal_w = t("last signal", "последний сигнал"),
+        wake_w = t("last wake", "последнее пробуждение"),
         tool = escape(&h.tool),
         badge = state_badge(h.state),
-        token = if h.token { "yes" } else { "no" },
+        token = if h.token {
+            t("yes", "да")
+        } else {
+            t("no", "нет")
+        },
         served = yes_no(h.served),
         binary = yes_no(h.binary_found),
         signal = escape(&ago(now, h.last_signal)),
@@ -100,7 +150,15 @@ fn harness_html(out: &mut String, machine: &str, h: &HarnessRow, now: i64) {
     if h.sessions.is_empty() {
         return;
     }
-    out.push_str(r#"<table class="stats"><thead><tr><th>Session</th><th>Project</th><th>Branch</th><th>State</th><th>Last signal</th></tr></thead><tbody>"#);
+    let _ = write!(
+        out,
+        r#"<table class="stats"><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>"#,
+        t("Session", "Сессия"),
+        t("Project", "Проект"),
+        t("Branch", "Ветка"),
+        t("State", "Состояние"),
+        t("Last signal", "Последний сигнал")
+    );
     for s in &h.sessions {
         let label = label(&Facts {
             handle: &s.handle,
@@ -121,7 +179,7 @@ fn harness_html(out: &mut String, machine: &str, h: &HarnessRow, now: i64) {
             label = super::session::label_html(&label),
             project = escape(&s.project),
             branch = escape(s.branch.as_deref().unwrap_or("")),
-            state = escape(&s.state.replace('_', " ")),
+            state = escape(crate::session_label::state_word(&s.state.replace('_', " "))),
             last = escape(&format_ago(now - s.last_signal)),
         );
     }
@@ -134,14 +192,23 @@ fn host_html(out: &mut String, h: &HostRow, now: i64) {
         r#"<section class="host"><h2>{machine} {badge}</h2><p class="about">{daemon}</p>"#,
         machine = escape(&h.machine),
         badge = if h.never_joined {
-            r#"<span class="health h-broken">○ never joined</span>"#
+            t(
+                r#"<span class="health h-broken">○ never joined</span>"#,
+                r#"<span class="health h-broken">○ не подключалась</span>"#,
+            )
         } else {
             health_badge(h.health)
         },
         daemon = daemon_line(h, now),
     );
     if !h.checks.is_empty() {
-        out.push_str(r#"<table class="stats"><thead><tr><th>Check</th><th>Result</th><th>Detail</th></tr></thead><tbody>"#);
+        let _ = write!(
+            out,
+            r#"<table class="stats"><thead><tr><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>"#,
+            t("Check", "Проверка"),
+            t("Result", "Итог"),
+            t("Detail", "Подробности")
+        );
         for c in &h.checks {
             let class = match c.ok {
                 Some(true) => "h-ok",
@@ -152,7 +219,7 @@ fn host_html(out: &mut String, h: &HostRow, now: i64) {
             let own = format!("{} failed: {}", c.name, c.detail);
             let told = !c.detail.is_empty() && h.actions.iter().any(|a| a.text.starts_with(&own));
             let detail = if c.ok == Some(false) && told {
-                "see above"
+                t("see above", "см. выше")
             } else {
                 &c.detail
             };
@@ -175,12 +242,18 @@ fn host_html(out: &mut String, h: &HostRow, now: i64) {
 /// How many machines are ok and how many need action, always; then the actions, if any.
 fn summary_html(out: &mut String, s: &Summary) {
     let plural = if s.machines_ok == 1 { "" } else { "s" };
-    let _ = write!(
-        out,
-        r#"<section class="summary"><p>{ok} machine{plural} ok · {need} need action</p>"#,
-        ok = s.machines_ok,
-        need = s.machines_need_action,
-    );
+    let line = if ru() {
+        format!(
+            "машин в порядке: {} · требуют действия: {}",
+            s.machines_ok, s.machines_need_action
+        )
+    } else {
+        format!(
+            "{} machine{plural} ok · {} need action",
+            s.machines_ok, s.machines_need_action
+        )
+    };
+    let _ = write!(out, r#"<section class="summary"><p>{line}</p>"#);
     if !s.actions.is_empty() {
         out.push_str(r#"<ul class="actions">"#);
         for a in &s.actions {
@@ -201,14 +274,21 @@ fn webhooks_html(out: &mut String, hooks: &[UnusedHook]) {
     if hooks.is_empty() {
         return;
     }
-    out.push_str(r#"<section class="host"><h2>Webhooks <span class="health h-degraded">● nothing used</span></h2><ul class="actions">"#);
+    out.push_str(t(
+        r#"<section class="host"><h2>Webhooks <span class="health h-degraded">● nothing used</span></h2><ul class="actions">"#,
+        r#"<section class="host"><h2>Вебхуки <span class="health h-degraded">● ничего не пригодилось</span></h2><ul class="actions">"#,
+    ));
     for h in hooks {
         let _ = write!(
             out,
-            "<li><b>{}</b> ({}): {} deliveries, none used → choose the events listed in the docs (pull request, workflow run, issue comment, release)</li>",
+            "<li><b>{}</b> ({}): {} {}</li>",
             escape(&h.repo),
             escape(&h.forge),
-            h.ignored
+            h.ignored,
+            t(
+                "deliveries, none used → choose the events listed in the docs (pull request, workflow run, issue comment, release)",
+                "доставок, ни одна не пригодилась → выбери события из документации (pull request, workflow run, issue comment, release)"
+            )
         );
     }
     out.push_str("</ul></section>");
@@ -218,15 +298,22 @@ fn repositories_html(out: &mut String, errors: &[crate::repos::RepoError]) {
     if errors.is_empty() {
         return;
     }
-    out.push_str(r#"<section class="host"><h2>Repositories <span class="health h-degraded">● file refused</span></h2><ul class="actions">"#);
+    out.push_str(t(
+        r#"<section class="host"><h2>Repositories <span class="health h-degraded">● file refused</span></h2><ul class="actions">"#,
+        r#"<section class="host"><h2>Репозитории <span class="health h-degraded">● файл отклонён</span></h2><ul class="actions">"#,
+    ));
     for e in errors {
         let _ = write!(
             out,
-            "<li><b>{}</b> ({}): {}: {} → the last good version stays in force; test it with chappe config check</li>",
+            "<li><b>{}</b> ({}): {}: {} → {}</li>",
             escape(&e.repo),
             escape(&e.forge),
             escape(&e.file),
-            escape(&e.error)
+            escape(&e.error),
+            t(
+                "the last good version stays in force; test it with chappe config check",
+                "действует последняя верная версия; проверить: chappe config check"
+            )
         );
     }
     out.push_str("</ul></section>");
@@ -239,7 +326,14 @@ pub fn hosts_page(nav: &Nav, view: &HostsView) -> String {
     let mut body = String::new();
     summary_html(&mut body, &view.summary);
     if hosts.is_empty() {
-        body.push_str(r#"<p class="empty">No machine has a token yet.</p>"#);
+        let _ = write!(
+            body,
+            r#"<p class="empty">{}</p>"#,
+            t(
+                "No machine has a token yet.",
+                "Ни у одной машины ещё нет токена."
+            )
+        );
     }
     for h in hosts {
         host_html(&mut body, h, view.now);
@@ -247,10 +341,33 @@ pub fn hosts_page(nav: &Nav, view: &HostsView) -> String {
     webhooks_html(&mut body, &view.webhooks);
     repositories_html(&mut body, &view.repositories);
     let main = format!(
-        r#"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><h1>Hosts</h1><span class="about">machines with a token or a signal, and the expected ones that never joined, their host daemons and harnesses; the same as JSON at <a href="/hosts.json">/hosts.json</a></span></div></header>
-<div class="scroll">{body}</div>"#
+        r#"<header class="topbar"><button id="menu" class="icon" aria-label="{menu}">☰</button><div class="title"><h1>{title}</h1><span class="about">{about} <a href="/hosts.json">/hosts.json</a></span></div></header>
+<div class="scroll">{body}</div>"#,
+        menu = t("Menu", "Меню"),
+        title = t("Hosts", "Машины"),
+        about = t(
+            "machines with a token or a signal, and the expected ones that never joined, their host daemons and harnesses; the same as JSON at",
+            "машины с токеном или сигналом и ожидаемые, которые не подключались, их службы и инструменты; то же в JSON:"
+        ),
     );
-    shell("Hosts — chappe-bus", nav, None, "", &main)
+    shell(
+        &format!("{} — chappe-bus", t("Hosts", "Машины")),
+        nav,
+        None,
+        "",
+        &main,
+    )
+}
+
+fn wake_word(result: &str) -> &str {
+    match result {
+        "woken" => t("woken", "разбужена"),
+        "failed" => t("failed", "не получилось"),
+        "expired" => t("expired", "отменено"),
+        "pending" => t("pending", "в очереди"),
+        "claimed" => t("claimed", "в работе"),
+        other => other,
+    }
 }
 
 #[cfg(test)]
