@@ -46,7 +46,7 @@ fn waiter(conn: &Connection, handle: &str) -> rusqlite::Result<Option<WaiterSeen
 
 fn waiter_started(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE sessions SET last_seen = ?2, idle_since = ?2, waiter_seen = ?2, process_gone_at = NULL
+        "UPDATE sessions SET last_seen = ?2, idle_since = ?2, waiter_seen = ?2, process_gone_at = NULL, ephemeral = 0
          WHERE handle = ?1",
         params![handle, now],
     )?;
@@ -88,6 +88,14 @@ fn process_records(
         })
     })?
     .collect()
+}
+
+fn set_alive(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE sessions SET alive_at = ?2 WHERE handle = ?1",
+        params![handle, now],
+    )?;
+    Ok(())
 }
 
 fn set_process_gone(conn: &Connection, handle: &str, at: Option<i64>) -> rusqlite::Result<()> {
@@ -254,6 +262,10 @@ impl<T: OnConn> WakeStore for T {
     fn process_records(&self, machine: &str, tool: &str, after: i64) -> Result<Vec<ProcessRecord>> {
         self.on(|c| process_records(c, machine, tool, after))
     }
+    fn set_alive(&self, handle: &str, now: i64) -> Result<()> {
+        self.on(|c| set_alive(c, handle, now))
+    }
+
     fn set_process_gone(&self, handle: &str, at: Option<i64>) -> Result<()> {
         self.on(|c| set_process_gone(c, handle, at))
     }

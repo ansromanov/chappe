@@ -52,6 +52,7 @@ fn session(handle: &str, branch: &str, last_seen: i64) -> Session {
         steward: false,
         activity: None,
         ephemeral: false,
+        alive_at: None,
     }
 }
 

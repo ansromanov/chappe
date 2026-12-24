@@ -62,6 +62,7 @@ fn session(handle: &str, tool: &str, last_seen: i64, gone: Option<i64>) -> Sessi
         steward: false,
         activity: None,
         ephemeral: false,
+        alive_at: None,
     }
 }
 

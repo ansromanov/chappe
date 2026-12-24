@@ -60,6 +60,7 @@ pub(crate) const TABLES: &[Table] = &[
         "process_gone_at", "steward", "idle_since", "waiter_seen", "activity_tool",
         "activity_command", "activity_files", "activity_at", "activity_repo", "activity_root",
         "name_by_hand", "roles_by_hand", "project_by_hand", "ephemeral", "wake_blocked",
+        "alive_at",
     ]),
     table("topics", &["project", "name", "about", "created_by", "created_at"]),
     table("deliveries", &["message_id", "handle", "state", "delivered_at", "handed_at", "hands"]),

@@ -893,3 +893,52 @@ fn the_outcome_of_a_wake_is_counted_once_however_often_it_is_reported() {
         "a late report counts for nothing: {out}"
     );
 }
+
+/// Registers the audio session again, marked as a headless run.
+fn mark_ephemeral(w: &World) {
+    let again = NewSession {
+        roles: vec!["audio".into()],
+        project: "demo".into(),
+        session_id: Some("sid-audio".into()),
+        ephemeral: true,
+        ..NewSession::default()
+    };
+    let session = w.s.register(&mac(), again, T0 + 1).unwrap();
+    assert_eq!(session.handle, w.audio);
+}
+
+fn audio(w: &World) -> crate::registry::Session {
+    crate::registry::load(&w.s.conn(), &w.audio)
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn the_waiter_of_a_session_stored_as_ephemeral_takes_the_mark_away() {
+    let w = world();
+    mark_ephemeral(&w);
+    assert!(audio(&w).ephemeral);
+    w.s.wait_for_wake(&mac(), &w.audio, WaitCall::Start, T0 + 2)
+        .unwrap();
+    assert!(!audio(&w).ephemeral);
+}
+
+#[test]
+fn a_session_whose_process_the_host_sees_is_never_gone_or_closed() {
+    let w = world();
+    mark_ephemeral(&w);
+    let late = T0 + 3 * 86_400;
+    for now in [T0 + 60, T0 + 20 * 3600, T0 + 40 * 3600, late] {
+        w.s.note_processes(&mac_host(), &running("codex", &["sid-audio"]), now)
+            .unwrap();
+    }
+    assert_eq!(audio(&w).state(late), State::Idle);
+    assert!(!audio(&w).ended(late) && !audio(&w).closed(late));
+    assert!(audio_listed(&w, late));
+    // The process ends: the session goes as before.
+    w.s.note_processes(&mac_host(), &running("codex", &[]), late + 1)
+        .unwrap();
+    let gone = late + 3 * 3600;
+    assert_eq!(audio(&w).state(gone), State::Gone);
+    assert!(!audio_listed(&w, gone));
+}

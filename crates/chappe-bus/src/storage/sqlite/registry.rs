@@ -9,7 +9,7 @@ use crate::registry::{Filter, NewSession, Session, ephemeral_ttl};
 use crate::storage::{RegistryStore, StoredToken};
 use crate::store::{Agent, Result, TokenEntry};
 
-const COLUMNS: &str = "handle, machine, tool, roles, project, issue, branch, worktree, session_id, transcript, registered_at, last_seen, left_at, name, process_gone_at, steward, activity_tool, activity_command, activity_files, activity_at, activity_repo, activity_root, ephemeral";
+const COLUMNS: &str = "handle, machine, tool, roles, project, issue, branch, worktree, session_id, transcript, registered_at, last_seen, left_at, name, process_gone_at, steward, activity_tool, activity_command, activity_files, activity_at, activity_repo, activity_root, ephemeral, alive_at";
 
 fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
     let roles: String = row.get(3)?;
@@ -39,6 +39,7 @@ fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
             row.get(21)?,
         ),
         ephemeral: row.get(22)?,
+        alive_at: row.get(23)?,
     })
 }
 
@@ -58,10 +59,10 @@ pub(crate) fn live_sessions(
 ) -> rusqlite::Result<Vec<Session>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {COLUMNS} FROM sessions
-         WHERE left_at IS NULL AND (last_seen > ?1 OR steward = 1) AND (?2 IS NULL OR project = ?2)
+         WHERE left_at IS NULL AND (last_seen > ?1 OR alive_at > ?1 OR steward = 1) AND (?2 IS NULL OR project = ?2)
            AND (process_gone_at IS NULL OR last_seen > ?3 OR steward = 1)
            AND (?4 IS NULL OR branch = ?4) AND (?5 OR steward = 0)
-           AND (ephemeral = 0 OR last_seen > ?6 OR steward = 1)"
+           AND (ephemeral = 0 OR last_seen > ?6 OR alive_at > ?6 OR steward = 1)"
     ))?;
     let rows = stmt.query_map(
         params![
@@ -101,7 +102,7 @@ pub(crate) fn purge_sessions(
     silent_before: i64,
 ) -> rusqlite::Result<()> {
     conn.execute(
-        "DELETE FROM sessions WHERE last_seen < ?1
+        "DELETE FROM sessions WHERE last_seen < ?1 AND (alive_at IS NULL OR alive_at < ?1)
            AND (left_at IS NOT NULL OR (last_seen < ?2 AND steward = 0))",
         params![seen_before, silent_before],
     )?;

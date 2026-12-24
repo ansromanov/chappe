@@ -6,13 +6,14 @@ use crate::storage::{RegistryStore, StoredToken};
 use crate::store::{Agent, Result, TokenEntry};
 
 fn live(s: &Session, filter: &Filter<'_>, now: i64) -> bool {
+    let heard = s.last_seen.max(s.alive_at.unwrap_or(0));
     s.left_at.is_none()
-        && (s.last_seen > now - crate::policy::globals::gone_after() || s.steward)
+        && (heard > now - crate::policy::globals::gone_after() || s.steward)
         && filter.project.is_none_or(|p| s.project == p)
         && (s.process_gone_at.is_none()
             || s.last_seen > now - crate::policy::globals::process_gone_after()
             || s.steward)
-        && (!s.ephemeral || s.last_seen > now - ephemeral_ttl() || s.steward)
+        && (!s.ephemeral || heard > now - ephemeral_ttl() || s.steward)
         && filter.branch.is_none_or(|b| s.branch.as_deref() == Some(b))
         && (filter.include_stewards || !s.steward)
         && filter
@@ -77,6 +78,7 @@ macro_rules! registry_over_state {
                     st.sessions.retain(|_, f| {
                         let s = &f.session;
                         !(s.last_seen < seen_before
+                            && s.alive_at.is_none_or(|t| t < seen_before)
                             && (s.left_at.is_some() || (s.last_seen < silent_before && !s.steward)))
                     })
                 });
@@ -142,6 +144,7 @@ macro_rules! registry_over_state {
                     last_seen: now,
                     left_at: None,
                     process_gone_at: None,
+                    alive_at: None,
                     steward,
                     activity: None,
                     ephemeral: new.ephemeral,

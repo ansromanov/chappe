@@ -425,6 +425,7 @@ mod decide {
             steward: false,
             activity: None,
             ephemeral: false,
+            alive_at: None,
         }
     }
 

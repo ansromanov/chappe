@@ -102,6 +102,8 @@ pub trait WakeStore {
         tool: &str,
         seen_after: i64,
     ) -> Result<Vec<ProcessRecord>>;
+    /// Notes that the host daemon saw a live process of the session now.
+    fn set_alive(&self, handle: &str, now: i64) -> Result<()>;
     /// Sets when the process of the session was found missing (`None`: it is there).
     fn set_process_gone(&self, handle: &str, at: Option<i64>) -> Result<()>;
     /// Why the session cannot be woken, if a wake of it failed for good.
@@ -141,6 +143,7 @@ pub(crate) const METHODS: &[&str] = &[
     "waiter_polled",
     "end_idle",
     "process_records",
+    "set_alive",
     "set_process_gone",
     "wake_blocked",
     "set_wake_blocked",

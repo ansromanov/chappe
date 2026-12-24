@@ -69,7 +69,15 @@ drops out of `chappe who`, the owner's page and role and project messages, the s
 whose process is gone; a message to its handle still reaches it, and its next signal brings it back.
 
 A run counts as headless when `CHAPPE_EPHEMERAL` says so (`1` or `0` decides either way), when it is
-`claude -p` (`CLAUDE_CODE_ENTRYPOINT=sdk-cli`), or in CI (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`). An
+`claude -p` (`CLAUDE_CODE_ENTRYPOINT=sdk-cli`), or in CI (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`).
+
+A session served by `claude remote-control` has `sdk-cli` too, yet it is long-lived: it is not
+headless. It is told by the arguments of its own Claude process (`CLAUDE_PID`), which carry
+`--sdk-url` and `--input-format stream-json`; a `claude -p` started inside it has its own process
+and stays headless. When the arguments cannot be read, the entrypoint decides. A session stored as
+ephemeral by an older client loses the mark when its waiter starts at the end of its next turn.
+
+An
 app on the Agent SDK, or a `codex exec` launcher, sets `CHAPPE_EPHEMERAL=1` itself; a dev container
 that exports `CI` for an interactive session sets `CHAPPE_EPHEMERAL=0`. `chappe register
 --ephemeral` marks a session by hand, whatever the environment says. A registration without the mark
