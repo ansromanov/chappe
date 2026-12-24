@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.22.0 (2026-12-24)
+
+### Bug fixes
+- Delivery wording, usage counting and subagent attribution (#333)
+
+### Features
+- Several GitHub Apps, one directory each (#334)
+
 ## v0.21.0 (2026-12-24)
 
 ### Bug fixes
