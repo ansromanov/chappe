@@ -292,6 +292,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+      - name: Tests of the release workflow
+        run: python3 -m unittest scripts/test_release_workflow.py
       - name: A change to production code comes with a test
         run: python3 scripts/require-tests.py "origin/${{ github.base_ref }}"
         env:
