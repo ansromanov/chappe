@@ -99,6 +99,15 @@ pub struct DayRow {
     pub direct: i64,
 }
 
+/// The sessions of one tool on one machine that used something in the window.
+#[derive(Debug, PartialEq, Eq)]
+pub struct MachineRow {
+    pub machine: String,
+    pub tool: String,
+    pub sessions: usize,
+    pub tokens: i64,
+}
+
 #[derive(Debug, Default)]
 pub struct UsageView {
     pub enabled: bool,
@@ -110,6 +119,8 @@ pub struct UsageView {
     pub agents: Vec<AgentRow>,
     /// Project and its sums, without test projects.
     pub projects: Vec<(String, Sums)>,
+    /// Sessions by machine and tool, without test projects.
+    pub machines: Vec<MachineRow>,
     /// What test projects used, when they used anything.
     pub tests: Option<Sums>,
 }
@@ -143,7 +154,11 @@ impl Store {
 
     /// The facts at `now`, without the test projects.
     pub fn dash_facts(&self, now: i64) -> Result<Facts> {
-        let th = self.thresholds();
+        self.dash_facts_with(now, &self.thresholds())
+    }
+
+    /// [`Store::dash_facts`] for another statistics window than the configured one.
+    pub fn dash_facts_with(&self, now: i64, th: &Thresholds) -> Result<Facts> {
         let span = th.attention_window.max(th.pulse_hours * 3600);
         let since = (now - span).min(th.window_start(now) - 1);
         let mut facts = self.atomic(|tx| {
@@ -216,8 +231,7 @@ impl Store {
 
     /// The usage of the statistics window: by account, agent, project and day. The money of
     /// test projects stays where it was spent; their messages are left out.
-    pub fn dash_usage(&self, now: i64) -> Result<UsageView> {
-        let th = self.thresholds();
+    pub fn dash_usage(&self, now: i64, th: &Thresholds) -> Result<UsageView> {
         let since = th.window_start(now);
         let report = |by| -> Result<Report> {
             self.usage_report(&Query {
@@ -331,6 +345,21 @@ impl Store {
             .filter(|r| !tests.is_test(&r.key))
             .map(|r| (r.key.clone(), Sums::of(r)))
             .collect();
+        let mut by_machine: BTreeMap<(&str, &str), (BTreeSet<&str>, i64)> = BTreeMap::new();
+        for r in rows.iter().filter(|r| !tests.is_test(&r.project)) {
+            let entry = by_machine.entry((&r.machine, &r.tool)).or_default();
+            entry.0.insert(&r.session);
+            entry.1 += r.input + r.cache_read + r.cache_write + r.output;
+        }
+        let machines = by_machine
+            .into_iter()
+            .map(|((machine, tool), (sessions, tokens))| MachineRow {
+                machine: machine.to_string(),
+                tool: tool.to_string(),
+                sessions: sessions.len(),
+                tokens,
+            })
+            .collect();
         let days = (since.div_euclid(DAY)..=now.div_euclid(DAY))
             .map(|day| {
                 let (y, m, d) = crate::usage::money::date(day);
@@ -366,6 +395,7 @@ impl Store {
                 .collect(),
             agents,
             projects,
+            machines,
             tests: tested,
         })
     }

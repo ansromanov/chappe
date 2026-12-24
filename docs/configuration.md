@@ -94,6 +94,8 @@ Times are seconds, or a string ending in `s`, `m`, `h` or `d`.
 | `dashboard.live_max_age` | 10m | no |
 | `dashboard.table_rows` | 10 | no |
 | `dashboard.subagent_live_after` | 10m | no |
+| `dashboard.period_short` | 1d | no |
+| `dashboard.period_long` | 30d | no |
 
 What the `dashboard.*` settings mean is in [The owner's pages](dashboard.md#settings). The order is:
 built-in default, then the policy file. A repository's `.chappe.yaml` cannot set them, and there is

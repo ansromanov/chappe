@@ -1,4 +1,5 @@
 use super::*;
+use crate::policy::Policy;
 use crate::storage::{ClosedAsk, Mode};
 
 const NOW: i64 = 2_000_000_000;
@@ -412,4 +413,16 @@ fn what_the_owner_marked_seen_is_not_listed_again_and_a_dead_one_has_no_button()
     assert_eq!(again, [(5, false), (6, true)]);
     f.seen = [4, 5].into_iter().collect();
     assert_eq!(needs(&f, &th()).len(), 1);
+}
+
+#[test]
+fn a_window_of_a_day_or_less_is_rolling_hours_and_a_longer_one_whole_days() {
+    const HOUR: i64 = 3600;
+    let day = 86_400;
+    let now = 100 * day + 5 * HOUR + 120;
+    let mut th = th();
+    th.stats_window = day;
+    assert_eq!(th.window_start(now), 99 * day + 5 * HOUR);
+    th.stats_window = 7 * day;
+    assert_eq!(th.window_start(now), 94 * day);
 }

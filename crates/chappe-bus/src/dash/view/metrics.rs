@@ -1,11 +1,14 @@
 //! "Metrics": usage from the query layer of the usage statistics, then delivery. Charts are
 //! inline SVG with a table behind them.
 
+mod charts;
+
 use std::fmt::Write;
 
+use self::charts::{chart, line};
 use super::{Frame, shell, top};
 use crate::dash::advice::account_advice;
-use crate::dash::facts::{AccountView, AgentRow, LimitReading, Sums, UsageView};
+use crate::dash::facts::{AccountView, AgentRow, LimitReading, MachineRow, Sums, UsageView};
 use crate::dash::model::{Delivery, Reason, Thresholds, percent};
 use crate::html::escape;
 use crate::stats::{WakeCount, WebhookHealth};
@@ -25,7 +28,7 @@ pub fn metrics_page(
     th: &Thresholds,
     now: i64,
 ) -> String {
-    let window = f.span(th.stats_window);
+    let window = period(f, th.stats_window);
     let mut body = String::from("<section>");
     body.push_str(&top(
         f.t("Usage and talk", "Расход и общение"),
@@ -35,6 +38,7 @@ pub fn metrics_page(
             f.t("all machines and subagents", "все машины и субагенты")
         ),
     ));
+    body.push_str(&periods(f, th));
     if !u.enabled {
         let _ = write!(
             body,
@@ -76,15 +80,87 @@ pub fn metrics_page(
     body.push_str(&advice(f, u, th));
     body.push_str(&agents(f, u, th.table_rows));
     body.push_str(&projects(f, u, th.table_rows));
+    body.push_str(&machines(f, &u.machines));
     body.push_str("</section><section>");
     body.push_str(&top(
         f.t("Delivery", "Доставка"),
         &format!("{} {window}", f.t("over", "за")),
     ));
+    if th.retention > 0 && th.retention < th.stats_window {
+        let _ = write!(
+            body,
+            r#"<p class="note">{} {}.</p>"#,
+            f.t(
+                "Delivery covers less than the period: messages are kept for",
+                "Доставка охватывает меньше периода: сообщения хранятся"
+            ),
+            f.span(th.retention)
+        );
+    }
     body.push_str(&delivery(f, d, th));
     body.push_str(&logs(f, other, now));
     body.push_str("</section>");
     shell(f, "/stats", f.t("Metrics", "Метрики"), &body)
+}
+
+/// A period in words: up to a day in hours.
+fn period(f: Frame, secs: i64) -> String {
+    if secs <= 86_400 && secs % 3600 == 0 {
+        format!("{} {}", secs / 3600, f.t("h", "ч"))
+    } else {
+        f.span(secs)
+    }
+}
+
+fn periods(f: Frame, th: &Thresholds) -> String {
+    let links: String = th
+        .periods()
+        .into_iter()
+        .map(|(key, secs)| {
+            let current = if secs == th.stats_window {
+                r#" aria-current="true""#
+            } else {
+                ""
+            };
+            format!(
+                r#"<a href="/stats?period={key}"{current}>{}</a>"#,
+                period(f, secs)
+            )
+        })
+        .collect();
+    format!(
+        r#"<nav class="filters" aria-label="{}">{links}</nav>"#,
+        f.t("Period", "Период")
+    )
+}
+
+fn machines(f: Frame, lines: &[MachineRow]) -> String {
+    let rows: String = lines
+        .iter()
+        .map(|m| {
+            format!(
+                r#"<tr><td><b>{}</b></td><td>{}</td><td class="n">{}</td><td class="n">{}</td></tr>"#,
+                escape(&m.machine),
+                escape(&m.tool),
+                m.sessions,
+                big(f, m.tokens)
+            )
+        })
+        .collect();
+    table_card(
+        f,
+        f.t(
+            "Sessions by machine and tool",
+            "Сессии по машинам и инструментам",
+        ),
+        &[
+            (f.t("Machine", "Машина"), false),
+            (f.t("Tool", "Инструмент"), false),
+            (f.t("Sessions", "Сессий"), true),
+            (f.t("Tokens", "Токенов"), true),
+        ],
+        &rows,
+    )
 }
 
 /// A large number with a short unit: `486M`, `1,9 млн`.
@@ -162,49 +238,6 @@ fn tiles(f: Frame, u: &UsageView) -> String {
             ),
             ""
         ),
-    )
-}
-
-/// Two series stacked by day.
-fn chart(f: Frame, title: &str, names: [&str; 2], days: &[(i64, i64, i64)]) -> String {
-    const W: i64 = 420;
-    const H: i64 = 190;
-    let max = days.iter().map(|d| d.1 + d.2).max().unwrap_or(0).max(1);
-    let step = (W - 20) / (days.len().max(1) as i64);
-    let mut bars = String::new();
-    let mut rows = String::new();
-    for (i, (day, a, b)) in days.iter().enumerate() {
-        let x = 10 + i as i64 * step + step / 2;
-        let height = |n: i64| n * (H - 50) / max;
-        let (ha, hb) = (height(*a), height(*b));
-        let base = H - 28;
-        let label = f.day(*day);
-        let _ = write!(
-            bars,
-            r#"<rect class="f-accent" x="{bx}" y="{ay}" width="{w}" height="{ha}"/><rect class="f-warn" x="{bx}" y="{by}" width="{w}" height="{hb}"/><text x="{x}" y="{ty}" text-anchor="middle">{total}</text><text x="{x}" y="{ly}" text-anchor="middle">{label}</text>"#,
-            bx = x - step / 3,
-            w = (step * 2 / 3).max(2),
-            ay = base - ha,
-            by = base - ha - hb,
-            ty = base - ha - hb - 5,
-            total = big(f, a + b),
-            ly = H - 8,
-        );
-        let _ = write!(
-            rows,
-            r#"<tr><td>{label}</td><td class="n">{}</td><td class="n">{}</td></tr>"#,
-            big(f, *a),
-            big(f, *b)
-        );
-    }
-    format!(
-        r#"<div class="chart"><h2>{title}</h2><svg viewBox="0 0 {W} {H}" role="img" aria-label="{title}">{bars}</svg><p class="note legend"><i class="k-accent"></i>{} <i class="k-warn"></i>{}</p><details class="data"><summary>{}</summary><div class="scroll"><table><tr><th>{}</th><th class="n">{}</th><th class="n">{}</th></tr>{rows}</table></div></details></div>"#,
-        names[0],
-        names[1],
-        f.t("As a table", "Таблицей"),
-        f.t("Day", "День"),
-        names[0],
-        names[1],
     )
 }
 
@@ -617,59 +650,6 @@ fn delivery(f: Frame, d: &Delivery, th: &Thresholds) -> String {
     ));
     out.push_str("</div>");
     out
-}
-
-/// The share delivered in time by day, with the goal as a dashed line.
-fn line(f: Frame, th: &Thresholds, days: &[(i64, Option<i64>, usize)]) -> String {
-    const W: i64 = 420;
-    const H: i64 = 190;
-    let y = |v: i64| H - 28 - v * (H - 50) / 100;
-    let step = (W - 40) / (days.len().max(2) as i64 - 1).max(1);
-    let points: Vec<String> = days
-        .iter()
-        .enumerate()
-        .filter_map(|(i, d)| Some(format!("{},{}", 20 + i as i64 * step, y(d.1?))))
-        .collect();
-    let labels: String = days
-        .iter()
-        .enumerate()
-        .map(|(i, d)| {
-            format!(
-                r#"<text x="{}" y="{}" text-anchor="middle">{}</text>"#,
-                20 + i as i64 * step,
-                H - 8,
-                f.day(d.0)
-            )
-        })
-        .collect();
-    let rows: String = days
-        .iter()
-        .map(|d| {
-            let share = d.1.map_or_else(|| "—".to_string(), |v| format!("{v} %"));
-            format!(
-                r#"<tr><td>{}</td><td class="n">{share}</td><td class="n">{}</td></tr>"#,
-                f.day(d.0),
-                d.2
-            )
-        })
-        .collect();
-    let title = format!(
-        "{} {}, %",
-        f.t("Delivered within", "Доставлено за"),
-        f.span(th.delivery_target)
-    );
-    format!(
-        r#"<div class="chart"><h2>{title}</h2><svg viewBox="0 0 {W} {H}" role="img" aria-label="{title}"><line class="goal" x1="10" x2="{x2}" y1="{gy}" y2="{gy}"/><text x="14" y="{ty}">{} {}</text><polyline class="trend" points="{}"/>{labels}</svg><details class="data"><summary>{}</summary><div class="scroll"><table><tr><th>{}</th><th class="n">%</th><th class="n">{}</th></tr>{rows}</table></div></details></div>"#,
-        f.t("goal", "цель"),
-        th.delivery_goal,
-        points.join(" "),
-        f.t("As a table", "Таблицей"),
-        f.t("Day", "День"),
-        f.t("Messages", "Сообщений"),
-        x2 = W - 10,
-        gy = y(th.delivery_goal),
-        ty = y(th.delivery_goal) - 6,
-    )
 }
 
 fn logs(f: Frame, other: &OtherLogs<'_>, now: i64) -> String {
