@@ -89,6 +89,14 @@ fn short(v: &Value) -> String {
     }
 }
 
+/// A count the log of the tool may not tell.
+fn known(v: &Value) -> String {
+    match v.is_null() {
+        true => "no data".into(),
+        false => short(v),
+    }
+}
+
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
@@ -111,10 +119,12 @@ fn rows_table(key: &str, rows: &[Value], total: Option<&Value>, currency: &str) 
             "INPUT",
             "CACHE-READ",
             "CACHE-WRITE",
+            "OF-IT-1H",
             "OUTPUT",
             "SUBAGENTS",
             "ANSWERS",
             "DIRECT",
+            "SUBAGENT-MSGS",
             "CHAPPE",
             "WEIGHTED",
             "LIST-USD",
@@ -135,14 +145,12 @@ fn rows_table(key: &str, rows: &[Value], total: Option<&Value>, currency: &str) 
             short(&r["input"]),
             short(&r["cache_read"]),
             short(&r["cache_write"]),
+            short(&r["cache_write_1h"]),
             short(&r["output"]),
             short(&r["subagent_tokens"]),
             short(&r["calls"]),
-            if r["direct"].is_null() {
-                "no data".into()
-            } else {
-                short(&r["direct"])
-            },
+            known(&r["direct"]),
+            known(&r["direct_subagent"]),
             short(&r["bus"]),
             format!("{:.2}{assumed}", r["weighted"].as_f64().unwrap_or(0.0)),
             r["list_price"]

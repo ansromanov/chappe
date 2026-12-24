@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use super::prices::Prices;
-use super::report::{Data, finding_name};
+use super::report::{Data, finding_name, session_of};
 use crate::policy::{self, Policy};
 use crate::storage::{AskOutcome, FailedWakes, FormatRow, LeaseWait, UsageRow};
 
@@ -109,34 +109,51 @@ fn percent(part: i64, whole: i64) -> i64 {
 }
 
 fn long_context(f: &Facts, l: &Limits, out: &mut Vec<Finding>) {
-    let mut sessions: BTreeMap<(&str, &str), (String, i64, i64)> = BTreeMap::new();
+    // By session: its name in a finding, the name it shares with others, cache read, answers.
+    let mut sessions: BTreeMap<(&str, &str), (String, String, i64, i64)> = BTreeMap::new();
     for r in f.data.usage.iter().filter(|r| r.at >= f.since) {
         let s = sessions
             .entry((&r.machine, &r.session))
-            .or_insert_with(|| (finding_name(r), 0, 0));
-        s.1 += r.cache_read;
-        s.2 += r.calls;
+            .or_insert_with(|| (finding_name(r), session_of(r), 0, 0));
+        s.2 += r.cache_read;
+        s.3 += r.calls;
     }
-    let mut per_call: Vec<(i64, &str)> = sessions
+    let mut per_call: Vec<(i64, &str, &str)> = sessions
         .values()
-        .filter(|s| s.2 >= l.cache_min_calls)
-        .map(|s| (s.1 / s.2.max(1), s.0.as_str()))
+        .filter(|s| s.3 >= l.cache_min_calls)
+        .map(|s| (s.2 / s.3.max(1), s.0.as_str(), s.1.as_str()))
         .collect();
     per_call.sort_unstable();
     if per_call.len() < 3 {
         return;
     }
     let median = per_call[(per_call.len() - 1) / 2].0;
-    for (value, name) in per_call.iter().rev() {
-        if *value > median.saturating_mul(l.cache_factor) && median > 0 {
-            out.push(finding(
-                "long-context",
-                *name,
-                format!("{value} cached tokens read per answer"),
-                format!("{} times the median of {median}", l.cache_factor),
-                "its context has grown too long: finish the block and start a new session",
-            ));
+    // Sessions that show under one name are one finding, the largest first.
+    let mut found: Vec<(&str, &str, i64, usize)> = Vec::new();
+    for (value, name, shared) in per_call.iter().rev() {
+        if *value <= median.saturating_mul(l.cache_factor) || median <= 0 {
+            continue;
         }
+        match found.iter_mut().find(|g| g.0 == *shared) {
+            Some(group) => group.3 += 1,
+            None => found.push((shared, name, *value, 1)),
+        }
+    }
+    for (shared, name, value, n) in found {
+        let (subject, value) = match n {
+            1 => (name, format!("{value} cached tokens read per answer")),
+            _ => (
+                shared,
+                format!("up to {value} cached tokens read per answer, {n} sessions"),
+            ),
+        };
+        out.push(finding(
+            "long-context",
+            subject,
+            value,
+            format!("{} times the median of {median}", l.cache_factor),
+            "its context has grown too long: finish the block and start a new session",
+        ));
     }
 }
 
@@ -233,7 +250,8 @@ fn refusals(f: &Facts, out: &mut Vec<Finding>) {
 /// The last weekly reading of each account that has not reset: (tool, account, percent).
 fn this_week(f: &Facts) -> Vec<(String, String, i64)> {
     let mut last: BTreeMap<(&str, &str), (i64, i64, i64)> = BTreeMap::new();
-    for l in f.data.limits.iter().filter(|l| l.window == "seven_day") {
+    let readings = f.data.limits.iter();
+    for l in readings.filter(|l| l.window == "seven_day" && l.observed_at >= f.since) {
         let e = last.entry((&l.tool, &l.account)).or_default();
         if l.observed_at >= e.0 {
             *e = (l.observed_at, l.used_permille / 10, l.resets_at);
@@ -282,8 +300,13 @@ fn accounts(f: &Facts, l: &Limits, out: &mut Vec<Finding>) {
         }
     }
     for (account, weeks) in weeks {
+        // The last of the three weeks ended inside the window asked for.
+        let recent = weeks
+            .keys()
+            .next_back()
+            .is_some_and(|hour| (hour + 1) * 3600 > f.since);
         let last: Vec<i64> = weeks.values().rev().take(3).copied().collect();
-        if last.len() == 3 && last.iter().all(|u| *u < l.week_low_percent) {
+        if recent && last.len() == 3 && last.iter().all(|u| *u < l.week_low_percent) {
             out.push(finding(
                 "account-idle",
                 label(f, account),
@@ -299,8 +322,7 @@ fn accounts(f: &Facts, l: &Limits, out: &mut Vec<Finding>) {
 }
 
 fn weighted(f: &Facts, r: &UsageRow) -> f64 {
-    let (w, _) = f.prices.weights(&r.model, r.at.div_euclid(DAY));
-    w.of(r.input, r.cache_read, r.cache_write, r.output)
+    f.prices.weights(&r.model, r.at.div_euclid(DAY)).0.of(r)
 }
 
 fn takes_the_day(f: &Facts, l: &Limits, out: &mut Vec<Finding>) {

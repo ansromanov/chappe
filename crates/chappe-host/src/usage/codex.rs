@@ -150,7 +150,7 @@ pub(super) fn line(state: &mut State, thread: &mut Thread, text: &str) {
                 model,
                 at,
             );
-            let mut counts = [0; 6];
+            let mut counts = [0; super::COUNTERS];
             // The input of Codex holds what came from the cache.
             counts[INPUT] = (new[0] - new[1] - new[2]).max(0);
             counts[CACHE_READ] = new[1];

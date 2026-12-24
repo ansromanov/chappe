@@ -39,7 +39,9 @@ impl<T: OnConn> UsageStore for T {
                     r.cache_write,
                     r.output,
                     r.calls,
-                    r.direct
+                    r.direct,
+                    r.cache_write_1h,
+                    r.direct_sub
                 ])?;
             }
             Ok(())
@@ -64,6 +66,8 @@ impl<T: OnConn> UsageStore for T {
                     output: r.get(12)?,
                     calls: r.get(13)?,
                     direct: r.get(14)?,
+                    cache_write_1h: r.get(15)?,
+                    direct_sub: r.get(16)?,
                 })
             })
         })

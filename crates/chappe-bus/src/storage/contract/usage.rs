@@ -41,6 +41,30 @@ contract_tests! {
         assert_eq!((rows.len(), rows[0].input, rows[0].cache_read), (1, 9, 90));
         assert!(read(&s, |t| t.usage_since(T + 1)).is_empty());
     }
+    a_subagent_of_a_registered_session_keeps_the_project_it_worked_in => |s| {
+        let handle = seed_session(&s);
+        let sub = |project: &str, model: &str| UsageRow {
+            subagent: "dev".into(), project: project.into(), model: model.into(), ..row(T, 1)
+        };
+        read(&s, |t| t.put_usage(&[sub("elsewhere", "model-a"), sub("", "model-b")]));
+        let mut got: Vec<_> = read(&s, |t| t.usage_since(0))
+            .into_iter()
+            .map(|r| (r.model, r.project, r.handle))
+            .collect();
+        got.sort();
+        assert_eq!(got, vec![
+            ("model-a".to_string(), "elsewhere".to_string(), handle.clone()),
+            ("model-b".to_string(), "demo".to_string(), handle),
+        ]);
+    }
+    the_parts_of_a_counter_are_kept_and_rolled_up => |s| {
+        let part = |at| UsageRow { cache_write_1h: 2, direct_sub: 1, ..row(at, 3) };
+        read(&s, |t| t.put_usage(&[part(T), part(T + 3600)]));
+        read(&s, |t| t.put_usage(&[part(T)]));
+        read(&s, |t| t.roll_up_usage(T + DAY));
+        let got = read(&s, |t| t.usage_since(0));
+        assert_eq!((got[0].cache_write_1h, got[0].direct_sub), (4, 2));
+    }
     old_hours_become_one_day_once => |s| {
         read(&s, |t| t.put_usage(&[row(T, 1), row(T + 3600, 2), row(T + 7200, 3), row(T + DAY, 4)]));
         for _ in 0..2 {

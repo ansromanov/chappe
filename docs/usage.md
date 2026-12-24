@@ -30,9 +30,11 @@ The daemon (`chappe-host`) reads the session logs that Claude Code and Codex wri
 report with a fixed schema. The service refuses a report with any other field, a value that is
 not a short identifier, or a negative number.
 
-- Per session, hour and model: the session id of the tool, the project (the name of the
-  repository of the working directory; empty outside a git checkout), the type of the subagent,
-  the model, and six counters: input, cache read, cache write, output, answers, direct messages.
+- Per session, hour and model: the session id of the tool, the project (the name in
+  `.chappe.yaml` of the working copy, else the name of the repository of the working directory;
+  empty outside a git checkout), the type of the subagent, the model, and eight counters: input,
+  cache read, cache write, of it kept for an hour, output, answers, direct messages, of them
+  inside the session.
 - Per account: a hash of its id salted by this service, the tool, and the kind of plan.
 - Per account and limit window: the used share and the time of the reset.
 - A tool and a version, when a log has a format the daemon does not know.
@@ -41,11 +43,23 @@ No text, prompt, file name, path, command, addressee, mail address, name or orga
 sent. The daemon keeps how far it has read, and the local account id, in
 `usage-state.json` in its state directory (`~/.local/state/chappe`), readable by its owner only.
 
+Update the service before the daemons: an older service refuses a report with a counter it does
+not know (the daemon keeps it and sends it again). A daemon that gained a counter reads the logs
+of the last 30 days once more; the rows are replaced, never added twice.
+
+### Where a subagent works
+
+The log of a subagent often keeps the directory of the session that started it. A subagent
+counts for the repository it last worked in: a `cd` into an absolute path at the start of a
+command, or a file it wrote with an edit tool; without either, the directory of its log line.
+The paths stay on the machine. Subagents of one type in one session, model and hour are one row:
+if they worked in different repositories, the one with the most tokens names it.
+
 Sources per tool:
 
 | Tool | Tokens | Direct messages | Account | Limits |
 |---|---|---|---|---|
-| Claude Code | `message.usage` of the answers in every config directory, `subagents/` included; each message id once | `SendMessage` tool calls | `oauthAccount` in `.claude.json` | the status line input (below) |
+| Claude Code | `message.usage` of the answers in every config directory, `subagents/` included; each message id once | `SendMessage` tool calls, to own subagents counted apart | `oauthAccount` in `.claude.json` | the status line input (below) |
 | Codex | differences of the cumulative `token_count` totals | no data | `creator_account_id` of the log | `rate_limits` of the log |
 | other tools | no data | no data | no data | no data |
 
@@ -63,6 +77,10 @@ line of the settings; a status line you have already stays, after `--`:
 It writes only the two percentages and reset times, for the host daemon to read. Without it the
 limit of a Claude account is shown as not known; nothing is estimated.
 
+A Remote Control session runs headless (`--print`) and draws no status line, so it never
+reports them. We know of no other documented source (the hooks and the session log carry none):
+an account used only that way stays not known.
+
 ## Definitions
 
 Every number is counted from the rows of the reports; hours are kept 30 days, then one row a day,
@@ -73,11 +91,13 @@ for ever. Days are UTC.
 | `input` | input tokens not read from or written to the cache | Claude `input_tokens`; Codex `input_tokens` less cached and cache write | other tools |
 | `cache_read` | tokens read from the cache | `cache_read_input_tokens`, `cached_input_tokens` | other tools |
 | `cache_write` | tokens written to the cache | `cache_creation_input_tokens`, `cache_write_input_tokens` | other tools |
+| `cache_write_1h` | of `cache_write`, kept for an hour (the rest for 5 minutes) | `cache_creation.ephemeral_1h_input_tokens` | every tool but Claude Code: 0 |
 | `output` | tokens the model wrote, reasoning included | `output_tokens` | other tools |
 | `total` | the four above | | |
 | `subagent_tokens` | of `total`, used by subagents (counted for their parent session) | `subagents/`, Codex thread spawns | |
 | `calls` | answers of the model | one per message id (Claude) or per growth of the totals (Codex) | |
-| `direct` | messages an agent sent past chappe | `SendMessage` calls | every tool but Claude Code: "no data" |
+| `direct` | messages an agent sent past chappe to another session | `SendMessage` calls whose `recipient_kind` is not `agent` or `main`; older logs: not to `main` or a subagent id | every tool but Claude Code: "no data" |
+| `direct_subagent` | messages between a session and its own subagents | the other `SendMessage` calls; rows older than the counter show them in `direct` | the same |
 | `bus` | messages from a registered session to another through chappe (not to the owner, a bot, everyone or oneself; test projects left out) | counted from the messages; for deleted ones from the counters written when stored | has no model and no subagent: the row `-` |
 | `weighted` | the tokens priced per class at the model's list price (USD) | the price table | a model without a price gets assumed weights, marked `*` |
 | `list_price` | the same, only where the model has a list price | the price table | empty for a model without one |
@@ -100,9 +120,11 @@ Two numbers that are never mixed:
 2. **The same usage at list prices**, to see how many times over the subscription pays for itself.
 
 Prices are configuration: `CHAPPE_USAGE_FILE` names a JSON file, read when it is needed. No
-subscription price is shipped. List prices are shipped (Anthropic as of 2026-11-03, OpenAI as
-read on 2026-12-23, standard tier, short context, cache writes at the short-lived rate); they are
-also the weights. An entry of the file replaces the shipped one from its `from` date on. A model
+subscription price is shipped. List prices are shipped (Anthropic as read on 2026-12-24, Claude
+Haiku 5.5 at the rate for prompts up to 100,000 tokens; OpenAI as read on 2026-12-23, standard
+tier, short context); cache writes kept for 5 minutes and for an hour have their own prices
+(`cache_write` and, optional in the file, `cache_write_1h`). They are also the weights.
+An entry of the file replaces the shipped one from its `from` date on. A model
 newer than the shipped table has no list price until the file gives it one.
 
 ```json
@@ -113,7 +135,7 @@ newer than the shipped table has no list price until the file gives it one.
   },
   "models": [
     { "model": "example-model", "from": "2026-12-01",
-      "input": 1, "cache_read": 0.1, "cache_write": 1.25, "output": 5 }
+      "input": 1, "cache_read": 0.1, "cache_write": 1.25, "cache_write_1h": 2, "output": 5 }
   ]
 }
 ```
@@ -125,6 +147,11 @@ The hash of an account is what `chappe usage --by account` shows before it has a
 Each finding has its number, the limit it passed and what to do, and names sessions, projects,
 machines and account labels only. The limits are `review.*` of the
 [policy](configuration.md#policy).
+
+The test projects (`CHAPPE_TEST_PROJECTS`) are left out of the review. `--since` holds for every
+rule: a reading or log format older than it is not reported (at most two days for formats,
+and `account-idle` needs its third week to end inside it); `host` and `resource-wait` describe
+the present. Sessions that show under one name are one `long-context` finding.
 
 | Rule | Found when | Setting (default) |
 |---|---|---|

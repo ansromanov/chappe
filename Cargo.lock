@@ -263,6 +263,7 @@ name = "chappe-host"
 version = "0.21.0"
 dependencies = [
  "chappe-bus",
+ "chappe-repo",
  "serde",
  "serde_json",
  "sha2",

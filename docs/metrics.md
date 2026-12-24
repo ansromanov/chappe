@@ -61,8 +61,8 @@ Notes on reading some of them:
 | `chappe_sessions` | gauge | `state`, `tool` | Sessions that have not ended, by state (active, idle) and tool. |
 | `chappe_wakes` | gauge | `state` | Wake requests, by state (pending, claimed, done, expired). |
 | `chappe_approvals` | gauge | `state` | Approval requests, by state (pending, approved, denied, expired). |
-| `chappe_usage_tokens_total` | counter | `tool`, `machine`, `project`, `model`, `class` | Tokens the sessions used, by class (input, cache_read, cache_write, output). See [usage](usage.md). |
-| `chappe_usage_messages_total` | counter | `tool`, `machine`, `project`, `way` | Messages of the sessions, by way (direct or chappe). |
+| `chappe_usage_tokens_total` | counter | `tool`, `machine`, `project`, `model`, `class` | Tokens the sessions used, by class (input, cache_read, cache_write, cache_write_1h, output; `cache_write` is the writes not kept for an hour, so the classes add up). See [usage](usage.md). |
+| `chappe_usage_messages_total` | counter | `tool`, `machine`, `project`, `way` | Messages of the sessions, by way (direct, subagent or chappe). |
 | `chappe_usage_limit_used_percent` | gauge | `account`, `tool`, `window` | The used share of a subscription limit window that has not reset. |
 | `chappe_database_size_bytes` | gauge | – | Size of the database in bytes. |
 | `chappe_database_schema_version` | gauge | – | The schema version of the database. |

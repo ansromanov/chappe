@@ -42,6 +42,8 @@ fn usage_row(r: &Row) -> Result<UsageRow> {
         output: r.try_get(12)?,
         calls: r.try_get(13)?,
         direct: r.try_get(14)?,
+        cache_write_1h: r.try_get(15)?,
+        direct_sub: r.try_get(16)?,
     })
 }
 
@@ -55,7 +57,7 @@ on_both! {
                     c.execute(&text, &[
                         &r.machine, &r.tool, &r.session, &r.subagent, &r.model, &r.at, &r.account,
                         &r.project, &r.handle, &r.input, &r.cache_read, &r.cache_write, &r.output,
-                        &r.calls, &r.direct,
+                        &r.calls, &r.direct, &r.cache_write_1h, &r.direct_sub,
                     ])?;
                 }
                 Ok(())

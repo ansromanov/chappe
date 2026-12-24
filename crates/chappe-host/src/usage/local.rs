@@ -60,6 +60,14 @@ fn origin(config: &str) -> Option<&str> {
     None
 }
 
+/// The project the repository file of the checkout at `root` names.
+fn named(root: &Path) -> Option<String> {
+    let read = |name: &str| std::fs::read_to_string(root.join(name)).ok();
+    let [dotted, plain] = chappe_repo::NAMES.map(read);
+    let (_, text) = chappe_repo::pick(dotted, plain).ok()??;
+    chappe_repo::parse(&text).ok()?.project
+}
+
 /// The project of a session in `cwd`: the repository of its checkout (a worktree counts for
 /// its repository). Empty outside a checkout: a directory name alone is not sent.
 pub(super) fn project(cwd: &Path) -> String {
@@ -81,9 +89,12 @@ pub(super) fn project(cwd: &Path) -> String {
         } else {
             continue;
         };
-        let name = std::fs::read_to_string(config)
-            .ok()
-            .and_then(|c| origin(&c).and_then(repository))
+        // `.chappe.yaml` of the working copy names the project, as for the client.
+        let name = named(dir)
+            .or_else(|| {
+                let config = std::fs::read_to_string(config).ok()?;
+                origin(&config).and_then(repository)
+            })
             .or_else(|| Some(root.file_name()?.to_str()?.to_lowercase()));
         return name.map(|n| clean(&n)).unwrap_or_default();
     }

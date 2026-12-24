@@ -7,43 +7,48 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use super::money::parse_date;
+use crate::storage::UsageRow;
 
-/// What is shipped, in USD per million tokens: model, input, cache read, cache write, output.
-/// Anthropic first-party list prices as of 2026-11-03 (platform.claude.com pricing; cache
-/// writes at the 5-minute rate) and OpenAI standard, short-context prices read on 2026-12-23
-/// (developers.openai.com/api/docs/pricing; input price where no cache write is listed).
-const SHIPPED: &[(&str, f64, f64, f64, f64)] = &[
-    ("claude-fable-5-2", 8.0, 0.2, 10.0, 40.0),
-    ("claude-fable-5-1", 10.0, 1.0, 12.5, 50.0),
-    ("claude-fable-5", 10.0, 1.0, 12.5, 50.0),
-    ("claude-opus-5-5", 4.0, 0.2, 5.0, 20.0),
-    ("claude-opus-5", 5.0, 0.5, 6.25, 25.0),
-    ("claude-opus-4-8", 5.0, 0.5, 6.25, 25.0),
-    ("claude-opus-4-7", 5.0, 0.5, 6.25, 25.0),
-    ("claude-opus-4-6", 5.0, 0.5, 6.25, 25.0),
-    ("claude-sonnet-5-5", 2.0, 0.1, 2.5, 10.0),
-    ("claude-sonnet-5", 2.0, 0.2, 2.5, 10.0),
-    ("claude-sonnet-4-6", 3.0, 0.3, 3.75, 15.0),
-    ("claude-haiku-5-5", 0.1, 0.01, 0.125, 0.5),
-    ("claude-haiku-4-5", 1.0, 0.1, 1.25, 5.0),
-    ("gpt-6.3-astra", 8.0, 0.4, 10.0, 40.0),
-    ("gpt-6.2-astra", 8.0, 0.4, 10.0, 40.0),
-    ("gpt-6-astra", 10.0, 1.0, 12.5, 50.0),
-    ("gpt-6.2-sol", 2.0, 0.1, 2.5, 10.0),
-    ("gpt-6.1-sol", 2.0, 0.1, 2.5, 10.0),
-    ("gpt-6-sol", 2.0, 0.2, 2.5, 10.0),
-    ("gpt-6.1-terra", 1.0, 0.05, 1.25, 5.0),
-    ("gpt-6-luna", 0.1, 0.01, 0.125, 0.5),
-    ("gpt-5.6-sol", 5.0, 0.5, 6.25, 30.0),
-    ("gpt-5.6-terra", 2.0, 0.2, 2.5, 12.0),
-    ("gpt-5.6-luna", 0.2, 0.02, 0.25, 1.2),
-    ("gpt-5.5", 5.0, 0.5, 5.0, 30.0),
-    ("gpt-5.4", 2.5, 0.25, 2.5, 15.0),
-    ("gpt-5.4-mini", 0.75, 0.075, 0.75, 4.5),
-    ("gpt-5.4-nano", 0.2, 0.02, 0.2, 1.25),
-    ("gpt-5.3-codex", 1.75, 0.175, 1.75, 14.0),
-    ("gpt-5.2", 1.75, 0.175, 1.75, 14.0),
-    ("gpt-5.1", 1.25, 0.125, 1.25, 10.0),
+/// What is shipped, in USD per million tokens: model, input, cache read, cache write kept for
+/// 5 minutes, cache write kept for an hour, output. Anthropic first-party list prices as read on
+/// 2026-12-24 (platform.claude.com pricing; Claude Haiku 5.5 at the rate for prompts up to
+/// 100,000 tokens) and OpenAI standard, short-context prices read on 2026-12-23
+/// (developers.openai.com/api/docs/pricing; input price where no cache write is listed; no
+/// separate price for an hour).
+const SHIPPED: &[(&str, f64, f64, f64, f64, f64)] = &[
+    ("claude-fable-5-2", 8.0, 0.2, 10.0, 16.0, 40.0),
+    ("claude-fable-5-1", 10.0, 0.25, 12.5, 20.0, 50.0),
+    ("claude-fable-5", 10.0, 1.0, 12.5, 20.0, 50.0),
+    ("claude-opus-5-6", 4.0, 0.2, 5.0, 8.0, 20.0),
+    ("claude-opus-5-5", 4.0, 0.2, 5.0, 8.0, 20.0),
+    ("claude-opus-5", 5.0, 0.5, 6.25, 10.0, 25.0),
+    ("claude-opus-4-8", 5.0, 0.5, 6.25, 10.0, 25.0),
+    ("claude-opus-4-7", 5.0, 0.5, 6.25, 10.0, 25.0),
+    ("claude-opus-4-6", 5.0, 0.5, 6.25, 10.0, 25.0),
+    ("claude-sonnet-5-6", 2.0, 0.1, 2.5, 4.0, 10.0),
+    ("claude-sonnet-5-5", 2.0, 0.1, 2.5, 4.0, 10.0),
+    ("claude-sonnet-5", 2.0, 0.2, 2.5, 4.0, 10.0),
+    ("claude-sonnet-4-6", 3.0, 0.3, 3.75, 6.0, 15.0),
+    ("claude-haiku-5-5", 0.1, 0.01, 0.125, 0.2, 0.5),
+    ("claude-haiku-4-5", 1.0, 0.1, 1.25, 2.0, 5.0),
+    ("gpt-6.3-astra", 8.0, 0.4, 10.0, 10.0, 40.0),
+    ("gpt-6.2-astra", 8.0, 0.4, 10.0, 10.0, 40.0),
+    ("gpt-6-astra", 10.0, 1.0, 12.5, 12.5, 50.0),
+    ("gpt-6.2-sol", 2.0, 0.1, 2.5, 2.5, 10.0),
+    ("gpt-6.1-sol", 2.0, 0.1, 2.5, 2.5, 10.0),
+    ("gpt-6-sol", 2.0, 0.2, 2.5, 2.5, 10.0),
+    ("gpt-6.1-terra", 1.0, 0.05, 1.25, 1.25, 5.0),
+    ("gpt-6-luna", 0.1, 0.01, 0.125, 0.125, 0.5),
+    ("gpt-5.6-sol", 5.0, 0.5, 6.25, 6.25, 30.0),
+    ("gpt-5.6-terra", 2.0, 0.2, 2.5, 2.5, 12.0),
+    ("gpt-5.6-luna", 0.2, 0.02, 0.25, 0.25, 1.2),
+    ("gpt-5.5", 5.0, 0.5, 5.0, 5.0, 30.0),
+    ("gpt-5.4", 2.5, 0.25, 2.5, 2.5, 15.0),
+    ("gpt-5.4-mini", 0.75, 0.075, 0.75, 0.75, 4.5),
+    ("gpt-5.4-nano", 0.2, 0.02, 0.2, 0.2, 1.25),
+    ("gpt-5.3-codex", 1.75, 0.175, 1.75, 1.75, 14.0),
+    ("gpt-5.2", 1.75, 0.175, 1.75, 1.75, 14.0),
+    ("gpt-5.1", 1.25, 0.125, 1.25, 1.25, 10.0),
 ];
 
 /// The weights of a model nobody gave a price: between the others, and marked as assumed.
@@ -51,6 +56,7 @@ const ASSUMED: PerMillion = PerMillion {
     input: 2.0,
     cache_read: 0.2,
     cache_write: 2.5,
+    cache_write_1h: None,
     output: 10.0,
 };
 
@@ -82,16 +88,24 @@ pub struct PerMillion {
     pub input: f64,
     pub cache_read: f64,
     pub cache_write: f64,
+    /// A cache write kept for an hour; without it the price of `cache_write`.
+    #[serde(default)]
+    pub cache_write_1h: Option<f64>,
     pub output: f64,
 }
 
 impl PerMillion {
-    /// The price in USD of these tokens.
-    pub fn of(&self, input: i64, cache_read: i64, cache_write: i64, output: i64) -> f64 {
-        (self.input * input as f64
-            + self.cache_read * cache_read as f64
-            + self.cache_write * cache_write as f64
-            + self.output * output as f64)
+    pub fn one_hour(&self) -> f64 {
+        self.cache_write_1h.unwrap_or(self.cache_write)
+    }
+
+    /// The price in USD of the tokens of a row.
+    pub fn of(&self, r: &UsageRow) -> f64 {
+        (self.input * r.input as f64
+            + self.cache_read * r.cache_read as f64
+            + self.cache_write * (r.cache_write - r.cache_write_1h) as f64
+            + self.one_hour() * r.cache_write_1h as f64
+            + self.output * r.output as f64)
             / 1_000_000.0
     }
 }
@@ -194,10 +208,11 @@ impl Prices {
             return Some(m.price);
         }
         SHIPPED.iter().find(|s| names(s.0, model)).map(
-            |&(_, input, cache_read, cache_write, output)| PerMillion {
+            |&(_, input, cache_read, cache_write, hour, output)| PerMillion {
                 input,
                 cache_read,
                 cache_write,
+                cache_write_1h: Some(hour),
                 output,
             },
         )

@@ -24,10 +24,16 @@ pub struct UsageRow {
     pub handle: String,
     pub input: i64,
     pub cache_read: i64,
+    /// All tokens written to the cache.
     pub cache_write: i64,
+    /// Of `cache_write`, what is kept for an hour.
+    pub cache_write_1h: i64,
     pub output: i64,
     pub calls: i64,
+    /// `SendMessage` calls.
     pub direct: i64,
+    /// Of `direct`, what stayed inside the session: to or from its subagents.
+    pub direct_sub: i64,
 }
 
 /// Messages a session sent through chappe in one hour or day.
@@ -99,7 +105,7 @@ pub struct FailedWakes {
 pub trait UsageStore {
     /// Stores counters. A row that is there keeps, per counter, the larger value, so the same
     /// report twice changes nothing; the handle and the project of a registered session are
-    /// filled in from the sessions.
+    /// filled in from the sessions, except that a subagent keeps the project it reported.
     fn put_usage(&self, rows: &[UsageRow]) -> Result<()>;
     /// The rows at or after `since`, in no particular order.
     fn usage_since(&self, since: i64) -> Result<Vec<UsageRow>>;

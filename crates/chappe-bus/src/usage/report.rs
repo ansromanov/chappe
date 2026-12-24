@@ -81,7 +81,10 @@ pub struct Row {
     pub key: String,
     pub input: i64,
     pub cache_read: i64,
+    /// All tokens written to the cache.
     pub cache_write: i64,
+    /// Of `cache_write`, what is kept for an hour.
+    pub cache_write_1h: i64,
     pub output: i64,
     pub total: i64,
     pub calls: i64,
@@ -89,6 +92,8 @@ pub struct Row {
     pub subagent_tokens: i64,
     /// Direct messages; `None` where the tool's log does not tell ("no data").
     pub direct: Option<i64>,
+    /// Messages between a session and its subagents, not counted in `direct`.
+    pub direct_subagent: Option<i64>,
     /// Messages through chappe.
     pub bus: i64,
     /// The usage weighted by the list prices per class of token.
@@ -108,6 +113,7 @@ impl Row {
         self.input += r.input;
         self.cache_read += r.cache_read;
         self.cache_write += r.cache_write;
+        self.cache_write_1h += r.cache_write_1h;
         self.output += r.output;
         self.total += tokens;
         self.calls += r.calls;
@@ -115,7 +121,8 @@ impl Row {
             self.subagent_tokens += tokens;
         }
         if r.tool == "claude" {
-            self.direct = Some(self.direct.unwrap_or(0) + r.direct);
+            self.direct = Some(self.direct.unwrap_or(0) + r.direct - r.direct_sub);
+            self.direct_subagent = Some(self.direct_subagent.unwrap_or(0) + r.direct_sub);
         }
         self.weighted += part.weighted;
         if let Some(p) = part.list {
@@ -173,8 +180,7 @@ fn parts<'a>(rows: &'a [UsageRow], prices: &Prices) -> Vec<Part<'a>> {
         .map(|row| {
             let day = row.at.div_euclid(DAY);
             let (weights, assumed) = prices.weights(&row.model, day);
-            let tokens = (row.input, row.cache_read, row.cache_write, row.output);
-            let weighted = weights.of(tokens.0, tokens.1, tokens.2, tokens.3);
+            let weighted = weights.of(row);
             Part {
                 row,
                 weighted,

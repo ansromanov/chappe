@@ -34,8 +34,13 @@ const CACHE_WRITE: usize = 2;
 const OUTPUT: usize = 3;
 const CALLS: usize = 4;
 const DIRECT: usize = 5;
+/// Of `CACHE_WRITE`, what is kept for an hour.
+const CACHE_WRITE_1H: usize = 6;
+/// Of `DIRECT`, what went to the session's own subagents or from them to it.
+const DIRECT_SUB: usize = 7;
+const COUNTERS: usize = 8;
 
-type Counts = [i64; 6];
+type Counts = [i64; COUNTERS];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 struct Limit {
@@ -53,6 +58,9 @@ struct FileState {
     offset: u64,
     #[serde(default)]
     thread: codex::Thread,
+    /// The repository a subagent was last seen working in.
+    #[serde(default)]
+    project: String,
 }
 
 /// What was read so far; kept in one file of the daemon.
@@ -117,8 +125,8 @@ impl State {
         let found = self
             .seen
             .entry(hasher.finish())
-            .or_insert_with(|| (key.to_string(), [0; 6]));
-        let mut grew = [0; 6];
+            .or_insert_with(|| (key.to_string(), [0; COUNTERS]));
+        let mut grew = [0; COUNTERS];
         for ((grew, have), new) in grew.iter_mut().zip(found.1.iter_mut()).zip(counts) {
             *grew = (new - *have).max(0);
             *have = (*have).max(new);
@@ -183,7 +191,7 @@ impl State {
             }
             let sum = sums
                 .entry(group)
-                .or_insert((key, size(key, counts), [0; 6]));
+                .or_insert((key, size(key, counts), [0; COUNTERS]));
             if size(key, counts) > sum.1 {
                 (sum.0, sum.1) = (key, size(key, counts));
             }
@@ -263,7 +271,9 @@ fn lines(state: &mut State, path: &Path, file: &mut FileState, kind: &Kind) {
         }
         let text = String::from_utf8_lossy(&line);
         match kind {
-            Kind::Claude { account, subagent } => claude::line(state, account, subagent, &text),
+            Kind::Claude { account, subagent } => {
+                claude::line(state, account, subagent, &mut file.project, &text)
+            }
             Kind::Codex => codex::line(state, &mut file.thread, &text),
         }
     }
@@ -303,7 +313,8 @@ fn status_limits(state: &mut State, places: &Places, accounts: &[(PathBuf, Strin
 }
 
 impl Collector {
-    /// A collector with the state it saved; a state that cannot be read is started again
+    /// A collector with the state it saved; a state that cannot be read (also one of a version
+    /// with fewer counters, so that the new ones are filled in) is started again
     /// (the service keeps the larger number of each row, so nothing counts twice).
     pub fn open(places: Places) -> Collector {
         let state = std::fs::read_to_string(&places.state)
@@ -366,6 +377,7 @@ impl Collector {
                     "at": hour_of(key),
                     "input": c[INPUT], "cache_read": c[CACHE_READ], "cache_write": c[CACHE_WRITE],
                     "output": c[OUTPUT], "calls": c[CALLS], "direct": c[DIRECT],
+                    "cache_write_1h": c[CACHE_WRITE_1H], "direct_sub": c[DIRECT_SUB],
                 })
             })
             .collect();

@@ -333,3 +333,130 @@ fn a_resource_others_wait_for_too_long_is_found() {
         ("resource-wait", "demo ci")
     );
 }
+
+#[test]
+fn the_shipped_prices_follow_the_price_list() {
+    let p = Prices::default();
+    // platform.claude.com pricing, USD per million tokens, read on 2026-12-24.
+    for (model, want) in [
+        ("claude-opus-5-6", (4.0, 0.2, 5.0, 8.0, 20.0)),
+        ("claude-sonnet-5-6", (2.0, 0.1, 2.5, 4.0, 10.0)),
+        ("claude-fable-5-1", (10.0, 0.25, 12.5, 20.0, 50.0)),
+        ("claude-opus-5", (5.0, 0.5, 6.25, 10.0, 25.0)),
+        ("claude-haiku-4-5-20251001", (1.0, 0.1, 1.25, 2.0, 5.0)),
+    ] {
+        let got = p.list(model, 0).unwrap_or_else(|| panic!("{model}"));
+        let got = (
+            got.input,
+            got.cache_read,
+            got.cache_write,
+            got.one_hour(),
+            got.output,
+        );
+        assert_eq!(got, want, "{model}");
+    }
+}
+
+#[test]
+fn an_hour_of_cache_costs_its_own_price() {
+    let t = day("2026-12-10");
+    let mut r = row("s1", "", "claude-opus-5-6", t, 0);
+    r.cache_write = 1_000_000;
+    r.cache_write_1h = 600_000;
+    let d = Data {
+        usage: vec![r],
+        ..Data::default()
+    };
+    let got = build(&d, &Prices::default(), &query(By::Model));
+    // 0.4M at 5 and 0.6M at 8.
+    assert_eq!(got.total.list_price, Some(6.8));
+    assert_eq!(
+        (
+            got.total.cache_write,
+            got.total.cache_write_1h,
+            got.total.total
+        ),
+        (1_000_000, 600_000, 1_000_000)
+    );
+}
+
+#[test]
+fn messages_to_subagents_are_shown_apart_from_direct_ones() {
+    let t = day("2026-12-10");
+    let mut r = row("s1", "", "big", t, 1);
+    r.direct = 5;
+    r.direct_sub = 3;
+    let d = Data {
+        usage: vec![r],
+        ..Data::default()
+    };
+    let got = build(&d, &Prices::default(), &query(By::Session));
+    assert_eq!(
+        (got.total.direct, got.total.direct_subagent),
+        (Some(2), Some(3))
+    );
+}
+
+#[test]
+fn like_findings_are_grouped() {
+    let t = day("2026-12-10");
+    let mut d = Data::default();
+    for (s, read) in [
+        ("s1", 100),
+        ("s2", 100),
+        ("s3", 100),
+        ("s4", 100),
+        ("s5", 100),
+        ("u1", 900),
+        ("u2", 1000),
+    ] {
+        let mut r = row(s, "", "big", t, 1);
+        r.calls = 30;
+        r.cache_read = read * 30;
+        if s.starts_with('u') {
+            r.handle = String::new();
+        }
+        d.usage.push(r);
+    }
+    let f = Facts {
+        data: d,
+        now: t + DAY,
+        since: t - DAY,
+        ..Facts::default()
+    };
+    let found = findings(&f, &Limits::default());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].subject, "not registered (demo)");
+    assert_eq!(
+        found[0].value,
+        "up to 1000 cached tokens read per answer, 2 sessions"
+    );
+}
+
+#[test]
+fn what_is_older_than_the_window_is_not_found() {
+    let now = day("2026-12-20");
+    let week = |resets_at: i64| LimitRow {
+        account: "idle".into(),
+        tool: "codex".into(),
+        window: "seven_day".into(),
+        at: resets_at - 7200,
+        used_permille: 50,
+        resets_at,
+        observed_at: resets_at - 7200,
+    };
+    // Three idle weeks, the last of which ended ten days ago.
+    let d = Data {
+        limits: (0..3).map(|i| week(now - 10 * DAY - i * 7 * DAY)).collect(),
+        ..Data::default()
+    };
+    let mut f = Facts {
+        data: d,
+        now,
+        since: now - 7 * DAY,
+        ..Facts::default()
+    };
+    assert!(rules(&f).is_empty(), "{:?}", rules(&f));
+    f.since = now - 30 * DAY;
+    assert_eq!(rules(&f), vec!["account-idle"]);
+}

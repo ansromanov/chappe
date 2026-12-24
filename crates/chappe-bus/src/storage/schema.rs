@@ -779,6 +779,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     usage::COUNTERS,
     repos::FILES,
     alive::ALIVE_AT,
+    usage::PARTS,
 ];
 
 /// The index of the first step whose PostgreSQL side is not [`BEFORE_POSTGRES`].
