@@ -120,7 +120,13 @@ fn a_session_that_may_come_back_is_not_a_claim() {
         process_gone_at: Some(T0 + 10),
         ..session("a-1", T0)
     };
-    assert_eq!(claim_handle(vec![quiet.clone()], T0 + 599), None);
+    assert_eq!(
+        claim_handle(
+            vec![quiet.clone()],
+            T0 + crate::registry::PROCESS_GONE_AFTER_SECS - 1
+        ),
+        None
+    );
     assert_eq!(
         claim_handle(vec![quiet], T0 + 3 * 3600).as_deref(),
         Some("a-1")

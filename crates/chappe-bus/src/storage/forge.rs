@@ -145,7 +145,7 @@ pub trait ForgeStore {
     /// Merged pull requests and wakes (by the session's project) after `since`, by project.
     fn activity_counts(&self, since: i64) -> Result<HashMap<String, (i64, i64)>>;
     /// Keeps a webhook delivery: what came and how it ended, never what it said. Forgets
-    /// the deliveries kept more than a month before `now`.
+    /// the deliveries kept more than a month before `now`, but the newest of each repository.
     fn log_webhook(
         &self,
         forge: &str,
@@ -154,6 +154,9 @@ pub trait ForgeStore {
         outcome: &str,
         now: i64,
     ) -> Result<()>;
+    /// When the last delivery of the repository (`owner/name`, lowercase) came, whatever
+    /// its case in the log; `None` when none ever did.
+    fn webhook_last(&self, repo: &str) -> Result<Option<i64>>;
 }
 
 /// The methods of [`ForgeStore`]; the contract suite checks each has a test.
@@ -179,4 +182,5 @@ pub(crate) const METHODS: &[&str] = &[
     "record_digest",
     "activity_counts",
     "log_webhook",
+    "webhook_last",
 ];

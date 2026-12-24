@@ -76,6 +76,7 @@ fn queued_message(st: &State, m: &FakeMessage) -> QueuedMessage {
             .get(&m.id)
             .is_some_and(|o| o.take.is_none() && o.fell_back_at.is_none()),
         wakes: m.wakes,
+        kept: m.route.as_deref() == Some("kept"),
     }
 }
 
@@ -549,9 +550,9 @@ macro_rules! message_over_state {
             fn queued_on(&self, machine: &str) -> Result<Vec<(String, QueuedMessage)>> {
                 Ok(self.with(|st| {
                     let mut out = queued_where(st, |h| {
-                        st.sessions.get(h).is_some_and(|f| {
-                            f.session.machine == machine && f.session.left_at.is_none()
-                        })
+                        st.sessions
+                            .get(h)
+                            .is_some_and(|f| f.session.machine == machine)
                     });
                     out.sort_by(|a, b| (&a.0, a.1.id).cmp(&(&b.0, b.1.id)));
                     out
@@ -566,6 +567,18 @@ macro_rules! message_over_state {
                         .filter_map(|d| d.delivered_at)
                         .max()
                 }))
+            }
+
+            fn drop_queued(&self, handle: &str, ids: &[i64]) -> Result<()> {
+                self.with(|st| {
+                    for d in st.deliveries.iter_mut() {
+                        if d.handle == handle && ids.contains(&d.message_id) && d.state == "queued"
+                        {
+                            d.state = "expired".into();
+                        }
+                    }
+                });
+                Ok(())
             }
 
             fn expire_queue(&self, handle: &str, now: i64) -> Result<()> {

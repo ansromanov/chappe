@@ -81,6 +81,8 @@ pub(crate) struct WakeFacts {
     pub claim_woken: bool,
     /// A wake of it failed for good.
     pub blocked: bool,
+    /// Nothing can ever reach it while it is idle.
+    pub unreachable: bool,
 }
 
 /// What becomes of the wish to wake a receiver. `Requested` means a pending wake is to be
@@ -96,6 +98,7 @@ pub(crate) fn wake_decision(f: &WakeFacts, now: i64) -> WakeOutcome {
         _ if f.active => WakeOutcome::NotNeeded,
         _ if f.blocked => WakeOutcome::CannotWake,
         _ if !f.host_last_poll.is_some_and(|t| now - t < HOST_ALIVE) => WakeOutcome::NoHost,
+        _ if f.unreachable => WakeOutcome::CannotWake,
         _ if f.open_wake => WakeOutcome::Pending,
         _ if limit || f.claim_woken => WakeOutcome::Limit,
         _ => WakeOutcome::Requested,
@@ -143,6 +146,14 @@ pub(crate) fn outcome_label(finish: &Finish) -> &'static str {
         Finish::Failed { .. } => "failed",
         Finish::Unsupported { .. } => "unsupported",
     }
+}
+
+/// How the host daemon words a session nothing can reach while it is idle. A host older than
+/// the wording gets the usual handling.
+pub(crate) const IDLE_UNREACHABLE: &str = "not reachable while idle";
+
+pub(crate) fn is_idle_unreachable(reason: &str) -> bool {
+    reason.contains(IDLE_UNREACHABLE)
 }
 
 /// Failures that another attempt cannot fix, as the tools and the host daemon word them. Hosts

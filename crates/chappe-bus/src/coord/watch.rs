@@ -105,7 +105,7 @@ impl Facts<'_> {
             Happened::Conflicting => notify.conflict(),
             Happened::Closed => false,
         };
-        if matches!(branch, "main" | "master" | "HEAD") || !wanted {
+        if !crate::dormant::names_work(branch) || !wanted {
             return Ok(());
         }
         let since = self.now - AUTHOR_SEEN_SECS;
@@ -242,6 +242,15 @@ pub(crate) fn on_forge_in(
     Ok(pages.into_vec())
 }
 
+/// What became of a watch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Watched {
+    /// There is nothing to wait for: the state it is in.
+    Already(String),
+    /// Accepted; `quiet_since` is the last webhook of a repository silent for too long.
+    Waiting { quiet_since: Option<i64> },
+}
+
 impl Store {
     /// The session waits for `pull` (`owner/repo#7`) to be merged, closed or red. Returns
     /// what it is already, when there is nothing to wait for.
@@ -251,7 +260,7 @@ impl Store {
         handle: &str,
         pull: &str,
         now: i64,
-    ) -> Result<Option<String>, SessionError> {
+    ) -> Result<Watched, SessionError> {
         let Some(pull) = canonical_pull(pull) else {
             return Err(SessionError::Invalid(
                 "a pull request is OWNER/REPO#NUMBER".into(),
@@ -273,10 +282,17 @@ impl Store {
                 && seen.state != "open"
             {
                 let state = seen.state.lines().next().unwrap_or_default();
-                return Ok(Ok(Some(state.to_string())));
+                return Ok(Ok(Watched::Already(state.to_string())));
             }
+            let Some(last) = tx.webhook_last(&repo.to_ascii_lowercase())? else {
+                return Ok(Err(SessionError::Invalid(format!(
+                    "no webhook of {repo} has ever come, so nothing would be told of it. Connect it: `chappe-bus forges add github --mode app` (for Gitea or GitLab `forges add gitea|gitlab --repo {repo}`), see docs/forges.md"
+                ))));
+            };
+            let quiet_since =
+                (now - last > crate::policy::globals::watch_stale_after()).then_some(last);
             tx.add_watch(repo, number, handle, now)?;
-            Ok(Ok(None))
+            Ok(Ok(Watched::Waiting { quiet_since }))
         })?
     }
 }

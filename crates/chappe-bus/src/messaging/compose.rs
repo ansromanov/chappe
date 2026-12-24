@@ -5,6 +5,7 @@ use crate::policy::MAX_TEXT_CHARS;
 
 /// The fields after cleaning.
 pub(super) struct Fields {
+    pub(super) queue: bool,
     pub(super) to: Option<String>,
     pub(super) topic: String,
     pub(super) what: Option<String>,
@@ -85,6 +86,7 @@ pub(super) fn check_allowed(kind: Kind, o: &Outgoing) -> Result<()> {
         ("ask", o.ask.is_some()),
         ("result", o.result.is_some()),
         ("wait", o.wait),
+        ("queue", o.queue),
         ("pull", o.pull.is_some()),
         ("head", o.head.is_some()),
         ("reason", o.reason.is_some()),
@@ -93,10 +95,12 @@ pub(super) fn check_allowed(kind: Kind, o: &Outgoing) -> Result<()> {
     ];
     let allowed: &[&str] = match kind {
         Kind::Announce => &["topic", "what", "why", "link"],
-        Kind::Ask => &["to", "topic", "what", "why", "expect", "by", "link", "wait"],
+        Kind::Ask => &[
+            "to", "topic", "what", "why", "expect", "by", "link", "wait", "queue",
+        ],
         Kind::Answer => &["ask", "result", "link"],
         Kind::Notice => &[
-            "to", "topic", "what", "why", "link", "pull", "head", "reason",
+            "to", "topic", "what", "why", "link", "pull", "head", "reason", "queue",
         ],
         Kind::Owner => &["topic", "what", "why", "expect", "link"],
         Kind::Approve => &["topic", "action", "target", "why", "by", "head", "link"],
@@ -136,6 +140,7 @@ impl Fields {
             return invalid("--to: longer than 40 characters");
         }
         let f = Fields {
+            queue: o.queue,
             // `branch:<project>/<branch>` is the one form longer than 40 characters.
             to,
             topic,

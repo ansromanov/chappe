@@ -16,6 +16,8 @@ pub struct Request {
 pub struct Response {
     pub status: u16,
     pub body: String,
+    /// The address of the next page (`Link: <…>; rel="next"`), when the answer has one.
+    pub next: Option<String>,
 }
 
 /// Sends a request. `Err` is a transport failure (no answer).
@@ -76,7 +78,13 @@ impl HttpClient for UreqClient {
             }
         };
         let mut response = result.map_err(|e| format!("{} {url}: {e}", request.method))?;
+        let next = response
+            .headers()
+            .get("link")
+            .and_then(|v| v.to_str().ok())
+            .and_then(next_page);
         Ok(Response {
+            next,
             status: response.status().as_u16(),
             body: response
                 .body_mut()
@@ -86,11 +94,25 @@ impl HttpClient for UreqClient {
     }
 }
 
+/// The `rel="next"` address of a `Link` header.
+fn next_page(link: &str) -> Option<String> {
+    link.split(',').find_map(|part| {
+        let (url, params) = part.split_once(';')?;
+        params.contains("rel=\"next\"").then(|| {
+            url.trim()
+                .trim_start_matches('<')
+                .trim_end_matches('>')
+                .to_string()
+        })
+    })
+}
+
 /// Answers by method and address, and records what was asked.
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct FakeHttp {
     routes: std::collections::BTreeMap<String, (u16, String)>,
+    pages: std::collections::BTreeMap<String, String>,
     pub(crate) sent: std::sync::Mutex<Vec<Request>>,
 }
 
@@ -100,6 +122,12 @@ impl FakeHttp {
     pub(crate) fn on(mut self, route: &str, status: u16, body: &str) -> FakeHttp {
         self.routes.insert(route.into(), (status, body.into()));
         self
+    }
+
+    /// As [`FakeHttp::on`], with a link to the next page.
+    pub(crate) fn on_page(mut self, route: &str, status: u16, body: &str, next: &str) -> FakeHttp {
+        self.pages.insert(route.into(), next.into());
+        self.on(route, status, body)
     }
 
     pub(crate) fn asked(&self) -> Vec<String> {
@@ -120,6 +148,7 @@ impl HttpClient for Arc<FakeHttp> {
             .get(&route)
             .cloned()
             .unwrap_or((404, "{}".into()));
-        Ok(Response { status, body })
+        let next = self.pages.get(&route).cloned();
+        Ok(Response { status, body, next })
     }
 }

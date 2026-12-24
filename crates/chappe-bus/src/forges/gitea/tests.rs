@@ -26,6 +26,7 @@ fn repo() -> RepoInfo {
         full_name: "acme/web".into(),
         default_branch: "main".into(),
         admin: true,
+        archived: false,
     }
 }
 
@@ -99,4 +100,28 @@ fn a_hook_is_made_once_and_taken_away_only_if_it_is_ours() {
         Some("delete webhook")
     );
     assert_eq!(http.asked().last().unwrap(), &delete);
+}
+
+#[test]
+fn renewing_makes_the_hook_with_the_current_secret_before_the_old_one_goes() {
+    let list = format!("GET {URL}/api/v1/repos/acme/web/hooks?limit=50");
+    let make = format!("POST {URL}/api/v1/repos/acme/web/hooks");
+    let delete = format!("DELETE {URL}/api/v1/repos/acme/web/hooks/5");
+    let ours = json!([{"id": 5, "config": {"url": HOOK}}]).to_string();
+    let (g, http) = gitea(
+        FakeHttp::default()
+            .on(&list, 200, &ours)
+            .on(&make, 201, "{}")
+            .on(&delete, 204, ""),
+    );
+    assert_eq!(
+        g.renew(&repo(), false).unwrap().as_deref(),
+        Some("renew webhook")
+    );
+    assert_eq!(http.asked(), std::slice::from_ref(&list));
+    assert!(g.renew(&repo(), true).unwrap().is_some());
+    assert_eq!(http.asked()[2..], [make, delete]);
+    // A repository without a hook of ours is left to `sync`.
+    let (none, _) = gitea(FakeHttp::default().on(&list, 200, "[]"));
+    assert_eq!(none.renew(&repo(), true).unwrap(), None);
 }

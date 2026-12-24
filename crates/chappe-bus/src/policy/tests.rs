@@ -8,7 +8,7 @@ fn the_defaults_are_sixty_messages_twenty_asks_two_thousand_characters_and_two_w
     assert_eq!(p.global(MAX_TEXT_CHARS), 2000);
     assert_eq!(p.global(RETENTION), 14 * 86_400);
     assert_eq!(p.global(WAKES_PER_HOUR), 2);
-    assert_eq!(p.global(PROCESS_GONE_AFTER), 600);
+    assert_eq!(p.global(PROCESS_GONE_AFTER), 30);
 }
 
 #[test]

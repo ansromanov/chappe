@@ -18,6 +18,7 @@ fn queued(id: i64, kind: Kind, sender: &str, at: i64) -> QueuedMessage {
         answers_waiting_ask: false,
         open_offer: false,
         wakes: false,
+        kept: false,
     }
 }
 
@@ -32,6 +33,7 @@ fn facts() -> WakeFacts {
         answer_waiting: false,
         claim_woken: false,
         blocked: false,
+        unreachable: false,
     }
 }
 
@@ -380,6 +382,7 @@ fn a_dormant_claim_is_woken_once() {
     let woken = WakeFacts {
         claim_woken: true,
         blocked: false,
+        unreachable: false,
         ..facts()
     };
     assert_eq!(wake_decision(&woken, T0 + 1), WakeOutcome::Limit);
@@ -433,6 +436,7 @@ fn an_answer_is_woken_even_when_the_wake_budget_is_used() {
     let ended_claim = WakeFacts {
         claim_woken: true,
         blocked: false,
+        unreachable: false,
         ..answer
     };
     assert_eq!(

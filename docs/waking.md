@@ -22,8 +22,8 @@ A wake that fails for good (a session id the tool cannot resume, no adapter for 
 worktree) is not repeated: the session is marked, and `ask` says it "will be read at the next
 checkpoint, cannot be woken" until the session registers again. A message gets one missed wake, so
 what was given up is not asked for again at every poll. A session whose process the host daemon
-does not find ends after ten minutes of silence (`sessions.process_gone_after`); it keeps its
-handle and queue for when it registers again. `chappe doctor` and the hosts page say when a client
+does not find is closed once it has been silent for `sessions.process_gone_after` (30s); it keeps
+its handle for when it registers again. See [who gets a message](agent-api.md#delivery-who-gets-a-message-to-a-handle). `chappe doctor` and the hosts page say when a client
 or daemon is older than the service and how to update it.
 
 A session that is not open anywhere (a closed terminal, a Codex session) is woken by the host

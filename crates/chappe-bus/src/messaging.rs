@@ -91,6 +91,9 @@ pub struct Outgoing {
     /// `ask` only: the sender waits for the answer.
     #[serde(default)]
     pub wait: bool,
+    /// Keep it for later when the receiver is closed, instead of being refused.
+    #[serde(default)]
+    pub queue: bool,
     /// A steward's notice: the pull request (`owner/repo#7`), its head commit and
     /// the reason (one of [`REASONS`]). The steward's budget is one notice per key.
     pub pull: Option<String>,
@@ -172,6 +175,8 @@ pub enum BranchRoute {
     /// The branch's session ended less than a day ago (a dormant claim, see `dormant.rs`): the
     /// message waits in its queue and the host of its machine is asked to resume it.
     Dormant,
+    /// Sent with `--queue`: kept in the queue of its receiver even when it is closed.
+    Kept,
 }
 
 impl BranchRoute {
@@ -184,6 +189,7 @@ impl BranchRoute {
             BranchRoute::Coordinator => "coordinator",
             BranchRoute::Queued => "queued",
             BranchRoute::Dormant => "dormant",
+            BranchRoute::Kept => "kept",
         }
     }
 
@@ -197,6 +203,7 @@ impl BranchRoute {
             BranchRoute::Coordinator,
             BranchRoute::Queued,
             BranchRoute::Dormant,
+            BranchRoute::Kept,
         ]
         .into_iter()
         .find(|r| r.as_str() == s)
@@ -435,6 +442,13 @@ fn send_in(
             WakeOutcome::Requested | WakeOutcome::Pending
         )
     {
+        // An ask to a handle goes to that session or to nobody.
+        if !route.target.starts_with("branch:") {
+            return Err(SendError::Unavailable(format!(
+                "{}: the session is closed and cannot be woken; nothing was posted. Write to @role; --queue keeps it for later.",
+                claim.handle
+            )));
+        }
         route = to_owner_instead(route);
     }
     // What the owner gets of an offer nobody takes: the text without the developers' lines.
@@ -553,7 +567,10 @@ fn send_in(
         let expires_at = reply_by.unwrap_or(now);
         tx.add_approval(&approvals::new_approval(&me, &fields, id, expires_at, now))?;
     }
-    let handles: Vec<String> = route.receivers.iter().map(|s| s.handle.clone()).collect();
+    let mut handles: Vec<String> = route.receivers.iter().map(|s| s.handle.clone()).collect();
+    if handles.is_empty() && route.branch_route == Some(BranchRoute::Kept) {
+        handles.extend(route.to_handle.clone());
+    }
     tx.queue_message(id, &handles)?;
     // Sending is a sign of life.
     tx.touch(&me.handle, now)?;

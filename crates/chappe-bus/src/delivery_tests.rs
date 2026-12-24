@@ -93,11 +93,11 @@ fn a_permanent_failure_ends_the_wake_and_the_session_is_marked() {
 }
 
 #[test]
-fn a_session_without_a_process_ends_after_ten_minutes() {
+fn a_session_without_a_process_ends_after_the_grace() {
     let (s, a, b) = world();
     no_processes(&s, T0 + 30);
-    assert!(listed(&s, T0 + 599).contains(&b));
-    assert!(!listed(&s, T0 + 600).contains(&b));
+    assert!(listed(&s, T0 + 29).contains(&b));
+    assert!(!listed(&s, T0 + 30).contains(&b));
     // A broadcast does not reach it.
     let o = Outgoing {
         handle: a,
@@ -105,7 +105,7 @@ fn a_session_without_a_process_ends_after_ten_minutes() {
         what: Some("x".into()),
         ..Outgoing::default()
     };
-    let sent = send(&s, o, T0 + 600);
+    let sent = send(&s, o, T0 + 30);
     assert!(sent.receivers.iter().all(|r| r.handle != b));
 }
 
@@ -132,7 +132,7 @@ fn a_restarted_session_keeps_its_handle_and_its_unread_ask() {
 fn whoever_is_shown_an_ask_may_answer_it() {
     let (s, a, b) = world();
     s.leave(&receiver(), &b, T0 + 10).unwrap();
-    let id = send(&s, ask(&a, &b, "q"), T0 + 20).id.unwrap();
+    let id = send(&s, ask(&a, "@audio", "q"), T0 + 20).id.unwrap();
     let c = s
         .register(&receiver(), new("audio", "id-c"), T0 + 30)
         .unwrap()

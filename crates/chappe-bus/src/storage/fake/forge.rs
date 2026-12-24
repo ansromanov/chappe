@@ -417,10 +417,30 @@ macro_rules! forge_over_state {
             ) -> Result<()> {
                 self.with(|st| {
                     let log = &mut st.forge.webhook_log;
-                    log.retain(|(at, ..)| *at >= now - crate::stats::KEEP_LOGS_SECS);
                     log.push((now, forge.into(), repo.into(), event.into(), outcome.into()));
+                    let newest: std::collections::HashMap<String, i64> =
+                        log.iter()
+                            .fold(Default::default(), |mut m, (at, _, r, ..)| {
+                                let e = m.entry(r.clone()).or_insert(*at);
+                                *e = (*e).max(*at);
+                                m
+                            });
+                    log.retain(|(at, _, r, ..)| {
+                        *at >= now - crate::stats::KEEP_LOGS_SECS || newest.get(r) == Some(at)
+                    });
                 });
                 Ok(())
+            }
+
+            fn webhook_last(&self, repo: &str) -> Result<Option<i64>> {
+                Ok(self.with(|st| {
+                    st.forge
+                        .webhook_log
+                        .iter()
+                        .filter(|(_, _, r, ..)| r.to_lowercase() == repo)
+                        .map(|(at, ..)| *at)
+                        .max()
+                }))
             }
         }
     };

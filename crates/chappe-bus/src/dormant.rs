@@ -21,6 +21,12 @@ pub const DORMANT_SECS: i64 = 24 * 60 * 60;
 /// ended [`GONE_AFTER_SECS`] after its last signal and keeps the claim [`DORMANT_SECS`] more.
 pub const LOOKBACK_SECS: i64 = GONE_AFTER_SECS + DORMANT_SECS;
 
+/// Whether a branch names a piece of work: the default branches are shared by everybody who
+/// has not started one, so being on them makes no session the successor of another.
+pub fn names_work(branch: &str) -> bool {
+    !matches!(branch, "main" | "master" | "HEAD")
+}
+
 /// What the webhooks say about the pull request of a branch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BranchPull {

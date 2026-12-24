@@ -39,12 +39,20 @@ pub(super) fn sent_report(row: &SentRow, kind: &str) -> String {
         } else {
             who(&row.receivers)
         };
+        // An idle Codex is reached only through an open window of its own.
+        let codex = matches!(row.receivers.as_slice(), [r] if r.agent.starts_with("codex@"));
         let wake = match row.wake.as_deref() {
+            Some("not_needed") if kind == "ask" => {
+                "The session is working: this waits for the end of its turn.\n"
+            }
+            Some("requested") if codex => {
+                "The session is idle: the host of its machine was asked to wake it. An open Codex window takes it at once; if it cannot, you are told.\n"
+            }
             Some("requested") => {
                 "The session is idle: the host of its machine was asked to wake it.\n"
             }
             Some("waiter") => {
-                "The session is idle and waits for messages: it gets this within seconds.\n"
+                "The session is idle and waits for messages: delivered now, it gets this within seconds.\n"
             }
             Some("pending") => {
                 "The session is idle: a wake is already on its way and will carry this too.\n"
@@ -56,7 +64,7 @@ pub(super) fn sent_report(row: &SentRow, kind: &str) -> String {
                 "No host daemon is running on its machine: the session sees this at its next checkpoint.\n"
             }
             Some("cannot_wake") => {
-                "This session will be read at the next checkpoint, cannot be woken (an earlier wake failed for good; registering again clears it).\n"
+                "This session cannot be reached while idle: it reads this at its next turn.\n"
             }
             _ => "",
         };
@@ -68,8 +76,9 @@ pub(super) fn sent_report(row: &SentRow, kind: &str) -> String {
                 "Nobody works on that branch now: offered to the project's developers; the first to run `chappe take` owns it.\n"
             }
             Some("queued") => {
-                "Nobody holds that role now (or the session ended): queued for the next session that registers with it, up to a day.\n"
+                "Nobody holds that role now: queued for the next session that registers with it, up to a day.\n"
             }
+            Some("kept") => "Kept in its queue (--queue), up to its deadline or a day.\n",
             _ => "",
         };
         return format!(

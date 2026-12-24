@@ -140,6 +140,7 @@ through_atomic! {
     last_delivered(handle: &str) -> Option<i64>;
     expire_queue(handle: &str, now: i64) -> ();
     sweep_queue(now: i64) -> usize;
+    drop_queued(handle: &str, message_ids: &[i64]) -> ();
     take_notes(handle: &str, now: i64) -> Vec<String>;
     leave_note(handle: &str, text: &str, now: i64) -> ();
     mark_ask_told(message_id: i64, now: i64) -> ();
@@ -209,6 +210,7 @@ contract_tests! {
                         answers_waiting_ask: false,
                         open_offer: false,
                         wakes: false,
+                        kept: false,
                     },
                     QueuedMessage {
                         id: 2,
@@ -224,6 +226,7 @@ contract_tests! {
                         answers_waiting_ask: false,
                         open_offer: false,
                         wakes: false,
+                        kept: false,
                     },
                 ]
             );
@@ -249,12 +252,22 @@ contract_tests! {
         });
     }
 
-    queued_on_lists_the_live_sessions_of_a_machine => |s| {
+    queued_on_lists_the_sessions_of_a_machine => |s| {
         s.queue_ways(queue, |_, w| {
             let got: Vec<(String, i64)> = w.queued_on("host-a").unwrap().into_iter().map(|(h, m)| (h, m.id)).collect();
-            assert_eq!(got, [("audio-1".to_string(), 1), ("audio-1".to_string(), 2)], "not the session that left");
+            assert_eq!(got, [("audio-1".to_string(), 1), ("audio-1".to_string(), 2), ("left-1".to_string(), 3)], "one that left too");
             let got: Vec<(String, i64)> = w.queued_on("host-b").unwrap().into_iter().map(|(h, m)| (h, m.id)).collect();
             assert_eq!(got, [("video-1".to_string(), 3)]);
+        });
+    }
+
+    drop_queued_takes_messages_out_of_one_queue => |s| {
+        s.queue_ways(queue, |b, w| {
+            w.drop_queued("audio-1", &[1]).unwrap();
+            assert_eq!(b.state_of(1, "audio-1"), "expired");
+            assert_eq!(b.state_of(2, "audio-1"), "queued");
+            w.drop_queued("video-1", &[1]).unwrap();
+            assert_eq!(b.state_of(3, "video-1"), "queued");
         });
     }
 

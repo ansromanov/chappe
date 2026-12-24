@@ -78,6 +78,47 @@ impl Gitea {
     }
 }
 
+/// A successful answer, or the error it is.
+fn success(method: &str, path: &str, r: Response) -> Result<(), String> {
+    match r.status {
+        200..300 => Ok(()),
+        status => Err(format!("{method} {path}: status {status}")),
+    }
+}
+
+impl Gitea {
+    /// The ids of the webhooks of `repo` that point at us.
+    fn ours(&self, repo: &RepoInfo) -> Result<Vec<i64>, String> {
+        Ok(self
+            .list(&format!("/repos/{}/hooks?limit=50", repo.full_name))?
+            .iter()
+            .filter(|h| h["config"]["url"].as_str() == Some(self.hook_url.as_str()))
+            .filter_map(|h| h["id"].as_i64())
+            .collect())
+    }
+
+    fn create_hook(&self, repo: &RepoInfo) -> Result<(), String> {
+        let hooks = format!("/repos/{}/hooks", repo.full_name);
+        let body = json!({
+            "type": "gitea",
+            "active": true,
+            "events": EVENTS,
+            "config": {"url": self.hook_url, "content_type": "json", "secret": self.secret},
+        });
+        let answer = self.send("POST", &hooks, Some(body.to_string()))?;
+        success("POST", &hooks, answer)
+    }
+
+    fn delete_hooks(&self, repo: &RepoInfo, ids: &[i64]) -> Result<(), String> {
+        for id in ids {
+            let path = format!("/repos/{}/hooks/{id}", repo.full_name);
+            let answer = self.send("DELETE", &path, None)?;
+            success("DELETE", &path, answer)?;
+        }
+        Ok(())
+    }
+}
+
 impl RepoHost for Gitea {
     fn forge(&self) -> &'static str {
         "gitea"
@@ -95,6 +136,7 @@ impl RepoHost for Gitea {
                     full_name: r["full_name"].as_str()?.to_string(),
                     default_branch: r["default_branch"].as_str().unwrap_or("main").to_string(),
                     admin: r["permissions"]["admin"].as_bool() == Some(true),
+                    archived: r["archived"].as_bool() == Some(true),
                 })
             }));
         }
@@ -115,40 +157,32 @@ impl RepoHost for Gitea {
         }
     }
 
+    fn renew(&self, repo: &RepoInfo, apply: bool) -> Result<Option<String>, String> {
+        let ours = self.ours(repo)?;
+        if ours.is_empty() {
+            return Ok(None);
+        }
+        if apply {
+            // The new one first: the old one signs with the old secret and is refused anyway,
+            // so nothing comes twice and nothing is lost in between.
+            self.create_hook(repo)?;
+            self.delete_hooks(repo, &ours)?;
+        }
+        Ok(Some("renew webhook".into()))
+    }
+
     fn hook(&self, repo: &RepoInfo, wanted: bool, apply: bool) -> Result<Option<String>, String> {
-        let hooks = format!("/repos/{}/hooks", repo.full_name);
-        let ours: Vec<i64> = self
-            .list(&format!("{hooks}?limit=50"))?
-            .iter()
-            .filter(|h| h["config"]["url"].as_str() == Some(self.hook_url.as_str()))
-            .filter_map(|h| h["id"].as_i64())
-            .collect();
-        let success = |method: &str, path: &str, r: Response| match r.status {
-            200..300 => Ok(()),
-            status => Err(format!("{method} {path}: status {status}")),
-        };
+        let ours = self.ours(repo)?;
         match (wanted, ours.is_empty()) {
             (true, true) => {
                 if apply {
-                    let body = json!({
-                        "type": "gitea",
-                        "active": true,
-                        "events": EVENTS,
-                        "config": {"url": self.hook_url, "content_type": "json",
-                                   "secret": self.secret},
-                    });
-                    let answer = self.send("POST", &hooks, Some(body.to_string()))?;
-                    success("POST", &hooks, answer)?;
+                    self.create_hook(repo)?;
                 }
                 Ok(Some("create webhook".into()))
             }
             (false, false) => {
                 if apply {
-                    for id in ours {
-                        let path = format!("{hooks}/{id}");
-                        let answer = self.send("DELETE", &path, None)?;
-                        success("DELETE", &path, answer)?;
-                    }
+                    self.delete_hooks(repo, &ours)?;
                 }
                 Ok(Some("delete webhook".into()))
             }

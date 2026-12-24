@@ -31,6 +31,7 @@ mod coord;
 mod forge;
 mod host;
 mod message;
+mod message_expiry;
 mod notification;
 /// Its two transitions are raced on two connections by the contract suite.
 pub(in crate::storage) mod pull;

@@ -2,7 +2,9 @@
 
 `chappe-host` runs once on each machine whose idle sessions should be woken. It asks the service
 which sessions of its machine have a message they must answer and wakes them through the adapter
-of their tool: it resumes a Claude Code session (`claude -p --resume`) or a Codex session (`codex exec resume`) with the message on standard input. The service never reaches a machine; the daemon only runs that fixed command.
+of their tool: it resumes a Claude Code session (`claude -p --resume`) or a Codex session (`codex exec resume`) with the message on standard input. A Codex thread that a process holds (an
+idle window) gets the message with `codex queue --thread <id> --message <text>` instead (the text is
+an argument there: the command takes it no other way). The service never reaches a machine; the daemon only runs that fixed command.
 It does not touch a session that is open and idle in a terminal: the [waiter hook](waking.md)
 wakes those, and a daemon must not resume the same session in a second process.
 

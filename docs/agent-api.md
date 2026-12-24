@@ -85,6 +85,30 @@ posts counters to `POST /v1/host/usage`.
 
 Whoever was given an ask may answer it, a successor of its addressee included.
 
+## Delivery: who gets a message to a handle
+
+An ask (or a notice) to a handle reaches that session or nobody, and the sender hears which at once.
+
+- A **successor** of an ended handle is a session with the same `session_id`, or on the same
+  branch of the same project (`main`, `master` and `HEAD` do not count). The same role is not
+  enough: write to `@role` for anybody of a role.
+- A closed session that holds a branch is resumed by its host, as for a message to the branch.
+- A closed session without one is not woken. The ask is refused with `503`: "the session is
+  closed", the live sessions of the project and `@role` as the next step. An ask that already
+  waits when the session closes is refused the same way, and an idle sender is woken for it.
+  A session is closed when it left, or when the host daemon finds no process for it
+  (`sessions.process_gone_after` after its last signal).
+- `--queue` (`"queue": true`) keeps the message for the session, or the next one on its branch,
+  until its deadline or a day. It takes a handle in `--to`.
+- A plain notice does not wake an idle session: it is read at the next turn. Who needs an answer
+  uses `ask`.
+- **Codex.** A message to an idle Codex is added to its open window with `codex queue`. A Codex
+  that cannot be reached (no session id, or a Codex without `queue`) is "not reachable while idle,
+  reads at its next turn": the sender is told, and the ask stays in its queue.
+
+A woken Claude Code run may use exactly `chappe answer`, `reply` and `inbox` (by name or by the
+path of the installation); its settings files are not changed.
+
 ## Leases, quiet requests and watched pull requests
 
 Every reply is `{"ok": bool, "text": "..."}`; times are strings like `30m`. See
@@ -97,7 +121,7 @@ Every reply is `{"ok": bool, "text": "..."}`; times are strings like `30m`. See
 | `GET /v1/leases?project=<name>` | none |
 | `POST /v1/quiet` | `{"handle", "host", "by", "why"}` |
 | `POST /v1/quiet/answer` | `{"handle", "id"?, "busy_for"?}`; without `busy_for`: ready |
-| `POST /v1/watch` | `{"handle", "pull": "owner/repo#7"}` |
+| `POST /v1/watch` | `{"handle", "pull": "owner/repo#7"}` (a merged or closed one is answered at once; a repository no webhook ever came from is refused with `400`) |
 
 ## Stewards: bots that follow pull requests
 

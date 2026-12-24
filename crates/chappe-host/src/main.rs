@@ -50,12 +50,15 @@ fn main() -> ExitCode {
         }
     };
     let adapters: Vec<Box<dyn Adapter>> = vec![
-        Box::new(ClaudeAdapter::new(
-            config.claude_program.clone(),
-            config.claude_model.clone(),
-            config.claude_sessions.clone(),
-            config.wake_timeout,
-        )),
+        Box::new(
+            ClaudeAdapter::new(
+                config.claude_program.clone(),
+                config.claude_model.clone(),
+                config.claude_sessions.clone(),
+                config.wake_timeout,
+            )
+            .with_client(config.client.clone()),
+        ),
         Box::new(CodexAdapter::new(
             config.codex_program.clone(),
             config.codex_model.clone(),
@@ -83,6 +86,7 @@ fn main() -> ExitCode {
         Arc::new(move || chappe_host::setup::report(&inputs, &RealProbe));
     Host::new(&config.url, config.token, adapters)
         .with_setup(setup)
+        .with_report_every(config.report_every)
         .run(&AtomicBool::new(false));
     ExitCode::SUCCESS
 }

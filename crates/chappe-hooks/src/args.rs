@@ -56,14 +56,15 @@ with quotes: give `-` to read --what, --why, --expect or --result from standard 
 
   announce --what TEXT [--why TEXT] [--link URL] [--topic NAME]
       You are about to change a shared resource (goes to project `all`, to everyone).
-  ask --to @ROLE|HANDLE|project:NAME --what TEXT --why TEXT --expect TEXT --by 30m [--link URL] [--wait] [--send]
+  ask --to @ROLE|HANDLE|project:NAME --what TEXT --why TEXT --expect TEXT --by 30m [--link URL] [--wait] [--queue] [--send]
       You are blocked on something only that area can answer. Without --send it
       only shows who would get it, to look first; the answer may be there already.
       An idle receiver is woken (at most twice an hour); --wait lets its answer
-      wake you in turn.
+      wake you in turn. A handle that is closed (and holds no branch) is refused at once:
+      --queue keeps the ask for when it, or the next session on its branch, comes back.
   answer --ask NUMBER --result TEXT
       The one, final answer to an ask sent to you.
-  notice --to @ROLE|HANDLE|branch:PROJECT/BRANCH --what TEXT --why TEXT [--link URL]
+  notice --to @ROLE|HANDLE|branch:PROJECT/BRANCH --what TEXT --why TEXT [--link URL] [--queue]
       You changed or broke something that area depends on. branch: reaches the
       sessions registered on that branch; else a session of the project on the
       same issue (a number in the branch name), the project's developers (a
@@ -168,6 +169,8 @@ pub struct Message {
     pub files: Vec<(&'static str, String)>,
     /// `ask` only: the answer may wake the sender, if it is idle by then.
     pub wait: bool,
+    /// `ask` and `notice`: keep it for later when the receiver is closed.
+    pub queue: bool,
 }
 
 /// The kinds of message there are: a closed list.
@@ -249,7 +252,10 @@ fn flags(args: &[String]) -> Result<Vec<(String, String)>, String> {
         let Some(flag) = arg.strip_prefix("--") else {
             return Err(format!("unexpected argument {arg:?}"));
         };
-        if matches!(flag, "send" | "wait" | "all" | "subagent" | "ephemeral") {
+        if matches!(
+            flag,
+            "send" | "wait" | "queue" | "all" | "subagent" | "ephemeral"
+        ) {
             out.push((flag.to_string(), "true".to_string()));
             continue;
         }
@@ -372,6 +378,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             },
             send: take(&mut pairs, "send")?.is_some(),
             wait: take(&mut pairs, "wait")?.is_some(),
+            queue: take(&mut pairs, "queue")?.is_some(),
         }),
         "inbox" => Command::Inbox {
             handle: take(&mut pairs, "handle")?,

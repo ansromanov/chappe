@@ -370,6 +370,22 @@ contract_tests! {
         );
     }
 
+    webhook_last_is_the_newest_delivery_of_a_repository_and_stays => |s| {
+        let check = |f: &dyn ForgeStore| {
+            assert_eq!(f.webhook_last("acme/app").unwrap(), None);
+            f.log_webhook("gitea", "Acme/App", "comment", "accepted", T0).unwrap();
+            f.log_webhook("gitea", "acme/other", "comment", "accepted", T0 + crate::stats::KEEP_LOGS_SECS * 2).unwrap();
+            assert_eq!(f.webhook_last("acme/app").unwrap(), Some(T0), "older than a month, but the newest");
+        };
+        check(s.forge());
+        s.fresh()
+            .atomic(|tx| {
+                check(&*tx);
+                Ok(())
+            })
+            .unwrap();
+    }
+
     log_webhook_keeps_a_month_of_deliveries => |s| {
         let check = |f: &dyn ForgeStore, st: &dyn StatsStore| {
             f.log_webhook("gitea", REPO, "comment", "accepted", T0).unwrap();

@@ -1,3 +1,4 @@
+use super::Watched;
 use super::*;
 use crate::forge::{ForgeEvent, Merged, PullState, Pushed, Run, RunOutcome};
 use crate::messaging::InboxItem;
@@ -25,6 +26,9 @@ impl Bus {
             base.with_file(r#"{"resources": {"demo": ["ci-image"]}}"#)
                 .unwrap(),
         );
+        store
+            .log_webhook("github", "acme/demo", "ping", "accepted", T0)
+            .unwrap();
         Bus { store }
     }
 
@@ -273,7 +277,7 @@ fn a_merged_pull_request_reaches_the_watcher_and_the_author_once() {
         .store
         .watch(&watcher.agent, &watcher.handle, "acme/demo#7", T0)
         .unwrap();
-    assert_eq!(watched, None);
+    assert_eq!(watched, Watched::Waiting { quiet_since: None });
     let wait = |now, call| {
         bus.store
             .wait_for_wake(&watcher.agent, &watcher.handle, call, now)
@@ -304,7 +308,7 @@ fn a_merged_pull_request_reaches_the_watcher_and_the_author_once() {
         .store
         .watch(&watcher.agent, &watcher.handle, "acme/demo#7", T0 + 2001)
         .unwrap();
-    assert_eq!(late.as_deref(), Some("merged"));
+    assert_eq!(late, Watched::Already("merged".into()));
 }
 
 #[test]
@@ -465,7 +469,7 @@ fn another_workflow_passing_does_not_make_a_red_pull_request_green() {
             .watch(&author.agent, &author.handle, "acme/demo#7", now)
             .unwrap()
     };
-    assert_eq!(watched(T0 + 3).as_deref(), Some("red"));
+    assert_eq!(watched(T0 + 3), Watched::Already("red".into()));
     bus.forge("4", other("tests", RunOutcome::Passed), T0 + 4);
-    assert_eq!(watched(T0 + 5), None);
+    assert_eq!(watched(T0 + 5), Watched::Waiting { quiet_since: None });
 }

@@ -75,6 +75,7 @@ pub const GONE_AFTER: &str = "sessions.gone_after";
 pub const PROCESS_GONE_AFTER: &str = "sessions.process_gone_after";
 pub const EPHEMERAL_TTL: &str = "sessions.ephemeral_ttl";
 pub const DORMANT: &str = "sessions.dormant";
+pub const WATCH_STALE_AFTER: &str = "watch.stale_after";
 pub const TELL_AGAIN: &str = "collisions.tell_again";
 pub const RETENTION: &str = "retention.keep";
 
@@ -113,9 +114,10 @@ pub const SETTINGS: &[Setting] = &[
     count(TOPICS_PER_DAY, 3, 1, 1000),
     count(TOPICS_PER_PROJECT, 50, 1, 10_000),
     secs(GONE_AFTER, 86_400, 3600, false),
-    secs(PROCESS_GONE_AFTER, 10 * 60, 60, false),
+    secs(PROCESS_GONE_AFTER, 30, 0, false),
     secs(EPHEMERAL_TTL, 30 * 60, 60, false),
     secs(DORMANT, 86_400, 0, false),
+    secs(WATCH_STALE_AFTER, 7 * 86_400, 3600, false),
     secs(TELL_AGAIN, 3600, 60, false),
     secs(RETENTION, 14 * 86_400, 0, false),
     secs(LEASE_MAX_FOR, 86_400, 60, false),
@@ -318,6 +320,7 @@ impl Policy {
             (PROCESS_GONE_AFTER, &globals::PROCESS_GONE_AFTER),
             (EPHEMERAL_TTL, &globals::EPHEMERAL_TTL),
             (DORMANT, &globals::DORMANT),
+            (WATCH_STALE_AFTER, &globals::WATCH_STALE_AFTER),
             (TELL_AGAIN, &globals::TELL_AGAIN),
         ] {
             cell.store(self.global(name), Ordering::Relaxed);
@@ -391,9 +394,10 @@ pub mod globals {
 
     pub(super) static QUEUE_TTL: AtomicI64 = AtomicI64::new(86_400);
     pub(super) static GONE_AFTER: AtomicI64 = AtomicI64::new(86_400);
-    pub(super) static PROCESS_GONE_AFTER: AtomicI64 = AtomicI64::new(10 * 60);
+    pub(super) static PROCESS_GONE_AFTER: AtomicI64 = AtomicI64::new(30);
     pub(super) static EPHEMERAL_TTL: AtomicI64 = AtomicI64::new(30 * 60);
     pub(super) static DORMANT: AtomicI64 = AtomicI64::new(86_400);
+    pub(super) static WATCH_STALE_AFTER: AtomicI64 = AtomicI64::new(7 * 86_400);
     pub(super) static TELL_AGAIN: AtomicI64 = AtomicI64::new(3600);
 
     pub fn queue_ttl() -> i64 {
@@ -410,6 +414,9 @@ pub mod globals {
     }
     pub fn dormant() -> i64 {
         DORMANT.load(Ordering::Relaxed)
+    }
+    pub fn watch_stale_after() -> i64 {
+        WATCH_STALE_AFTER.load(Ordering::Relaxed)
     }
     pub fn tell_again() -> i64 {
         TELL_AGAIN.load(Ordering::Relaxed)
