@@ -40,6 +40,8 @@ pub struct Thresholds {
     pub active_within: i64,
     pub live_max_age: i64,
     pub table_rows: usize,
+    /// How long the queue keeps a message (`messaging.queue_ttl`).
+    pub queue_ttl: i64,
 }
 
 impl Thresholds {
@@ -65,6 +67,7 @@ impl Thresholds {
             active_within: get(policy::DASH_ACTIVE_WITHIN),
             live_max_age: get(policy::DASH_LIVE_MAX_AGE),
             table_rows: get(policy::DASH_TABLE_ROWS) as usize,
+            queue_ttl: get(policy::QUEUE_TTL),
         }
     }
 
@@ -117,6 +120,8 @@ pub struct Facts {
     pub names: Vec<(String, Option<String>, String)>,
     /// Asks closed unanswered that the owner has not marked as seen.
     pub closed: Vec<ClosedAsk>,
+    /// Asks the owner marked as seen: not listed again.
+    pub seen: BTreeSet<i64>,
 }
 
 impl Facts {
@@ -192,9 +197,22 @@ pub fn first_line(text: &str, max: usize) -> String {
     out
 }
 
-/// A session was asked and nobody read it: it expired, or it waits longer than `after`.
-fn undelivered(m: &DashMessage, now: i64, after: i64) -> bool {
-    m.deliveries > 0 && m.delivered == 0 && (m.expired > 0 || now - m.created_at >= after.max(60))
+/// The queue would expire it now: its deadline passed or it is older than the queue keeps.
+fn time_over(m: &DashMessage, now: i64, th: &Thresholds) -> bool {
+    m.reply_by.is_some_and(|by| by < now) || now - m.created_at >= th.queue_ttl
+}
+
+/// A session was asked and nobody read it: it still waits longer than `stuck_after`, or it
+/// expired when its time was over. A delivery withdrawn earlier (an offer somebody took) is not
+/// lost.
+fn undelivered(m: &DashMessage, now: i64, th: &Thresholds) -> bool {
+    if m.deliveries == 0 || m.delivered > 0 {
+        return false;
+    }
+    match m.deliveries - m.expired {
+        0 => time_over(m, now, th),
+        _ => now - m.created_at >= th.stuck_after.max(60),
+    }
 }
 
 /// An ask whose time passed with no answer.
@@ -227,6 +245,8 @@ pub enum Need {
         by: i64,
     },
     Undelivered {
+        /// It can still be delivered: the button is shown.
+        again: bool,
         id: i64,
         from: String,
         to: String,
@@ -294,11 +314,12 @@ pub fn needs(f: &Facts, th: &Thresholds) -> Vec<Need> {
     for m in f
         .messages
         .iter()
-        .filter(|m| m.created_at > recent && m.sender != OWNER)
+        .filter(|m| m.created_at > recent && m.sender != OWNER && !f.seen.contains(&m.id))
     {
         let (from, to, project) = (f.sender_of(m), f.receiver_of(m), m.project.clone());
-        if undelivered(m, f.now, th.stuck_after) {
+        if undelivered(m, f.now, th) {
             out.push(Need::Undelivered {
+                again: !time_over(m, f.now, th),
                 id: m.id,
                 from,
                 to,
@@ -316,7 +337,7 @@ pub fn needs(f: &Facts, th: &Thresholds) -> Vec<Need> {
             });
         }
     }
-    for c in &f.closed {
+    for c in f.closed.iter().filter(|c| !f.seen.contains(&c.id)) {
         let listed = out.iter().any(
             |n| matches!(n, Need::Overdue { id, .. } | Need::Undelivered { id, .. } if *id == c.id),
         );
@@ -494,7 +515,7 @@ fn project_pulse(f: &Facts, th: &Thresholds, project: &str) -> Pulse {
     for m in &messages {
         let slot = ((m.created_at - start - 1) / HOUR).clamp(0, th.pulse_hours - 1) as usize;
         hours[slot].0 += 1;
-        hours[slot].1 |= undelivered(m, f.now, th.stuck_after) || overdue(m, f.now);
+        hours[slot].1 |= undelivered(m, f.now, th) || overdue(m, f.now);
     }
     let slot_of = |at: i64| ((at - start - 1) / HOUR).clamp(0, th.pulse_hours - 1) as usize;
     let mut replies = 0;
@@ -543,7 +564,7 @@ fn project_pulse(f: &Facts, th: &Thresholds, project: &str) -> Pulse {
         .min();
     let lost = messages
         .iter()
-        .filter(|m| m.sender != OWNER && undelivered(m, f.now, th.stuck_after))
+        .filter(|m| m.sender != OWNER && undelivered(m, f.now, th))
         .count();
     let late = messages.iter().filter(|m| overdue(m, f.now)).count();
     let red = pulls.iter().find(|p| p.state == "red").map(|p| p.number);
@@ -681,7 +702,7 @@ fn steps(m: &DashMessage, now: i64, th: &Thresholds) -> Vec<Step> {
                 out.push(Step::Read);
             }
         }
-        _ if undelivered(m, now, th.stuck_after) => out.push(Step::NotDelivered),
+        _ if undelivered(m, now, th) => out.push(Step::NotDelivered),
         _ => {}
     }
     if let Some(at) = m.answered_at {

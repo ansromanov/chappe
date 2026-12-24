@@ -68,13 +68,14 @@ contract_tests! {
         s.messages().mark_delivered("dev-3", &[ask], T0 + 9).unwrap();
         assert!(s.dash().dash_queued().unwrap().is_empty());
     }
-    requeue_returns_what_was_not_read_to_the_queue => |s| {
+    requeue_returns_what_can_still_be_delivered_to_the_queue => |s| {
         let (ask, _) = seed(&s);
-        s.messages().sweep_queue(T0 + 30 * 86_400).unwrap();
-        assert_eq!(s.dash().dash_messages(T0).unwrap()[0].expired, 1);
-        assert_eq!(s.dash().requeue(ask).unwrap(), ["dev-3".to_string()]);
+        s.messages().hand_over("dev-3", &[ask], T0 + 2).unwrap();
+        assert_eq!(s.dash().requeue(ask, T0 + 60).unwrap(), ["dev-3".to_string()]);
         assert_eq!(s.dash().dash_queued().unwrap(), [("dev-3".to_string(), 1)]);
-        assert!(s.dash().requeue(ask + 100).unwrap().is_empty());
+        // Past the deadline the queue would expire it again at once: nothing to do.
+        assert!(s.dash().requeue(ask, T0 + 601).unwrap().is_empty());
+        assert!(s.dash().requeue(ask + 100, T0).unwrap().is_empty());
     }
     dash_pulls_lists_the_recent_ones => |s| {
         for (number, at) in [(2, T0 + 10), (1, T0 - 10)] {

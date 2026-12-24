@@ -97,13 +97,17 @@ fn dash_names(c: &mut Client) -> Result<Vec<(String, Option<String>, String)>> {
     .collect()
 }
 
-fn requeue(c: &mut Client, id: i64) -> Result<Vec<String>> {
+fn requeue(c: &mut Client, id: i64, now: i64) -> Result<Vec<String>> {
+    let oldest = now - crate::policy::globals::queue_ttl();
     let mut handles: Vec<String> = c
         .query(
             "UPDATE deliveries SET state = 'queued', handed_at = NULL, delivered_at = NULL,
                                    hands = 0
-             WHERE message_id = $1 AND state <> 'delivered' RETURNING handle",
-            &[&id],
+             WHERE message_id = $1 AND state <> 'delivered'
+               AND EXISTS (SELECT 1 FROM messages WHERE id = $1 AND created_at >= $3
+                           AND (reply_by IS NULL OR reply_by >= $2))
+             RETURNING handle",
+            &[&id, &now, &oldest],
         )?
         .iter()
         .map(|r| Ok(r.try_get(0)?))
@@ -139,8 +143,8 @@ on_both! {
         fn dash_names(&self) -> Result<Vec<(String, Option<String>, String)>> {
             self.on(dash_names)
         }
-        fn requeue(&self, id: i64) -> Result<Vec<String>> {
-            self.on(move |c| requeue(c, id))
+        fn requeue(&self, id: i64, now: i64) -> Result<Vec<String>> {
+            self.on(move |c| requeue(c, id, now))
         }
         fn mark_all_read(&self) -> Result<()> {
             self.on(mark_all_read)

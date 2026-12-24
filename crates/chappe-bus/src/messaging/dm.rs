@@ -96,7 +96,7 @@ impl Store {
     pub fn owner_redeliver(&self, id: i64, now: i64) -> Result<usize> {
         let policy = self.policy();
         self.sending(|tx| {
-            let handles = tx.requeue(id)?;
+            let handles = tx.requeue(id, now)?;
             for handle in &handles {
                 if let Some(session) = tx.session(handle)?.filter(|s| !s.ended(now)) {
                     decide_wake_in(tx, &session, now, false, false, &policy)?;

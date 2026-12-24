@@ -54,8 +54,10 @@ pub trait DashStore {
     fn dash_queued(&self) -> Result<Vec<(String, i64)>>;
     /// The pull requests seen after `since`, by repository and number.
     fn dash_pulls(&self, since: i64) -> Result<Vec<DashPull>>;
-    /// Queues message `id` again for the sessions that have not read it; says for how many.
-    fn requeue(&self, id: i64) -> Result<Vec<String>>;
+    /// Queues message `id` again for the sessions that have not read it, and says which. A
+    /// message the queue would expire at once (its deadline passed, or older than the queue's
+    /// lifetime) is left alone.
+    fn requeue(&self, id: i64, now: i64) -> Result<Vec<String>>;
     /// The accepted deliveries of pull requests (opened, pushed, checks, merged) after `since`:
     /// repository and time, oldest first.
     fn dash_forge_events(&self, since: i64) -> Result<Vec<(String, i64)>>;

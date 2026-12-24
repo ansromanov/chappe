@@ -106,6 +106,7 @@ fn undelivered_messages_and_red_pulls_make_it_fail_and_show_red_hours() {
     f.sessions = vec![session("a", "api", "host-a")];
     let mut lost = message(1, "api", "a", "b", "ask", 3 * HOUR);
     lost.expired = 1;
+    lost.reply_by = Some(NOW - HOUR);
     f.messages = vec![lost, read(message(2, "api", "a", "b", "ask", 60), 4)];
     let p = pulse_of(&f, "api");
     assert_eq!(p.state, PulseState::Failing);
@@ -176,6 +177,7 @@ fn what_needs_attention_is_listed_with_its_occasion() {
     f.questions = vec![question("api", 2520)];
     let mut lost = message(1, "api", "a", "b", "ask", 3600);
     lost.expired = 1;
+    lost.reply_by = Some(NOW - 60);
     let mut late = read(message(2, "api", "a", "b", "ask", 3600), 3);
     late.reply_by = Some(NOW - 100);
     f.messages = vec![lost, late];
@@ -234,7 +236,7 @@ fn delivery_numbers_come_from_the_messages_of_the_window() {
     let mut f = facts();
     let mut slow = read(message(2, "api", "a", "b", "ask", 7200), 600);
     slow.answered_at = Some(slow.created_at + 700);
-    let mut lost = message(3, "api", "a", "b", "notice", 7200);
+    let mut lost = message(3, "api", "a", "b", "notice", 2 * DAY);
     lost.expired = 1;
     f.messages = vec![
         read(message(1, "api", "a", "b", "notice", 7200), 5),
@@ -375,4 +377,44 @@ fn a_closed_ask_the_owner_has_not_seen_needs_attention_once() {
     late.reply_by = Some(NOW - 100);
     f.messages = vec![late];
     assert_eq!(needs(&f, &th()).len(), 1, "not twice");
+}
+
+#[test]
+fn a_delivery_withdrawn_before_its_time_is_not_lost() {
+    let mut f = facts();
+    let mut offer = message(1, "api", "a", "b", "ask", 30);
+    offer.deliveries = 3;
+    offer.expired = 2;
+    offer.reply_by = Some(NOW + 600);
+    f.messages = vec![offer.clone()];
+    assert!(
+        needs(&f, &th()).is_empty(),
+        "one still waits and there is time"
+    );
+    offer.expired = 3;
+    f.messages = vec![offer];
+    assert!(needs(&f, &th()).is_empty(), "taken back, its time not over");
+}
+
+#[test]
+fn what_the_owner_marked_seen_is_not_listed_again_and_a_dead_one_has_no_button() {
+    let mut f = facts();
+    let mut late = read(message(4, "api", "a", "b", "ask", 3600), 3);
+    late.reply_by = Some(NOW - 100);
+    let mut lost = message(5, "api", "a", "b", "ask", 3600);
+    lost.expired = 1;
+    lost.reply_by = Some(NOW - 100);
+    let mut waiting = message(6, "api", "a", "b", "notice", 3600);
+    waiting.reply_by = None;
+    f.messages = vec![late, lost, waiting];
+    let again: Vec<(i64, bool)> = needs(&f, &th())
+        .iter()
+        .filter_map(|n| match n {
+            Need::Undelivered { id, again, .. } => Some((*id, *again)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(again, [(5, false), (6, true)]);
+    f.seen = [4, 5].into_iter().collect();
+    assert_eq!(needs(&f, &th()).len(), 1);
 }

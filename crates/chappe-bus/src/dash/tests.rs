@@ -421,3 +421,24 @@ async fn a_delivery_that_named_no_repository_is_not_a_webhook_of_one() {
         );
     }
 }
+
+#[tokio::test]
+async fn mark_all_as_read_drops_the_unanswered_ask_and_not_the_question() {
+    let (app, state) = app();
+    seeded(&app).await;
+    state
+        .store
+        .conn()
+        .execute("UPDATE messages SET created_at = created_at - 7200, reply_by = reply_by - 7200 WHERE kind = 'ask'", [])
+        .unwrap();
+    assert_eq!(state.store.waiting_count(now()).unwrap(), 2);
+    assert_eq!(
+        call(&app, form_req("/read-all", "", OWN)).await.0,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        state.store.waiting_count(now()).unwrap(),
+        1,
+        "the question waits"
+    );
+}

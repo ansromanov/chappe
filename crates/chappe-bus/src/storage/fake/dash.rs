@@ -109,11 +109,15 @@ macro_rules! dash_over_state {
                 }))
             }
 
-            fn requeue(&self, id: i64) -> Result<Vec<String>> {
+            fn requeue(&self, id: i64, now: i64) -> Result<Vec<String>> {
                 Ok(self.with(|st| {
+                    let oldest = now - crate::policy::globals::queue_ttl();
+                    let alive = st.messages.get(&id).is_some_and(|m| {
+                        m.created_at >= oldest && m.reply_by.is_none_or(|by| by >= now)
+                    });
                     let mut handles = Vec::new();
                     for d in &mut st.deliveries {
-                        if d.message_id == id && d.state != "delivered" {
+                        if alive && d.message_id == id && d.state != "delivered" {
                             d.state = "queued";
                             d.handed_at = None;
                             d.delivered_at = None;

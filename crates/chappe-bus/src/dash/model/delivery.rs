@@ -74,10 +74,7 @@ pub fn delivery(f: &Facts, th: &Thresholds) -> Delivery {
         .collect();
     times.sort_unstable();
     let mut why: BTreeMap<Reason, usize> = BTreeMap::new();
-    for m in messages
-        .iter()
-        .filter(|m| undelivered(m, f.now, th.stuck_after))
-    {
+    for m in messages.iter().filter(|m| undelivered(m, f.now, th)) {
         let session = f
             .sessions
             .iter()

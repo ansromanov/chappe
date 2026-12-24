@@ -165,6 +165,7 @@ fn need(f: Frame, n: &Need, now: i64) -> String {
             &open(*id, f.t("Open", "Открыть")),
         ),
         Need::Undelivered {
+            again,
             id,
             from,
             to,
@@ -177,12 +178,16 @@ fn need(f: Frame, n: &Need, now: i64) -> String {
             &format!("{} · {}", escape(project), waited(*at)),
             &format!(
                 "{}{}",
-                action(
-                    &format!("/m/{id}/redeliver"),
-                    f.t("Deliver again", "Повторить"),
-                    "/",
-                    &[]
-                ),
+                if *again {
+                    action(
+                        &format!("/m/{id}/redeliver"),
+                        f.t("Deliver again", "Повторить"),
+                        "/",
+                        &[],
+                    )
+                } else {
+                    String::new()
+                },
                 open(*id, f.t("Open", "Открыть"))
             ),
         ),

@@ -1,8 +1,8 @@
 //! Reading the facts the views are made of.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::model::{Activity, Facts, QuietFacts, Thresholds, needs, repo_name};
+use super::model::{Activity, Facts, Need, QuietFacts, Thresholds, needs, repo_name};
 use crate::registry::Filter;
 use crate::store::{Result, Store};
 use crate::usage::ingest::LIMITS_SECS;
@@ -125,6 +125,22 @@ impl Store {
         Ok(needs(&facts, &self.thresholds()).len() as i64)
     }
 
+    /// The owner marks everything read: asks that went unanswered or undelivered are not
+    /// listed again. Questions and approvals stay until they are answered.
+    pub fn dismiss_waiting(&self, now: i64) -> Result<()> {
+        let keys: Vec<String> = needs(&self.dash_facts(now)?, &self.thresholds())
+            .iter()
+            .filter_map(|n| match n {
+                Need::Overdue { id, .. } | Need::Undelivered { id, .. } => {
+                    Some(format!("closed:{id}"))
+                }
+                _ => None,
+            })
+            .collect();
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        self.atomic(|tx| tx.mark_seen(&keys, now))
+    }
+
     /// The facts at `now`, without the test projects.
     pub fn dash_facts(&self, now: i64) -> Result<Facts> {
         let th = self.thresholds();
@@ -142,7 +158,11 @@ impl Store {
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let seen = tx.seen_keys()?;
+            let seen: BTreeSet<i64> = tx
+                .seen_keys()?
+                .iter()
+                .filter_map(|k| k.strip_prefix("closed:")?.parse().ok())
+                .collect();
             let mut activity: BTreeMap<(String, i64), (i64, i64)> = BTreeMap::new();
             for r in tx.usage_since(since.div_euclid(DAY) * DAY)? {
                 let a = activity.entry((r.project, r.at)).or_default();
@@ -181,8 +201,9 @@ impl Store {
                 closed: tx
                     .closed_asks(now - DAY)?
                     .into_iter()
-                    .filter(|c| !seen.contains(&format!("closed:{}", c.id)))
+                    .filter(|c| !seen.contains(&c.id))
                     .collect(),
+                seen,
                 ..Facts::default()
             })
         })?;

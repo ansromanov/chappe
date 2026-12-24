@@ -217,8 +217,10 @@ async fn read_all(
         return foreign();
     }
     let done = state.store.mark_all_read().and_then(|()| {
-        let items = state.store.notifications(now())?;
-        state.store.mark_notifications_seen(&items, now())
+        let at = now();
+        let items = state.store.notifications(at)?;
+        state.store.mark_notifications_seen(&items, at)?;
+        state.store.dismiss_waiting(at)
     });
     match done {
         Ok(()) => {

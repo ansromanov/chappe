@@ -82,19 +82,24 @@ fn dash_names(conn: &Connection) -> rusqlite::Result<Vec<(String, Option<String>
         .collect()
 }
 
-fn requeue(conn: &Connection, id: i64) -> rusqlite::Result<Vec<String>> {
+fn requeue(conn: &Connection, id: i64, now: i64) -> rusqlite::Result<Vec<String>> {
+    let oldest = now - crate::policy::globals::queue_ttl();
     let handles: Vec<String> = conn
         .prepare(
             "SELECT handle FROM deliveries WHERE message_id = ?1 AND state <> 'delivered'
+               AND EXISTS (SELECT 1 FROM messages WHERE id = ?1 AND created_at >= ?3
+                           AND (reply_by IS NULL OR reply_by >= ?2))
              ORDER BY handle",
         )?
-        .query_map([id], |r| r.get(0))?
+        .query_map(params![id, now, oldest], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    conn.execute(
-        "UPDATE deliveries SET state = 'queued', handed_at = NULL, delivered_at = NULL, hands = 0
-         WHERE message_id = ?1 AND state <> 'delivered'",
-        params![id],
-    )?;
+    for handle in &handles {
+        conn.execute(
+            "UPDATE deliveries SET state = 'queued', handed_at = NULL, delivered_at = NULL, hands = 0
+             WHERE message_id = ?1 AND handle = ?2",
+            params![id, handle],
+        )?;
+    }
     Ok(handles)
 }
 
@@ -124,8 +129,8 @@ impl<T: OnConn> DashStore for T {
     fn dash_names(&self) -> Result<Vec<(String, Option<String>, String)>> {
         self.on(dash_names)
     }
-    fn requeue(&self, id: i64) -> Result<Vec<String>> {
-        self.in_tx(|c| requeue(c, id))
+    fn requeue(&self, id: i64, now: i64) -> Result<Vec<String>> {
+        self.in_tx(|c| requeue(c, id, now))
     }
     fn mark_all_read(&self) -> Result<()> {
         self.on(mark_all_read)
