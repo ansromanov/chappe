@@ -40,7 +40,7 @@ pub(crate) const USAGE_SINCE: &str =
 
 /// Messages from a session to another, by sender and hour: from the messages themselves, so
 /// that the count does not depend on when counting was switched on, and from the counters for
-/// hours whose messages retention has deleted. A bot, the owner, the forge and chappe are no
+/// hours whose messages retention has deleted (a counter at midnight may be a rolled-up day). A bot, the owner, the forge and chappe are no
 /// sessions here.
 pub(crate) const BUS_SINCE: &str =
     "SELECT s.machine, s.tool, COALESCE(s.session_id, s.handle), s.project, s.handle,
@@ -57,7 +57,8 @@ pub(crate) const BUS_SINCE: &str =
          JOIN sessions s ON s.handle = m.sender
          WHERE s.machine = b.machine AND s.tool = b.tool
            AND COALESCE(s.session_id, s.handle) = b.session
-           AND m.created_at >= b.at AND m.created_at < b.at + 3600)";
+           AND m.created_at >= b.at
+           AND m.created_at < b.at + CASE WHEN b.at % 86400 = 0 THEN 86400 ELSE 3600 END)";
 
 /// Hourly rows before the boundary are added into the row of their day (the row of hour 0),
 /// then deleted.

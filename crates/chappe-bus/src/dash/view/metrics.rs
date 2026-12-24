@@ -523,7 +523,7 @@ fn delivery(f: Frame, d: &Delivery, th: &Thresholds) -> String {
             f.t("Successful wakes", "Успешные пробуждения"),
             &woken,
             &format!(
-                "{woken_note} <span class=\"note\">{}: {}</span>",
+                "{woken_note} <span class=\"note\"> · {}: {}</span>",
                 f.t("cannot be woken", "разбудить нельзя"),
                 d.unsupported
             )

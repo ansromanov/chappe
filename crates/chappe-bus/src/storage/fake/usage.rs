@@ -101,7 +101,15 @@ fn bus_since(st: &State, since: i64) -> Vec<BusRow> {
         .usage
         .bus
         .iter()
-        .filter(|(key, r)| r.at >= since && !written.contains(key))
+        .filter(|(key, r)| {
+            r.at >= since
+                && !written.iter().any(|w: &(String, String, String, i64)| {
+                    let span = if key.3 % 86_400 == 0 { 86_400 } else { 3600 };
+                    (&w.0, &w.1, &w.2) == (&key.0, &key.1, &key.2)
+                        && w.3 >= key.3
+                        && w.3 < key.3 + span
+                })
+        })
         .map(|(_, r)| r.clone());
     derived.into_values().chain(kept).collect()
 }

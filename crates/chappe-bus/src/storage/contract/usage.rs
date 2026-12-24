@@ -68,6 +68,16 @@ contract_tests! {
         assert_eq!((bus[0].n, bus[0].at, bus[0].session.as_str()), (1, T, "s-1"));
         assert_eq!(read(&s, |t| t.usage_since(0))[0].handle, handle);
     }
+    a_rolled_up_day_of_messages_that_are_still_kept_counts_once => |s| {
+        let handle = seed_session(&s);
+        let other = seed_named(&s, "demo-claude-2", "s-2");
+        read(&s, |t| {
+            t.ensure_project("demo")?;
+            t.add_message(&NewRecord { to_handle: Some(&other), ..NewRecord::plain("demo", "general", &handle, Kind::Ask, "x", T + 5 * 3600) })
+        });
+        read(&s, |t| t.roll_up_usage(T + DAY));
+        assert_eq!(read(&s, |t| t.bus_since(0)).iter().map(|b| b.n).sum::<i64>(), 1);
+    }
     a_limit_keeps_its_newest_value_and_is_pruned => |s| {
         let limit = |permille, observed_at| LimitRow {
             account: "a1".into(), tool: "codex".into(), window: "seven_day".into(), at: T,
