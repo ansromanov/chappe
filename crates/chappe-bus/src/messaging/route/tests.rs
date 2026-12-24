@@ -1300,8 +1300,8 @@ mod decide {
                 },
                 None
             ),
-            Some("duplicate"),
-            "the duplicate filter still applies to answers"
+            None,
+            "an answer is not compared by its text"
         );
         let asks_used_up = BudgetFacts {
             asks_in_hour: MAX_ASKS_PER_HOUR,

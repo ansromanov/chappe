@@ -1213,7 +1213,11 @@ fn the_same_result_answering_another_ask_is_not_a_duplicate() {
     w.s.send(&mac(), answer(&w.audio, second.id.unwrap(), "ok"), T0 + 4)
         .unwrap();
     // A second answer to the same ask is the duplicate, whatever it says.
-    let why = refused_text(w.s.send(&mac(), answer(&w.audio, first.id.unwrap(), "no"), T0 + 5));
+    let why = unavailable_text(w.s.send(
+        &mac(),
+        answer(&w.audio, first.id.unwrap(), "no"),
+        T0 + 5,
+    ));
     assert!(why.contains("already answered"), "{why}");
 }
 
