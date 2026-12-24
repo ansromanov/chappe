@@ -262,7 +262,7 @@ async fn serve_on_postgres(db: &TestDb) {
     store
         .log_webhook("github", "acme/demo", "merged", "accepted", now)
         .unwrap();
-    store.log_wake("host-a", "woken", now).unwrap();
+    store.log_wake("host-a", "listener", now).unwrap();
     store.post_digests(now).unwrap();
 
     let state = AppState::new(store, watch::channel(false).1);
@@ -274,7 +274,7 @@ async fn serve_on_postgres(db: &TestDb) {
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, _, body) = call(&app, get_req("/stats")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    for needle in ["Today", "acme/demo", "host-a"] {
+    for needle in ["Metrics", "acme/demo", "host-a"] {
         assert!(body.contains(needle), "{needle}: {body}");
     }
     let (status, _, body) = call(&scraper, get_req("/metrics")).await;

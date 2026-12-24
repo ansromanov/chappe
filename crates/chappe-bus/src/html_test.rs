@@ -456,34 +456,6 @@ fn the_people_panel_shows_state_and_hides_what_it_does_not_need() {
 }
 
 #[test]
-fn a_session_is_one_line_with_its_name_agent_and_place_everywhere() {
-    let mut named = session("audio-1111", "demo", 990);
-    named.name = Some("Graphics & sound".into());
-    named.branch = Some("fix/<b>".into());
-    let line = r#"<span class="slabel" title="Graphics &amp; sound · claude@host-a · demo/fix/&lt;b&gt; · audio-1111 · active, last signal 10 s ago"><span class="sname">Graphics &amp; sound</span> · <span class="sagent">claude@host-a</span> · <span class="splace">demo/fix/&lt;b&gt;</span> <span class="handle">audio-1111</span></span>"#;
-    let people = people_fragment(&[named.clone()], 1000, WEEK);
-    assert!(people.contains(line), "{people}");
-    let board = board_fragment(&[named.clone()], &[], &HashMap::new(), 1000);
-    // The board has columns for the agent and the branch: the name and the handle only.
-    assert!(
-        board.contains(r#"<span class="sname">Graphics &amp; sound</span> <span class="handle">audio-1111</span>"#),
-        "{board}"
-    );
-    // A message of a registered session: the same line, from the registry, with the handle
-    // as a link to the session.
-    let feed = messages_fragment_with(&[msg(1, "audio-1111", "x", 0)], &senders(&[named]), 1000);
-    let linked = line.replace(
-        r#"<span class="handle">audio-1111</span>"#,
-        r#"<a class="handle" href="/s/audio-1111">audio-1111</a>"#,
-    );
-    assert!(
-        feed.contains(&format!(r#"<span class="who">{linked}</span>"#)),
-        "{feed}"
-    );
-    assert!(!feed.contains("<b>"));
-}
-
-#[test]
 fn a_session_without_a_name_gets_a_built_one_never_the_handle_alone() {
     let s = session("dev-1234", "demo", 990);
     let people = people_fragment(std::slice::from_ref(&s), 1000, WEEK);
@@ -527,139 +499,12 @@ fn a_message_keeps_the_name_it_was_sent_with_when_the_session_has_none() {
 }
 
 #[test]
-fn the_leases_in_force_are_a_table_above_the_sessions() {
-    let lease = |kind, agent: &str, issue| Lease {
-        repo: "acme/demo".into(),
-        issue,
-        title: "Resource: <laptop>".into(),
-        kind,
-        agent: agent.into(),
-        action: Some("reboot & update".into()),
-        until: 1794562140,
-    };
-    let out = board_fragment(
-        &[session("a-1", "demo", 0)],
-        &[
-            lease(LeaseKind::Exclusive, "claude@devbox", 480),
-            lease(LeaseKind::Using, "codex@mac", 481),
-        ],
-        &HashMap::new(),
-        5,
-    );
-    assert!(out.find("Resource leases").unwrap() < out.find("a-1").unwrap());
-    assert!(out.contains(
-        r#"<a href="https://forge.example.com/acme/demo/issues/480">Resource: &lt;laptop&gt;</a>"#
-    ));
-    assert!(out.contains("exclusive") && out.contains("shared"));
-    assert!(out.contains("reboot &amp; update") && out.contains("09:29"));
-    assert!(!out.contains("<laptop>"));
-    // With nobody working, the leases are still there.
-    let alone = board_fragment(
-        &[],
-        &[lease(LeaseKind::Exclusive, "x@y", 1)],
-        &HashMap::new(),
-        5,
-    );
-    assert!(alone.contains("Resource leases") && alone.contains("Nobody is working"));
-    assert!(!board_fragment(&[], &[], &HashMap::new(), 5).contains("Resource leases"));
-}
-
-#[test]
 fn the_lines_from_the_forge_look_like_the_service_not_like_an_agent() {
     let mut m = msg(1, "forge", "Lease taken: x", 0);
     m.kind = Kind::Notice;
     let out = messages_fragment(&[m], 0);
     assert!(out.contains(r#"<span class="who">Forge</span>"#), "{out}");
     assert!(out.contains("av-system") && !out.contains(r#"class="kind "#));
-}
-
-#[test]
-fn the_board_names_the_issue_of_a_session_from_its_claim_in_the_forge() {
-    let claim = |branch: &str, merged| Claim {
-        repo: "acme/core".into(),
-        issue: 618,
-        title: "board <itself>".into(),
-        agent: None,
-        worktree: Some("/w/claims".into()),
-        branch: Some(branch.into()),
-        merged,
-        at: 0,
-    };
-    let mut by_branch = session("dev-1", "core", 0);
-    by_branch.issue = None;
-    by_branch.worktree = Some("/elsewhere".into());
-    by_branch.branch = Some("claude/claims".into());
-    let board = |s: &Session, c: Claim| {
-        board_fragment_with(
-            std::slice::from_ref(s),
-            &[],
-            &[c],
-            &HashMap::new(),
-            &AnswerStats::default(),
-            5,
-        )
-    };
-    let out = board(&by_branch, claim("claude/claims", false));
-    assert!(
-        out.contains(r#"<td><a href="https://forge.example.com/acme/core/issues/618">#618 board &lt;itself&gt;</a></td>"#),
-        "{out}"
-    );
-    assert!(board(&by_branch, claim("claude/claims", true)).contains("</a> · merged</td>"));
-    // By the worktree, when the branch says nothing.
-    let mut by_tree = by_branch.clone();
-    by_tree.branch = Some("main".into());
-    by_tree.worktree = Some("/w/claims".into());
-    assert!(board(&by_tree, claim("other", false)).contains("#618"));
-    // `main` is everybody's branch, and what the session said itself wins.
-    let mut on_main = by_branch.clone();
-    on_main.branch = Some("main".into());
-    assert!(!board(&on_main, claim("main", false)).contains("#618"));
-    let mut said = by_branch.clone();
-    said.issue = Some("own task".into());
-    let out = board(&said, claim("claude/claims", false));
-    assert!(out.contains("own task") && !out.contains("#618"));
-}
-
-#[test]
-fn empty_board_says_so() {
-    assert!(board_fragment(&[], &[], &HashMap::new(), 0).contains("Nobody is working"));
-}
-
-#[test]
-fn board_has_a_table_per_project_linking_to_its_general_topic() {
-    let now = 10_000;
-    let out = board_fragment(
-        &[
-            session("audio-1111", "demo", now - 10),
-            session("kernel-2222", "demo", now - 700),
-            session("ci-3333", "core", now),
-        ],
-        &[],
-        &HashMap::new(),
-        now,
-    );
-    assert_eq!(out.matches("<table>").count(), 2);
-    assert!(out.find(">core<").unwrap() < out.find(">demo<").unwrap());
-    assert!(out.contains(r#"<h3><a href="/p/demo/general">demo</a></h3>"#));
-    assert!(out.contains(r#"<span class="handle">audio-1111</span></span></td><td>audio, desktop</td><td>claude@host-a</td><td>#471 svcd</td><td>—</td><td>active</td><td>just now</td>"#), "{out}");
-    assert!(out.contains(r#"<tr class="active"><td><span class="slabel""#));
-    assert!(
-        out.contains(r#"<tr class="idle"><td><span class="slabel""#) && out.contains("11 min ago")
-    );
-}
-
-#[test]
-fn board_escapes_what_sessions_tell_and_hides_what_it_does_not_need() {
-    let mut s = session("<b>x</b>", "<p>", 0);
-    s.issue = Some("<img src=x onerror=1>".into());
-    s.branch = Some("\"><script>".into());
-    let out = board_fragment(&[s], &[], &HashMap::new(), 0);
-    for raw in ["<b>", "<p>", "<img", "<script>"] {
-        assert!(!out.contains(raw), "{raw} leaked");
-    }
-    for private in ["secret-ish-id", "t.jsonl", "/home/x"] {
-        assert!(!out.contains(private), "{private} is not shown");
-    }
 }
 
 #[test]
@@ -694,34 +539,6 @@ fn a_hostile_topic_name_cannot_inject_into_the_page() {
 }
 
 #[test]
-fn the_board_shows_the_noise_numbers_of_each_project() {
-    let counters = HashMap::from([(
-        "demo".to_string(),
-        Counters {
-            sent: 5,
-            asks: 3,
-            answered: 2,
-            rejected: 1,
-            wakes: 2,
-            merged: 20,
-        },
-    )]);
-    let out = board_fragment(
-        &[session("a-1", "demo", 0), session("b-2", "core", 0)],
-        &[],
-        &counters,
-        5,
-    );
-    assert!(out.contains(
-        "Last 24 hours: messages 5 · requests 3 (answered 2) · rejected 1 · wakes 2 · PRs merged 20 · messages per PR 0.3"
-    ));
-    assert!(
-        out.contains("rejected 0 · wakes 0 · PRs merged 0</p>"),
-        "no ratio without a merged pull request"
-    );
-}
-
-#[test]
 fn durations_are_written_for_the_owner() {
     assert_eq!(format_duration(0), "0 s");
     assert_eq!(format_duration(45), "45 s");
@@ -729,42 +546,6 @@ fn durations_are_written_for_the_owner() {
     assert_eq!(format_duration(125), "2 min 5 s");
     assert_eq!(format_duration(3600), "1 h");
     assert_eq!(format_duration(4200), "1 h 10 min");
-}
-
-#[test]
-fn the_board_shows_how_the_questions_of_the_day_were_answered() {
-    let stats = AnswerStats {
-        asks: 8,
-        answered: 6,
-        median_secs: Some(95),
-        p90_secs: Some(610),
-    };
-    let out = board_fragment_with(
-        &[session("a-1", "demo", 0)],
-        &[],
-        &[],
-        &HashMap::new(),
-        &stats,
-        5,
-    );
-    assert!(
-        out.contains("Requests in the last 24 hours: 8 · answered 75% (6 of 8) · time to answer: median 1 min 35 s, 90% within 10 min 10 s"),
-        "{out}"
-    );
-    // Nothing asked, nothing answered: said plainly, no division by zero.
-    assert!(answers_fragment(&AnswerStats::default()).contains("none"));
-    let unanswered = AnswerStats {
-        asks: 2,
-        ..AnswerStats::default()
-    };
-    let text = answers_fragment(&unanswered);
-    assert!(
-        text.contains("answered 0%") && text.contains("no answers yet"),
-        "{text}"
-    );
-    // The numbers are on the board even when nobody works at the moment.
-    let empty = board_fragment_with(&[], &[], &[], &HashMap::new(), &stats, 5);
-    assert!(empty.contains("answered 75%") && empty.contains("Nobody is working right now"));
 }
 
 #[test]
@@ -798,21 +579,6 @@ fn a_message_shows_who_it_is_for() {
 }
 
 #[test]
-fn the_board_page_marks_itself_current_and_has_no_composer() {
-    let out = board_page(
-        &nav(),
-        &[session("audio-1", "demo", 0)],
-        &[],
-        &[],
-        &HashMap::new(),
-        &AnswerStats::default(),
-        5,
-    );
-    assert!(out.contains(r#"class="board-link current""#) && out.contains(" data-board"));
-    assert!(!out.contains("composer") && out.contains("audio-1"));
-}
-
-#[test]
 fn pages_say_they_are_english() {
     let out = error_page(&nav(), "Error", "x", "/");
     assert!(out.contains(r#"<html lang="en">"#), "{out}");
@@ -822,40 +588,6 @@ fn pages_say_they_are_english() {
 fn error_page_escapes_reason() {
     let out = error_page(&nav(), "Error", "<b>", "/p/all/general");
     assert!(!out.contains("<b>") && out.contains("&lt;b&gt;"));
-}
-
-#[test]
-fn the_board_says_what_a_session_does_and_escapes_it() {
-    let mut s = session("dev-1", "demo", 1000);
-    s.activity = Some(crate::activity::Activity {
-        tool: Some("Bash".into()),
-        command: Some("echo <b>x</b>".into()),
-        files: vec!["a.rs".into(), "b.rs".into()],
-        repo: Some("forge.example/acme/<b>".into()),
-        root: None,
-        at: 990,
-    });
-    let out = board_fragment_with(
-        &[s.clone()],
-        &[],
-        &[],
-        &HashMap::new(),
-        &AnswerStats::default(),
-        1000,
-    );
-    assert!(out.contains("<th>Doing</th>"), "{out}");
-    assert!(out.contains("<td>Bash · &lt;b&gt;</td>"), "{out}");
-    assert!(!out.contains("<b>") && !out.contains("echo"));
-    // An old record is not what the session does now.
-    let out = board_fragment_with(
-        &[s],
-        &[],
-        &[],
-        &HashMap::new(),
-        &AnswerStats::default(),
-        5000,
-    );
-    assert!(!out.contains("Bash:"), "{out}");
 }
 
 #[test]
@@ -1267,29 +999,6 @@ fn a_hostile_project_name_is_escaped_in_the_folded_sidebar() {
 }
 
 #[test]
-fn the_sidebar_has_a_filter_that_only_scripts_reveal() {
-    let out = board_page(
-        &nav(),
-        &[],
-        &[],
-        &[],
-        &HashMap::new(),
-        &AnswerStats::default(),
-        5,
-    );
-    assert!(
-        out.contains(r#"<input type="search" id="nav-filter" placeholder="Filter""#),
-        "{out}"
-    );
-    // Outside the part the page replaces when the sidebar refreshes, so typing is not lost.
-    assert!(out.find(r#"id="nav-filter""#).unwrap() < out.find(r#"<div id="nav">"#).unwrap());
-    let js = include_str!("static/app.js");
-    for needle in ["nav-filter", "localStorage", "data-fold", "catch"] {
-        assert!(js.contains(needle), "{needle}");
-    }
-}
-
-#[test]
 fn the_people_panel_folds_sessions_without_a_signal_for_the_window() {
     let out = people_fragment(
         &[
@@ -1313,34 +1022,6 @@ fn the_people_panel_folds_sessions_without_a_signal_for_the_window() {
     // Everybody folded: nobody is shown, the fold is still there.
     let out = people_fragment(&[session("old-2", "demo", 0)], NOW, WEEK);
     assert!(out.contains("Nobody.") && out.contains("Show inactive (1)"));
-}
-
-#[test]
-fn stats_page_names_the_repository_and_writes_the_time_once() {
-    let stats = crate::stats::Stats {
-        webhooks: vec![
-            crate::stats::WebhookHealth {
-                repo: "acme/demo".into(),
-                forge: "gitea".into(),
-                last_at: 940,
-                ok: 52,
-                failed: 0,
-            },
-            crate::stats::WebhookHealth {
-                repo: "?".into(),
-                forge: "gitea".into(),
-                last_at: 940,
-                ok: 1,
-                failed: 0,
-            },
-        ],
-        ..Default::default()
-    };
-    let out = stats_page(&nav(), &stats, 1000);
-    assert!(out.contains("acme/demo"), "{out}");
-    assert!(out.contains("1 min ago"), "{out}");
-    assert!(!out.contains("ago ago"), "{out}");
-    assert!(out.contains("no repository in the payload"), "{out}");
 }
 
 /// A channel fixture: a steward that has had several handles, a session-to-session ask
@@ -1558,7 +1239,6 @@ mod defects {
     use super::*;
     use crate::activity::Activity;
     use crate::messaging::{Approval, ApprovalState, Thread, ThreadState};
-    use crate::stats::{Latency, Period, Stats};
 
     fn working(command: &str) -> Session {
         let mut s = session("audio-1", "demo", 100);
@@ -1581,25 +1261,6 @@ mod defects {
         assert!(!out.contains(r#"class="board-link current""#), "{out}");
         let out = notifications_page(&nav(), &[], 0);
         assert!(!out.contains(r#"class="board-link current""#), "{out}");
-    }
-
-    #[test]
-    fn a_duration_is_not_written_as_a_moment() {
-        let times = Latency {
-            count: 3,
-            median: Some(95),
-            p95: Some(14_400),
-        };
-        let stats = Stats {
-            today: Period {
-                deliveries: times,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let out = stats_page(&nav(), &stats, 1000);
-        assert!(out.contains("median 1 min 35 s · 95th 4 h"), "{out}");
-        assert!(!out.contains("4 h ago"), "{out}");
     }
 
     #[test]
@@ -1633,19 +1294,47 @@ mod defects {
             people.contains(r#"<div class="meta doing">Bash · demo</div>"#),
             "{people}"
         );
-        let board = board_fragment(std::slice::from_ref(&s), &[], &HashMap::new(), 110);
         let card = dm_page(&nav(), &s, &[], &[], None, 110);
-        for out in [&people, &board, &card] {
+        for out in [&people, &card] {
             assert!(!out.contains("/made/up/private"), "{out}");
             assert!(!out.contains("forge.example"), "{out}");
         }
     }
+}
 
-    #[test]
-    fn a_board_row_does_not_repeat_the_columns_in_the_name() {
-        let out = board_fragment(&[working("ls")], &[], &HashMap::new(), 110);
-        assert!(out.contains(r#"<span class="sname">Mixer</span>"#), "{out}");
-        assert!(!out.contains(r#"class="sagent""#), "{out}");
-        assert!(!out.contains(r#"class="splace""#), "{out}");
+#[test]
+fn a_session_is_one_line_with_its_name_agent_and_place_everywhere() {
+    let mut named = session("audio-1111", "demo", 990);
+    named.name = Some("Graphics & sound".into());
+    named.branch = Some("fix/<b>".into());
+    let line = r#"<span class="slabel" title="Graphics &amp; sound · claude@host-a · demo/fix/&lt;b&gt; · audio-1111 · active, last signal 10 s ago"><span class="sname">Graphics &amp; sound</span> · <span class="sagent">claude@host-a</span> · <span class="splace">demo/fix/&lt;b&gt;</span> <span class="handle">audio-1111</span></span>"#;
+    let people = people_fragment(&[named.clone()], 1000, WEEK);
+    assert!(people.contains(line), "{people}");
+    // A message of a registered session: the same line, from the registry, with the handle
+    // as a link to the session.
+    let feed = messages_fragment_with(&[msg(1, "audio-1111", "x", 0)], &senders(&[named]), 1000);
+    let linked = line.replace(
+        r#"<span class="handle">audio-1111</span>"#,
+        r#"<a class="handle" href="/s/audio-1111">audio-1111</a>"#,
+    );
+    assert!(
+        feed.contains(&format!(r#"<span class="who">{linked}</span>"#)),
+        "{feed}"
+    );
+    assert!(!feed.contains("<b>"));
+}
+
+#[test]
+fn the_sidebar_has_a_filter_that_only_scripts_reveal() {
+    let out = error_page(&nav(), "title", "reason", "/");
+    assert!(
+        out.contains(r#"<input type="search" id="nav-filter" placeholder="Filter""#),
+        "{out}"
+    );
+    // Outside the part the page replaces when the sidebar refreshes, so typing is not lost.
+    assert!(out.find(r#"id="nav-filter""#).unwrap() < out.find(r#"<div id="nav">"#).unwrap());
+    let js = include_str!("static/app.js");
+    for needle in ["nav-filter", "localStorage", "data-fold", "catch"] {
+        assert!(js.contains(needle), "{needle}");
     }
 }

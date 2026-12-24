@@ -7,6 +7,7 @@
 //! [`label`] returns.
 
 use crate::hosts::health::duration;
+use crate::i18n::t;
 use crate::registry::Session;
 
 /// What is known of a session, as plain values.
@@ -73,24 +74,29 @@ pub struct Label {
 
 /// The label of a session.
 pub fn label(f: &Facts<'_>) -> Label {
-    let tool = known(Some(f.tool), "unknown tool");
-    let machine = known(Some(f.machine), "unknown machine");
-    let project = known(Some(f.project), "no project");
-    let branch = known(f.branch, "no branch");
+    let tool = known(Some(f.tool), t("unknown tool", "инструмент неизвестен"));
+    let machine = known(Some(f.machine), t("unknown machine", "машина неизвестна"));
+    let project = known(Some(f.project), t("no project", "без проекта"));
+    let branch = known(f.branch, t("no branch", "без ветки"));
     let agent = format!("{tool}@{machine}");
     let place = format!("{project}/{branch}");
     let given = f.name.map(str::trim).filter(|n| !n.is_empty());
-    let name = given.map_or_else(|| format!("{tool} on {machine}, {place}"), str::to_string);
+    let name = given.map_or_else(
+        || format!("{tool} {} {machine}, {place}", t("on", "на")),
+        str::to_string,
+    );
     let state = if f.ended {
-        "ended".to_string()
+        t("ended", "завершена").to_string()
     } else {
-        known(Some(f.state), "unknown state").replace('_', " ")
+        let word = known(Some(f.state), "unknown state").replace('_', " ");
+        state_word(&word).to_string()
     };
-    let signal = format!("{} ago", duration(f.now - f.last_seen));
+    let signal = format!("{} {}", duration(f.now - f.last_seen), t("ago", "назад"));
     let text = format!("{name} · {agent} · {place}");
     let title = format!(
-        "{text} · {handle} · {state}, last signal {signal}",
-        handle = f.handle
+        "{text} · {handle} · {state}, {last} {signal}",
+        handle = f.handle,
+        last = t("last signal", "последний сигнал")
     );
     Label {
         built: given.is_none(),
@@ -106,6 +112,18 @@ pub fn label(f: &Facts<'_>) -> Label {
         signal,
         text,
         title,
+    }
+}
+
+/// The state of a session in the words of the page.
+pub(crate) fn state_word(state: &str) -> &str {
+    match state {
+        "active" => t("active", "работает"),
+        "idle" => t("idle", "свободна"),
+        "gone" => t("gone", "ушла"),
+        "no process" => t("no process", "процесса нет"),
+        "unknown state" => t("unknown state", "состояние неизвестно"),
+        other => other,
     }
 }
 

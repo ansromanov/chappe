@@ -51,6 +51,11 @@ pub struct Config {
     /// Wakes of one session in an hour (`CHAPPE_WAKES_PER_HOUR`). Answers are exempt.
     /// Unset: two.
     pub wakes_per_hour: i64,
+    /// Projects that are tests (`CHAPPE_TEST_PROJECTS=probe,demo-*`): the pages and the
+    /// statistics leave them out. Empty: none.
+    pub test_projects: crate::dash::TestProjects,
+    /// `CHAPPE_LANGUAGE`: the language of the new pages; `auto` follows the browser.
+    pub language: crate::dash::Language,
     /// The policy as the environment sets it, the base of the policy file.
     pub policy: Policy,
     /// `CHAPPE_POLICY_FILE`: the policy file (JSON), re-read when it changes.
@@ -101,6 +106,10 @@ impl Config {
             retention_secs: retention_secs(get("CHAPPE_RETENTION").as_deref())?,
             ephemeral_ttl_secs: ephemeral_ttl_secs(get("CHAPPE_EPHEMERAL_TTL").as_deref())?,
             wakes_per_hour: wakes_per_hour(get("CHAPPE_WAKES_PER_HOUR").as_deref())?,
+            test_projects: crate::dash::TestProjects::parse(
+                &get("CHAPPE_TEST_PROJECTS").unwrap_or_default(),
+            )?,
+            language: crate::dash::Language::parse(get("CHAPPE_LANGUAGE").as_deref())?,
             policy: policy_env(&get)?,
             policy_file: get("CHAPPE_POLICY_FILE")
                 .filter(|v| !v.trim().is_empty())
@@ -544,6 +553,25 @@ mod tests {
             let err = with(bad).err().unwrap_or_default();
             assert!(err.contains("CHAPPE_EPHEMERAL_TTL"), "{bad}: {err}");
         }
+    }
+
+    #[test]
+    fn test_projects_and_the_language_are_settings_with_clear_errors() {
+        let c = config(&[]).unwrap();
+        assert!(!c.test_projects.is_test("demo"));
+        assert_eq!(c.language, crate::dash::Language::Auto);
+        let c = config(&[
+            ("CHAPPE_TEST_PROJECTS", "probe, tmp-*"),
+            ("CHAPPE_LANGUAGE", "ru"),
+        ])
+        .unwrap();
+        assert!(c.test_projects.is_test("probe") && c.test_projects.is_test("tmp-1"));
+        assert!(!c.test_projects.is_test("probes"));
+        assert_eq!(c.language, crate::dash::Language::Ru);
+        let err = config(&[("CHAPPE_LANGUAGE", "fr")]).err().unwrap();
+        assert!(err.contains("CHAPPE_LANGUAGE"), "{err}");
+        let err = config(&[("CHAPPE_TEST_PROJECTS", "a/b")]).err().unwrap();
+        assert!(err.contains("CHAPPE_TEST_PROJECTS"), "{err}");
     }
 
     #[test]

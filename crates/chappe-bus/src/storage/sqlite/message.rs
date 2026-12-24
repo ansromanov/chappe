@@ -40,7 +40,8 @@ fn ensure_project(conn: &Connection, project: &str) -> rusqlite::Result<()> {
 fn topics(conn: &Connection) -> rusqlite::Result<Vec<(String, TopicInfo)>> {
     let mut stmt = conn.prepare(
         "SELECT t.project, t.name, t.about, COUNT(m.id), MAX(m.created_at),
-                COALESCE(SUM(m.sender != 'owner' AND m.id > COALESCE(r.last_id, 0)), 0)
+                COALESCE(SUM(m.sender != 'owner' AND (m.kind = 'owner' OR m.target = 'owner')
+                             AND m.id > COALESCE(r.last_id, 0)), 0)
          FROM topics t
          LEFT JOIN messages m ON m.project = t.project AND m.topic = t.name
          LEFT JOIN owner_reads r ON r.project = t.project AND r.topic = t.name
@@ -174,7 +175,7 @@ fn add_message(conn: &Connection, n: &NewRecord<'_>) -> rusqlite::Result<i64> {
     let id = conn.last_insert_rowid();
     conn.execute(
         crate::storage::usage_sql::COUNT_BUS,
-        params![n.sender, n.created_at],
+        params![n.sender, n.created_at, n.to_handle],
     )?;
     Ok(id)
 }

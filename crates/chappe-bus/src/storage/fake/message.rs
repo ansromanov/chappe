@@ -191,7 +191,11 @@ fn topic_info(
         last_at: messages.iter().map(|m| m.created_at).max(),
         unread: messages
             .iter()
-            .filter(|m| m.sender != OWNER && m.id > read)
+            .filter(|m| {
+                let for_owner =
+                    m.kind.stored() == Kind::Owner.as_str() || m.target.as_deref() == Some(OWNER);
+                m.sender != OWNER && for_owner && m.id > read
+            })
             .count() as i64,
     }
 }
@@ -431,7 +435,7 @@ macro_rules! message_over_state {
                             wakes: n.wakes,
                         },
                     );
-                    super::usage::count_bus(st, n.sender, n.created_at);
+                    super::usage::count_bus(st, n.sender, n.to_handle, n.created_at);
                     id
                 }))
             }

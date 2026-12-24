@@ -79,6 +79,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     store.set_steward_tools(&config.steward_tools, chappe_bus::store::now())?;
     store.set_quiet_after(config.quiet_after_secs);
     store.set_usage(config.usage, config.usage_file.clone());
+    store.set_dashboard(config.test_projects.clone(), config.language);
     config.policy.apply_globals();
     store.set_policy(config.policy.clone());
     let mut policy_file = PolicyFile::new(config.policy.clone());

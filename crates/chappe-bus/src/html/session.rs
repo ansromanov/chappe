@@ -3,6 +3,7 @@
 //! message, and the session's own page, its card.
 
 use super::*;
+use crate::i18n::{ru, t};
 use crate::registry::STEWARD;
 use crate::session_label::{Facts, Label, label};
 
@@ -76,27 +77,15 @@ fn steward_html(name: Option<&str>, agent: Option<&str>) -> String {
         format!(r#" · <span class="sagent">{}</span>"#, escape(a))
     });
     format!(
-        r#"<span class="slabel steward"><span class="sname">{} (steward)</span>{agent}</span>"#,
-        escape(name)
+        r#"<span class="slabel steward"><span class="sname">{} ({})</span>{agent}</span>"#,
+        escape(name),
+        t("steward", "бот")
     )
 }
 
-/// The label of a session of the registry, for the people list, the board and the hosts page.
+/// The label of a session of the registry, for the people list and the hosts page.
 pub(super) fn session_html(s: &Session, now: i64) -> String {
     label_html(&label_of(s, None, now))
-}
-
-/// The session in a table that has its own columns for the agent, the project and the
-/// branch: the name and the handle, the rest in the hover title.
-pub(super) fn named_html(s: &Session, now: i64) -> String {
-    let l = label_of(s, None, now);
-    let name = if l.built { &l.tool } else { &l.name };
-    format!(
-        r#"<span class="slabel" title="{}"><span class="sname">{}</span> <span class="handle">{}</span></span>"#,
-        escape(&l.title),
-        escape(name),
-        escape(&l.handle)
-    )
 }
 
 /// Who wrote a message: the owner and the forge by their names, a registered session by its
@@ -155,50 +144,92 @@ pub(super) fn target_html(m: &Message, senders: &Senders, now: i64) -> String {
             None => legacy_meant_for(&m.text),
         };
         return to(match place {
-            Some(place) => format!("the owner (nobody works on {} now)", escape(place)),
-            None => "the owner".to_string(),
+            Some(place) => {
+                if ru() {
+                    format!("владелец (на {} сейчас никто не работает)", escape(place))
+                } else {
+                    format!("the owner (nobody works on {} now)", escape(place))
+                }
+            }
+            None => t("the owner", "владелец").to_string(),
         });
     }
     if target == "all" {
-        return to("everyone".to_string());
+        return to(t("everyone", "все").to_string());
     }
     if let Some(addressed) = target.strip_prefix("branch:") {
         let place = escape(meant.unwrap_or(addressed));
         let receiver = m.to_handle.as_deref().map(session);
         return to(match (m.route, receiver) {
-            (Some(BranchRoute::Session), Some(r)) => format!("whoever works on {place}: {r}"),
-            (Some(BranchRoute::Session), None) => format!("whoever works on {place}"),
+            (Some(BranchRoute::Session), Some(r)) => {
+                format!("{} {place}: {r}", t("whoever works on", "кто работает на"))
+            }
+            (Some(BranchRoute::Session), None) => {
+                format!("{} {place}", t("whoever works on", "кто работает на"))
+            }
             (Some(BranchRoute::Developers), _) => {
-                format!("{place}: nobody now — offered to developers")
+                format!(
+                    "{place}: {}",
+                    t(
+                        "nobody now — offered to developers",
+                        "сейчас никого — предложено разработчикам"
+                    )
+                )
             }
             (Some(BranchRoute::Issue), Some(r)) => {
-                format!("{place}: nobody now — sent to the same issue: {r}")
+                format!(
+                    "{place}: {}: {r}",
+                    t(
+                        "nobody now — sent to the same issue",
+                        "сейчас никого — отправлено по той же задаче"
+                    )
+                )
             }
             (Some(BranchRoute::Coordinator), Some(r)) => {
-                format!("{place}: nobody now — sent to the coordinator: {r}")
+                format!(
+                    "{place}: {}: {r}",
+                    t(
+                        "nobody now — sent to the coordinator",
+                        "сейчас никого — отправлено координатору"
+                    )
+                )
             }
             (Some(BranchRoute::Dormant), Some(r)) => {
-                format!("{place}: nobody now — kept for its last session: {r}")
+                format!(
+                    "{place}: {}: {r}",
+                    t(
+                        "nobody now — kept for its last session",
+                        "сейчас никого — ждёт последнюю сессию ветки"
+                    )
+                )
             }
             (None, _) => match live_on(addressed, senders, now) {
                 Some(s) => format!(
-                    "whoever works on {place}: {}",
+                    "{} {place}: {}",
+                    t("whoever works on", "кто работает на"),
                     linked_label_html(&label_of(s, None, now))
                 ),
                 None if m.text.contains("Offered to the developers of") => {
-                    format!("{place}: nobody now — offered to developers")
+                    format!(
+                        "{place}: {}",
+                        t(
+                            "nobody now — offered to developers",
+                            "сейчас никого — предложено разработчикам"
+                        )
+                    )
                 }
-                None => format!("{place}: nobody now"),
+                None => format!("{place}: {}", t("nobody now", "сейчас никого")),
             },
-            _ => format!("{place}: nobody now"),
+            _ => format!("{place}: {}", t("nobody now", "сейчас никого")),
         });
     }
     if let (Some(BranchRoute::Queued), Some(place)) = (m.route, meant) {
-        return to(format!(
-            "{} (nobody works on {} now)",
-            escape(target),
-            escape(place)
-        ));
+        let note = if ru() {
+            format!("(на {} сейчас никто не работает)", escape(place))
+        } else {
+            format!("(nobody works on {} now)", escape(place))
+        };
+        return to(format!("{} {note}", escape(target)));
     }
     match senders.get(target) {
         Some(s) => to(linked_label_html(&label_of(s, None, now))),
@@ -231,16 +262,30 @@ fn live_on<'a>(place: &str, senders: &'a Senders, now: i64) -> Option<&'a Sessio
 /// What became of the wish to wake a session, in words for the owner.
 fn wake_note(outcome: &str) -> Option<&'static str> {
     Some(match outcome {
-        "not_needed" => "Sent. The session is working and reads it at its next step.",
-        "requested" => "Sent. The session is idle: its machine was asked to wake it.",
-        "waiter" => "Sent. The session is waiting and gets it now.",
-        "pending" => "Sent. A wake is already on its way and will carry this message too.",
-        "limit" => {
-            "Sent, but the session was woken twice this hour already: it reads it when it next works."
-        }
-        "no_host" => {
-            "Sent, but no host daemon answers on its machine: it reads it when it next works."
-        }
+        "not_needed" => t(
+            "Sent. The session is working and reads it at its next step.",
+            "Отправлено. Сессия работает и прочитает на следующем шаге.",
+        ),
+        "requested" => t(
+            "Sent. The session is idle: its machine was asked to wake it.",
+            "Отправлено. Сессия свободна: машину попросили её разбудить.",
+        ),
+        "waiter" => t(
+            "Sent. The session is waiting and gets it now.",
+            "Отправлено. Сессия ждёт и получит сейчас.",
+        ),
+        "pending" => t(
+            "Sent. A wake is already on its way and will carry this message too.",
+            "Отправлено. Пробуждение уже идёт и принесёт и это сообщение.",
+        ),
+        "limit" => t(
+            "Sent, but the session was woken twice this hour already: it reads it when it next works.",
+            "Отправлено, но сессию уже дважды будили за час: прочитает, когда снова заработает.",
+        ),
+        "no_host" => t(
+            "Sent, but no host daemon answers on its machine: it reads it when it next works.",
+            "Отправлено, но на машине не отвечает служба: прочитает, когда снова заработает.",
+        ),
         _ => return None,
     })
 }
@@ -250,20 +295,26 @@ fn wake_note(outcome: &str) -> Option<&'static str> {
 fn card_html(s: &Session, l: &Label, claims: &[Claim], now: i64) -> String {
     let claim = claim_of(s.branch.as_deref(), s.worktree.as_deref(), claims);
     let pull_request = match claim {
-        Some(c) if c.merged => "merged",
-        _ => "none known",
+        Some(c) if c.merged => t("merged", "влит"),
+        _ => t("none known", "не известен"),
     };
     let issue = match issue_cell(s, claims) {
-        cell if cell == "—" => "none".to_string(),
+        cell if cell == "—" => t("none", "нет").to_string(),
         cell => cell,
     };
     let doing = s
         .activity
         .as_ref()
         .and_then(|a| a.summary(now))
-        .unwrap_or_else(|| "nothing reported in the last 10 min".to_string());
+        .unwrap_or_else(|| {
+            t(
+                "nothing reported in the last 10 min",
+                "за 10 минут ничего не сообщено",
+            )
+            .to_string()
+        });
     let roles = if s.roles.is_empty() {
-        "none".to_string()
+        t("none", "нет").to_string()
     } else {
         s.roles.join(", ")
     };
@@ -273,21 +324,21 @@ fn card_html(s: &Session, l: &Label, claims: &[Claim], now: i64) -> String {
         format_hm(s.registered_at)
     );
     let rows: [(&str, String); 12] = [
-        ("Tool", escape(&l.tool)),
-        ("Machine", escape(&l.machine)),
-        ("Project", escape(&l.project)),
-        ("Branch", escape(&l.branch)),
-        ("Pull request", pull_request.to_string()),
-        ("Issue", issue),
+        (t("Tool", "Инструмент"), escape(&l.tool)),
+        (t("Machine", "Машина"), escape(&l.machine)),
+        (t("Project", "Проект"), escape(&l.project)),
+        (t("Branch", "Ветка"), escape(&l.branch)),
+        (t("Pull request", "PR"), pull_request.to_string()),
+        (t("Issue", "Задача"), issue),
         (
-            "Worktree",
-            escape(s.worktree.as_deref().unwrap_or("no worktree")),
+            t("Worktree", "Рабочая копия"),
+            escape(s.worktree.as_deref().unwrap_or(t("no worktree", "нет"))),
         ),
-        ("State", escape(&l.state)),
-        ("Last signal", escape(&l.signal)),
-        ("Doing", escape(&doing)),
-        ("Started", escape(&started)),
-        ("Roles", escape(&roles)),
+        (t("State", "Состояние"), escape(&l.state)),
+        (t("Last signal", "Последний сигнал"), escape(&l.signal)),
+        (t("Doing", "Делает"), escape(&doing)),
+        (t("Started", "Начата"), escape(&started)),
+        (t("Roles", "Роли"), escape(&roles)),
     ];
     let mut out = String::from(r#"<dl class="card">"#);
     for (term, value) in rows {
@@ -313,13 +364,14 @@ pub fn dm_page(
         format!(r#"<p class="paused" role="status">{t}</p>"#)
     });
     let main = format!(
-        r##"<header class="topbar"><button id="menu" class="icon" aria-label="Menu">☰</button><div class="title"><span class="crumb">{project}</span><h1>{name}</h1><span class="about" title="{title}">{agent} · {place} · {state} · <span class="handle">{handle}</span></span></div></header>
+        r##"<header class="topbar"><button id="menu" class="icon" aria-label="{menu}">☰</button><div class="title"><span class="crumb">{project}</span><h1>{name}</h1><span class="about" title="{title}">{agent} · {place} · {state} · <span class="handle">{handle}</span></span></div></header>
 <div class="cols">
 <section class="chat">{note}{card}
 <div id="messages" class="feed">{feed}</div>
 {composer}
 </section>
 </div>"##,
+        menu = t("Menu", "Меню"),
         project = escape(&session.project),
         name = escape(&l.name),
         title = escape(&l.title),
@@ -330,10 +382,18 @@ pub fn dm_page(
         card = card_html(session, &l, claims, now),
         feed = messages_fragment_with(messages, &senders(std::slice::from_ref(session)), now),
         composer = if session.steward || session.ended(now) {
-            r#"<p class="paused" role="status">This session cannot read messages: it has ended or it is a bot.</p>"#.to_string()
+            format!(
+                r#"<p class="paused" role="status">{}</p>"#,
+                t(
+                    "This session cannot read messages: it has ended or it is a bot.",
+                    "Эта сессия не читает сообщения: она завершена или это бот."
+                )
+            )
         } else {
             format!(
-                r#"<form class="composer" method="post" action="/s/{h}/post"><textarea name="text" rows="1" maxlength="{MAX_TEXT_CHARS}" placeholder="Write to {handle}" required></textarea><button type="submit">Send</button></form>"#,
+                r#"<form class="composer" method="post" action="/s/{h}/post"><textarea name="text" rows="1" maxlength="{MAX_TEXT_CHARS}" placeholder="{write} {handle}" required></textarea><button type="submit">{send}</button></form>"#,
+                write = t("Write to", "Написать"),
+                send = t("Send", "Отправить"),
                 handle = escape(&session.handle)
             )
         },

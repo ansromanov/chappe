@@ -8,6 +8,7 @@ use super::super::{
 };
 use super::{Fake, FakeTx, State};
 use crate::message::Kind;
+use crate::registry::Session;
 use crate::store::Result;
 
 type Key = (String, String, String, String, String, i64);
@@ -35,27 +36,82 @@ fn key(r: &UsageRow) -> Key {
     )
 }
 
-/// Counts a message of a registered session.
-pub(super) fn count_bus(st: &mut State, sender: &str, at: i64) {
-    let Some(s) = st.sessions.get(sender).map(|s| &s.session) else {
+/// The session a message of `sender` to `to` is counted for: both are sessions, and not the
+/// same one; a bot is none.
+fn counted<'a>(st: &'a State, sender: &str, to: Option<&str>) -> Option<&'a Session> {
+    to.filter(|to| *to != sender && st.sessions.contains_key(*to))?;
+    st.sessions
+        .get(sender)
+        .map(|s| &s.session)
+        .filter(|s| !s.steward)
+}
+
+fn bus_row(s: &Session, at: i64, n: i64) -> BusRow {
+    BusRow {
+        machine: s.machine.clone(),
+        tool: s.tool.clone(),
+        session: s.session_id.clone().unwrap_or_else(|| s.handle.clone()),
+        project: s.project.clone(),
+        handle: s.handle.clone(),
+        at: at - at % 3600,
+        n,
+    }
+}
+
+/// Counts a message of one session to another, kept for when the message is deleted.
+pub(super) fn count_bus(st: &mut State, sender: &str, to: Option<&str>, at: i64) {
+    let Some(row) = counted(st, sender, to).map(|s| bus_row(s, at, 0)) else {
         return;
     };
-    let session = s.session_id.clone().unwrap_or_else(|| s.handle.clone());
-    let at = at - at % 3600;
-    let row = st
+    let key = (
+        row.machine.clone(),
+        row.tool.clone(),
+        row.session.clone(),
+        row.at,
+    );
+    st.usage.bus.entry(key).or_insert(row).n += 1;
+}
+
+/// The messages between sessions since `since`: from the messages, else from the counters.
+fn bus_since(st: &State, since: i64) -> Vec<BusRow> {
+    let mut derived: std::collections::BTreeMap<(String, String, String, i64), BusRow> =
+        Default::default();
+    let mut written = std::collections::BTreeSet::new();
+    for m in st.messages.values() {
+        let sender = st.sessions.get(&m.sender).map(|s| &s.session);
+        if let Some(s) = sender {
+            let r = bus_row(s, m.created_at, 0);
+            written.insert((r.machine, r.tool, r.session, r.at));
+        }
+        if m.created_at < since {
+            continue;
+        }
+        if let Some(s) = counted(st, &m.sender, m.to_handle.as_deref()) {
+            let row = bus_row(s, m.created_at, 0);
+            let key = (
+                row.machine.clone(),
+                row.tool.clone(),
+                row.session.clone(),
+                row.at,
+            );
+            derived.entry(key).or_insert(row).n += 1;
+        }
+    }
+    let kept = st
         .usage
         .bus
-        .entry((s.machine.clone(), s.tool.clone(), session.clone(), at))
-        .or_insert_with(|| BusRow {
-            machine: s.machine.clone(),
-            tool: s.tool.clone(),
-            session,
-            project: s.project.clone(),
-            handle: s.handle.clone(),
-            at,
-            n: 0,
-        });
-    row.n += 1;
+        .iter()
+        .filter(|(key, r)| {
+            r.at >= since
+                && !written.iter().any(|w: &(String, String, String, i64)| {
+                    let span = if key.3 % 86_400 == 0 { 86_400 } else { 3600 };
+                    (&w.0, &w.1, &w.2) == (&key.0, &key.1, &key.2)
+                        && w.3 >= key.3
+                        && w.3 < key.3 + span
+                })
+        })
+        .map(|(_, r)| r.clone());
+    derived.into_values().chain(kept).collect()
 }
 
 fn put(st: &mut State, r: &UsageRow) {
@@ -145,10 +201,7 @@ macro_rules! usage_store {
                 }))
             }
             fn bus_since(&self, since: i64) -> Result<Vec<BusRow>> {
-                Ok(self.with(|st| {
-                    let rows = st.usage.bus.values();
-                    rows.filter(|r| r.at >= since).cloned().collect()
-                }))
+                Ok(self.with(|st| bus_since(st, since)))
             }
             fn roll_up_usage(&self, before: i64) -> Result<()> {
                 self.with(|st| roll_up(&mut st.usage, before));

@@ -61,9 +61,9 @@ impl State {
 
     pub fn label(self) -> &'static str {
         match self {
-            State::Active => "active",
-            State::Idle => "idle",
-            State::Gone => "ended",
+            State::Active => crate::i18n::t("active", "работает"),
+            State::Idle => crate::i18n::t("idle", "свободна"),
+            State::Gone => crate::i18n::t("ended", "завершена"),
         }
     }
 }
@@ -631,6 +631,22 @@ impl Store {
             self.session_ended(&left, "leave");
         }
         Ok(())
+    }
+
+    /// The owner ends a session that does not work any more; says whether it did.
+    pub fn owner_end(&self, handle: &str, now: i64) -> Result<bool> {
+        let ended = self.atomically(|tx| {
+            let session = tx.session(handle)?.filter(|s| s.left_at.is_none());
+            if session.is_some() {
+                tx.end_session(handle, now)?;
+            }
+            Ok(Ok(session))
+        })?;
+        let done = ended.is_some();
+        if let Some(session) = ended {
+            self.session_ended(&session, "owner");
+        }
+        Ok(done)
     }
 
     /// Logs and counts the end of a session. The handle and the machine are in the log line

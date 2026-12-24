@@ -4,6 +4,7 @@
 
 use super::actions::Action;
 use super::health::{DaemonRow, DaemonStatus, Health, HostRow};
+use crate::i18n::t;
 
 /// The subject of the action of a machine that never joined.
 const MACHINE: &str = "machine";
@@ -28,10 +29,20 @@ fn never_joined(machine: String) -> HostRow {
     HostRow {
         machine,
         health: Health::Broken,
-        reasons: vec!["never joined: no token and no signal from this machine".into()],
+        reasons: vec![
+            t(
+                "never joined: no token and no signal from this machine",
+                "не подключалась: ни токена, ни сигнала от этой машины",
+            )
+            .into(),
+        ],
         actions: vec![Action::new(
             MACHINE,
-            "never joined: install chappe-host and issue a token for this machine".into(),
+            t(
+                "never joined: install chappe-host and issue a token for this machine",
+                "не подключалась: установить chappe-host и выдать токен этой машине",
+            )
+            .into(),
         )],
         daemon: DaemonRow {
             status: DaemonStatus::None,

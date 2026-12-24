@@ -145,7 +145,8 @@ impl Store {
             .atomic(|tx| tx.webhook_uses(since))?
             .into_iter()
             // A repository that did not join ignores everything on purpose.
-            .filter(|u| policy.repositories().joined(&u.repo))
+            // A delivery refused before its body was read names no repository.
+            .filter(|u| u.repo != "?" && policy.repositories().joined(&u.repo))
             .filter(|u| u.used == 0 && u.ignored >= after)
             .map(|u| UnusedHook {
                 forge: u.forge,

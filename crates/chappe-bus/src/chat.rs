@@ -217,7 +217,8 @@ impl Store {
 
     /// [`Store::nav`] as of `now`.
     pub fn nav_at(&self, now: i64) -> Result<Nav> {
-        let unseen = self.unseen_notifications(now)?;
+        // One rule for every counter: what needs the owner.
+        let unseen = self.waiting_count(now)?;
         let live = self.registry().live_sessions(Filter::default(), now)?;
         let live_in = |project: &str| {
             live.iter()
@@ -230,6 +231,11 @@ impl Store {
             now,
             quiet_after_secs: self.quiet_after_secs(),
         })
+    }
+
+    /// The owner has read every topic.
+    pub fn mark_all_read(&self) -> Result<()> {
+        self.atomic(|tx| tx.mark_all_read())
     }
 
     /// The owner has seen the topic up to its last message.
@@ -638,14 +644,14 @@ mod tests {
             project,
             topic,
             sender: "dev-1",
-            kind: Kind::Announce,
+            kind: Kind::Owner,
             text,
         })
         .unwrap();
     }
 
     #[test]
-    fn messages_of_agents_are_unread_until_the_owner_opens_the_topic() {
+    fn messages_to_the_owner_are_unread_until_marked_read() {
         let s = store();
         s.ensure_project("demo").unwrap();
         agent_post(&s, "demo", "general", "one");

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Opens every page of chappe-bus in a headless browser, with a filled and an empty
-database, on a desktop and on a phone.
+database, on a desktop and on a phone; the pages of the four sections also in the dark
+theme and in Russian.
 
 A page fails on a console error, a request answered with 4xx or 5xx, horizontal
 scrolling, or no content. The list of pages comes from the router: a GET route that
@@ -34,6 +35,9 @@ WIDTHS = (1440, 390)
 NOT_PAGES = {
     "/app.css",
     "/app.js",
+    "/board",
+    "/dash.css",
+    "/dash.js",
     "/events",
     "/healthz",
     # The page of `github-app create`, served by the command on this machine, not by the service.
@@ -42,7 +46,6 @@ NOT_PAGES = {
     "/metrics",
     "/hosts.json",
     "/tasks.json",
-    "/board",
     "/nav",
     "/p/{project}/people",
     "/p/{project}/{topic}/messages",
@@ -52,6 +55,8 @@ NOT_PAGES = {
 # database.
 PAGES = {
     "/": ("/", "/"),
+    "/live": ("/live", "/live"),
+    "/sessions": ("/sessions", "/sessions"),
     "/notifications": ("/notifications", "/notifications"),
     "/stats": ("/stats", "/stats"),
     "/hosts": ("/hosts", "/hosts"),
@@ -65,11 +70,71 @@ PAGES = {
     "/s/{handle}": ("/s/{handle}", None),
 }
 
+# The pages of the four sections: two languages and two themes.
+SECTIONS = ("/", "/live", "/sessions", "/stats")
+
 # A route and its first method. The agent interface and the webhooks are not the owner's.
 ROUTE = re.compile(r'\.route\(\s*"([^"]+)",\s*(\w+)\b')
 
 TOKENS = {name: f"{name.replace('.', '-')}-" + "x" * 40 for name in ("host-a.claude", "host-b.codex", "host-a.host")}
 SECRET = "made-up-webhook-secret"
+
+
+PRICES = {
+    "currency": "EUR",
+    "accounts": {
+        "0123456789abcdef": {"label": "main account", "monthly": [{"from": "2020-01-01", "price": 100}]},
+        "fedcba9876543210": {"label": "second account", "monthly": [{"from": "2020-01-01", "price": 20}]},
+    },
+}
+
+
+# The ids of the tools' own sessions, so that usage is of registered sessions.
+RUNS = [f"00000000-0000-4000-8000-00000000000{n}" for n in (1, 2, 3)]
+
+
+def usage_report(now, sessions):
+    """A week of made-up usage of two accounts, with a fresh and a stale limit."""
+    rows = []
+    for day in range(7):
+        for number, (session, account, tool, project, size) in enumerate(sessions):
+            rows.append(
+                {
+                    "account": account,
+                    "tool": tool,
+                    "project": project,
+                    "session": session,
+                    "subagent": "helper" if number == 0 and day % 2 else "",
+                    "model": "claude-sonnet-5" if tool == "claude" else "gpt-5",
+                    "at": now - day * 86_400 - 3600,
+                    "input": size * (day + 1) * 100,
+                    "cache_read": size * (8 - day) * 9000,
+                    "cache_write": size * 300,
+                    "output": size * (day + 2) * 120,
+                    "calls": 4 + day,
+                    "direct": (day + number) % 4,
+                }
+            )
+    limit = lambda account, window, used, age: {
+        "account": account,
+        "tool": "claude",
+        "window": window,
+        "used_permille": used,
+        "resets_at": now + 3 * 86_400,
+        "observed_at": now - age,
+    }
+    return {
+        "version": 1,
+        "accounts": [
+            {"account": "0123456789abcdef", "tool": "claude", "plan": "max"},
+            {"account": "fedcba9876543210", "tool": "codex", "plan": "plus"},
+        ],
+        "rows": rows,
+        "limits": [
+            limit("0123456789abcdef", "seven_day", 840, 120),
+            limit("0123456789abcdef", "five_hour", 310, 3 * 3600),
+        ],
+    }
 
 
 def router_pages():
@@ -103,7 +168,11 @@ class Server:
             CHAPPE_PROJECTS="all",
             CHAPPE_WEBHOOK_SECRET=SECRET,
             CHAPPE_EXPECTED_MACHINES="host-z",
+            CHAPPE_TEST_PROJECTS="probe",
+            CHAPPE_USAGE="on",
+            CHAPPE_USAGE_FILE=str(work / "prices.json"),
         )
+        (work / "prices.json").write_text(json.dumps(PRICES), encoding="utf-8")
         self.log = open(work / "server.log", "w", encoding="utf-8")
         self.process = subprocess.Popen([str(binary)], env=env, stdout=self.log, stderr=self.log)
         for _ in range(100):
@@ -161,9 +230,10 @@ def seed(server):
         project="demo",
         name="A session with a rather long name and an agent",
         branch="feat/a-very-long-branch-name-that-does-not-break-anywhere-by-itself-0123456789",
+        session_id=RUNS[0],
         worktree="/made/up/worktrees/demo-long",
     )
-    audio = register("host-b.codex", roles=["audio"], project="demo", branch="main")
+    audio = register("host-b.codex", roles=["audio"], project="demo", branch="main", session_id=RUNS[2])
     server.post(
         "/v1/inbox",
         {
@@ -220,6 +290,47 @@ def seed(server):
             "repository": {"full_name": "acme/demo"},
         },
     )
+    crowd = [
+        register("host-a.claude", roles=["architect"], project="web", name="Architect", branch="main", session_id=RUNS[1]),
+        register("host-a.claude", roles=["coordinator"], project="docs", name="Coordinator", branch="main"),
+    ]
+    server.post(
+        "/v1/messages",
+        {"handle": crowd[0], "kind": "owner", "topic": "general", "what": "keep the old database or the new one?", "why": "the work waits", "expect": "a name"},
+        "host-a.claude",
+    )
+    server.post(
+        "/v1/messages",
+        {"handle": crowd[1], "kind": "ask", "to": crowd[0], "what": "take the next task", "why": "the queue is empty", "expect": "yes", "by": "30m"},
+        "host-a.claude",
+    )
+    server.post(
+        "/v1/leases",
+        {"handle": builder, "resource": "host:host-a", "mode": "exclusive", "for": "1h"},
+        "host-a.claude",
+    )
+    server.webhook(
+        "delivery-2",
+        "pull_request",
+        {
+            "action": "opened",
+            "pull_request": {"number": 7, "title": "A made-up change", "state": "open", "merged": False, "head": {"ref": "main", "sha": "0" * 40}, "base": {"ref": "main"}},
+            "repository": {"full_name": "acme/web", "default_branch": "main"},
+        },
+    )
+    now = int(time.time())
+    server.post(
+        "/v1/host/usage",
+        usage_report(
+            now,
+            [
+                (RUNS[0], "0123456789abcdef", "claude", "demo", 9),
+                (RUNS[1], "0123456789abcdef", "claude", "web", 4),
+                (RUNS[2], "fedcba9876543210", "codex", "docs", 2),
+            ],
+        ),
+        "host-a.host",
+    )
     return {"message": ask["id"], "handle": builder, "audio": audio}
 
 
@@ -248,7 +359,7 @@ def problems_of(page, url, base):
     )
     found += [f"horizontal scrolling: {w}" for w in wide]
     content = page.evaluate(
-        "() => [...document.querySelectorAll('.main .scroll, .main .chat')].map((e) => e.innerText).join('').trim()"
+        "() => [...document.querySelectorAll('.main .scroll, .main .chat, #view')].map((e) => e.innerText).join('').trim()"
     )
     if not content:
         found.append("no content")
@@ -279,6 +390,25 @@ def updates_itself(browser, server, data):
     return found
 
 
+def refreshes_itself(browser, server, data):
+    """A message written while the live view is open appears on it without a reload."""
+    page = browser.new_page()
+    page.goto(server.base + "/live", wait_until="load")
+    page.wait_for_timeout(500)
+    server.post(
+        "/v1/messages",
+        {"handle": data["audio"], "kind": "announce", "what": "live-word-1", "why": "w", "link": "https://forge.example/acme/demo/issues/1"},
+        "host-b.codex",
+    )
+    try:
+        page.wait_for_function("() => document.getElementById('stream').innerText.includes('live-word-1')", timeout=8000)
+    except Exception:  # the timeout of Playwright
+        return ["/live does not show a new message without a reload"]
+    finally:
+        page.close()
+    return []
+
+
 def main():
     from playwright.sync_api import sync_playwright
 
@@ -298,12 +428,19 @@ def main():
                         if url is None:
                             continue
                         url = url.format(**data)
-                        context = browser.new_context(viewport={"width": width, "height": 844})
-                        name = f"{'filled' if filled else 'empty'} {width}px {route}"
-                        failures += [f"{name}: {p}" for p in problems_of(context.new_page(), url, server.base)]
-                        context.close()
+                        looks = [("light", "en-US")]
+                        if route in SECTIONS:
+                            looks += [("dark", "ru-RU")]
+                        for theme, locale in looks:
+                            context = browser.new_context(
+                                viewport={"width": width, "height": 844}, color_scheme=theme, locale=locale
+                            )
+                            name = f"{'filled' if filled else 'empty'} {width}px {theme} {locale} {route}"
+                            failures += [f"{name}: {p}" for p in problems_of(context.new_page(), url, server.base)]
+                            context.close()
                 if filled:
                     failures += updates_itself(browser, server, data)
+                    failures += refreshes_itself(browser, server, data)
             finally:
                 server.stop()
         browser.close()

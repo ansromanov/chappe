@@ -10,6 +10,7 @@
 pub mod activity;
 pub mod approval;
 pub mod coord;
+pub mod dash;
 mod engine;
 mod error;
 pub mod fake;
@@ -54,6 +55,7 @@ pub use approval::{ApprovalCounts, ApprovalStore, NewApproval};
 pub use coord::{
     BusLease, CoordStore, LeaseWait, Mode, PullSeen, Quiet, QuietMember, RepoFileRow, WebhookUse,
 };
+pub use dash::{DashMessage, DashPull, DashStore};
 pub use engine::Engine;
 pub use error::{Result, StoreError};
 pub use forge::{
@@ -107,5 +109,6 @@ pub trait Tx:
     + RetentionStore
     + CoordStore
     + UsageStore
+    + DashStore
 {
 }
