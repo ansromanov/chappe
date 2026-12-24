@@ -305,8 +305,8 @@ impl Store {
         self.atomic(|tx| {
             for (tool, ids) in running {
                 let alive: HashSet<&str> = ids.iter().map(String::as_str).collect();
-                // Silent ones too: a live process brings a session back however long it was quiet.
-                let records = tx.process_records(&host.machine, tool, 0)?;
+                let records =
+                    tx.process_records(&host.machine, tool, now - globals::gone_after())?;
                 for (handle, at) in process_changes(&records, &alive, now) {
                     tx.set_process_gone(&handle, at)?;
                 }

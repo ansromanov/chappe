@@ -282,6 +282,7 @@ contract_tests! {
             w.set_alive("audio-1", late).unwrap();
             assert_eq!(r.session("audio-1").unwrap().unwrap().alive_at, Some(late));
             assert!(listed(late));
+            assert_eq!(w.process_records("host-a", "claude", late - 60).unwrap().len(), 1);
             r.purge_sessions(late - 60, late - 60).unwrap();
             assert!(r.session("audio-1").unwrap().is_some());
             w.waiter_started("audio-1", late).unwrap();

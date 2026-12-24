@@ -78,7 +78,7 @@ fn process_records(
     let mut stmt = conn.prepare(
         "SELECT handle, session_id, process_gone_at FROM sessions
          WHERE machine = ?1 AND tool = ?2 AND left_at IS NULL AND session_id IS NOT NULL
-           AND last_seen > ?3 AND steward = 0",
+           AND (last_seen > ?3 OR alive_at > ?3) AND steward = 0",
     )?;
     stmt.query_map(params![machine, tool, seen_after], |r| {
         Ok(ProcessRecord {

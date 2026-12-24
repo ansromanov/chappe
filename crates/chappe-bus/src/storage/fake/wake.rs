@@ -88,7 +88,8 @@ macro_rules! wake_over_state {
                             s.machine == machine
                                 && s.tool == tool
                                 && s.left_at.is_none()
-                                && s.last_seen > seen_after
+                                && (s.last_seen > seen_after
+                                    || s.alive_at.is_some_and(|t| t > seen_after))
                                 && !s.steward
                         })
                         .filter_map(|s| {

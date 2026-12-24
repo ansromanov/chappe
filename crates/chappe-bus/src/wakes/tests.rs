@@ -928,7 +928,9 @@ fn a_session_whose_process_the_host_sees_is_never_gone_or_closed() {
     let w = world();
     mark_ephemeral(&w);
     let late = T0 + 3 * 86_400;
-    for now in [T0 + 60, T0 + 20 * 3600, T0 + 40 * 3600, late] {
+    // The host reports all along.
+    let reports = [1, 20 * 3600, 40 * 3600, 60 * 3600].map(|at| T0 + at);
+    for now in reports.into_iter().chain([late]) {
         w.s.note_processes(&mac_host(), &running("codex", &["sid-audio"]), now)
             .unwrap();
     }
