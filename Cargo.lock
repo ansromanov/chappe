@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "chappe-bus"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "chappe-hooks"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "chappe-bus",
  "chappe-repo",
@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "chappe-host"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "chappe-bus",
  "chappe-repo",
@@ -272,7 +272,7 @@ dependencies = [
 
 [[package]]
 name = "chappe-repo"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "serde",
  "serde_json",
