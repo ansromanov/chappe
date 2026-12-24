@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.23.0 (2026-12-24)
+
+### Bug fixes
+- **ci:** Build both macOS archives on one runner (#338)
+
+### Features
+- Live subagents on Sessions, account advice on Metrics, wakes per machine (#308) (#336)
+- Period selector and sessions by machine and tool on Metrics (#339)
+
 ## v0.22.0 (2026-12-24)
 
 ### Bug fixes
