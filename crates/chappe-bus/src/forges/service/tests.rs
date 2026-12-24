@@ -49,3 +49,71 @@ fn polled_deliveries_are_taken_as_webhooks_are_and_only_once() {
         1
     );
 }
+
+/// An App of one account that sees `repo`, whose file joins it to chappe.
+fn app_of(repo: &str) -> GitHubApp {
+    let http = FakeHttp::default()
+        .on(
+            &format!("GET {API}/app/installations?per_page=100&page=1"),
+            200,
+            r#"[{"id": 7}]"#,
+        )
+        .on(
+            &format!("POST {API}/app/installations/7/access_tokens"),
+            201,
+            r#"{"token": "t-made-up"}"#,
+        )
+        .on(
+            &format!("GET {API}/installation/repositories?per_page=100&page=1"),
+            200,
+            &json!({"repositories": [{"full_name": repo, "default_branch": "main"}]}).to_string(),
+        )
+        .on(
+            &format!("GET {API}/repos/{repo}/contents/.chappe.yaml?ref=main"),
+            200,
+            "version: 1\n",
+        );
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_RSA_SHA256).unwrap();
+    let creds = AppCreds::new("1", &key.serialize_pem()).unwrap();
+    GitHubApp::new(API, creds, Box::new(Arc::new(http)), || 1_800_000_000)
+}
+
+#[test]
+fn the_apps_of_several_accounts_are_synced_as_one_forge() {
+    let store = Store::open_in_memory().unwrap();
+    let hosts = Hosts {
+        github: Some(GitHubApps::new(vec![
+            ("one".into(), app_of("acme/web")),
+            ("two".into(), app_of("globex/api")),
+        ])),
+        gitea: None,
+    };
+    let (plan, failed) = hosts.sync_all(&store, true);
+    assert!(failed.is_empty(), "{failed:?}");
+    assert_eq!(plan.len(), 2, "{plan:?}");
+    // The second sync removes nothing: neither App takes the other's rows for gone.
+    let (plan, failed) = hosts.sync_all(&store, true);
+    assert!(plan.is_empty() && failed.is_empty(), "{plan:?} {failed:?}");
+}
+
+#[test]
+fn an_app_that_cannot_be_listed_changes_nothing_and_is_named() {
+    let store = Store::open_in_memory().unwrap();
+    let both = |second: GitHubApp| Hosts {
+        github: Some(GitHubApps::new(vec![
+            ("one".into(), app_of("acme/web")),
+            ("two".into(), second),
+        ])),
+        gitea: None,
+    };
+    both(app_of("globex/api")).sync_all(&store, true);
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_RSA_SHA256).unwrap();
+    let creds = AppCreds::new("2", &key.serialize_pem()).unwrap();
+    let down = GitHubApp::new(API, creds, Box::new(Arc::new(FakeHttp::default())), || {
+        1_800_000_000
+    });
+    let (plan, failed) = both(down).sync_all(&store, true);
+    assert!(plan.is_empty(), "{plan:?}");
+    assert!(failed[0].contains("two"), "{failed:?}");
+    assert_eq!(store.repo_files().unwrap().len(), 2);
+}

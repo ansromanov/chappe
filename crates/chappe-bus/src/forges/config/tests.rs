@@ -95,3 +95,21 @@ fn intervals_addresses_and_limits_have_defaults_and_can_be_set() {
         }
     }
 }
+
+#[test]
+fn several_apps_are_a_list_of_directories() {
+    let c = config(&[("CHAPPE_GITHUB_APP_DIR", "/run/app-one, /run/app-two,")]).unwrap();
+    let dirs = c.github.unwrap().dirs;
+    assert_eq!(
+        dirs,
+        ["/run/app-one", "/run/app-two"].map(std::path::PathBuf::from)
+    );
+    let e = config(&[("CHAPPE_GITHUB_APP_DIR", "/run/a,/run/a")])
+        .err()
+        .unwrap_or_default();
+    assert!(e.contains("CHAPPE_GITHUB_APP_DIR"), "{e}");
+    let e = config(&[("CHAPPE_GITHUB_APP_DIR", " , ")])
+        .err()
+        .unwrap_or_default();
+    assert!(e.contains("CHAPPE_GITHUB_APP_DIR"), "{e}");
+}

@@ -17,17 +17,17 @@ const GITHUB_API: &str = "https://api.github.com";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GitHubSettings {
-    /// `CHAPPE_GITHUB_APP_DIR`: `app-id`, `private-key.pem` and `webhook-secret`, as
-    /// `github-app create` writes them.
-    pub dir: PathBuf,
+    /// `CHAPPE_GITHUB_APP_DIR`: one directory for each App, comma-separated, each with
+    /// `app-id`, `private-key.pem` and `webhook-secret` as `github-app create` writes them.
+    pub dirs: Vec<PathBuf>,
     /// `CHAPPE_GITHUB_MODE=poll`: nothing reaches the service, so it asks for the deliveries.
     pub poll: bool,
 }
 
 impl GitHubSettings {
-    /// One of the App's files, without the line end. An error names the file, never its text.
-    pub fn read(&self, name: &str) -> Result<String, String> {
-        read_secret("CHAPPE_GITHUB_APP_DIR", &self.dir.join(name))
+    /// One of an App's files, without the line end. An error names the file, never its text.
+    pub fn read(dir: &std::path::Path, name: &str) -> Result<String, String> {
+        read_secret("CHAPPE_GITHUB_APP_DIR", &dir.join(name))
     }
 }
 
@@ -35,6 +35,21 @@ impl GitHubSettings {
 pub struct GiteaSettings {
     pub url: String,
     pub token_file: PathBuf,
+}
+
+/// The directories of a comma-separated list: at least one, none twice.
+fn app_dirs(list: &str) -> Result<Vec<PathBuf>, String> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for dir in list.split(',').map(str::trim).filter(|d| !d.is_empty()) {
+        if dirs.iter().any(|d| d.as_os_str() == dir) {
+            return Err(format!("CHAPPE_GITHUB_APP_DIR: {dir} is named twice"));
+        }
+        dirs.push(dir.into());
+    }
+    match dirs.is_empty() {
+        true => Err("CHAPPE_GITHUB_APP_DIR: no directory named".into()),
+        false => Ok(dirs),
+    }
 }
 
 pub fn read_secret(variable: &str, path: &std::path::Path) -> Result<String, String> {
@@ -88,8 +103,8 @@ impl ForgesConfig {
             .transpose()?;
         let github = match get("CHAPPE_GITHUB_APP_DIR") {
             None => None,
-            Some(dir) => Some(GitHubSettings {
-                dir: dir.into(),
+            Some(list) => Some(GitHubSettings {
+                dirs: app_dirs(&list)?,
                 poll: match get("CHAPPE_GITHUB_MODE").as_deref() {
                     None | Some("webhook") => false,
                     Some("poll") => true,

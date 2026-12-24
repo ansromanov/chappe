@@ -4,6 +4,7 @@
 
 use chappe_repo::{NAMES, parse, pick};
 
+pub mod apps;
 pub mod cli;
 pub mod config;
 pub mod gitea;

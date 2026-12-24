@@ -9,6 +9,7 @@ use std::process::ExitCode;
 
 use chappe_bus::auth;
 use chappe_bus::config::Config;
+use chappe_bus::forges::config::GitHubSettings;
 use chappe_bus::forges::{cli, service};
 use chappe_bus::policy::{PolicyFile, RETENTION};
 use chappe_bus::store::Store;
@@ -91,9 +92,13 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     store.set_repositories_mode(config.forges.repositories);
     store.reload_repositories()?;
     let hosts = service::Hosts::from_config(&config.forges, config.webhook_secret.as_deref())?;
-    let github_secret = match &config.forges.github {
-        Some(app) => Some(app.read("webhook-secret")?),
-        None => None,
+    let github_secrets = match &config.forges.github {
+        Some(apps) => apps
+            .dirs
+            .iter()
+            .map(|dir| GitHubSettings::read(dir, "webhook-secret"))
+            .collect::<Result<Vec<_>, _>>()?,
+        None => Vec::new(),
     };
     let tokens = match &config.tokens_dir {
         Some(dir) => {
@@ -111,7 +116,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         store,
         shutdown,
         config.webhook_secret.clone(),
-        github_secret,
+        github_secrets,
     );
     let listener = TcpListener::bind(config.listen).await?;
     eprintln!(

@@ -43,14 +43,19 @@ async fn receive(
     headers: HeaderMap,
     body: Bytes,
 ) -> StatusCode {
-    let secret = match forge.name() {
-        "github" => state.github_secret.as_ref(),
-        _ => None,
+    // GitHub is checked with the secrets of its Apps, any of them; without one, and every
+    // other forge, with the common secret.
+    let mut secrets: Vec<&String> = match forge.name() {
+        "github" => state.github_secrets.iter().collect(),
+        _ => Vec::new(),
     };
-    let Some(secret) = secret.or(state.webhook_secret.as_ref()) else {
+    if secrets.is_empty() {
+        secrets.extend(state.webhook_secret.as_ref());
+    }
+    if secrets.is_empty() {
         return StatusCode::NOT_FOUND;
-    };
-    if !forge.verify(secret, &headers, &body) {
+    }
+    if !secrets.iter().any(|s| forge.verify(s, &headers, &body)) {
         count(&state, forge, "unknown", "?", "bad_signature");
         return StatusCode::UNAUTHORIZED;
     }
