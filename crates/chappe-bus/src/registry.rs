@@ -23,7 +23,7 @@ pub const ACTIVE_WINDOW_SECS: i64 = 10 * 60;
 pub const GONE_AFTER_SECS: i64 = 24 * 60 * 60;
 /// A session silent for this long whose process is gone (the host daemon says so) has
 /// ended (the default of `sessions.process_gone_after`).
-pub const PROCESS_GONE_AFTER_SECS: i64 = 10 * 60;
+pub const PROCESS_GONE_AFTER_SECS: i64 = 30;
 /// An ephemeral session (a headless run: `claude -p`, `codex exec`, a CI job) silent for this
 /// long is `gone` by default: it is not picked for role or project messages. Its next signal
 /// brings it back. `sessions.ephemeral_ttl` changes it.
@@ -437,6 +437,35 @@ pub(crate) fn owned_in(tx: &dyn Tx, agent: &Agent, handle: &str) -> StoreResult<
     Ok(check_owner(tx.session(handle)?, agent))
 }
 
+/// What was sent with `--queue` to a closed session of this branch goes to the session that
+/// takes its place.
+fn adopt_kept(tx: &dyn Tx, handle: &str, new: &NewSession, now: i64) -> crate::store::Result<()> {
+    let Some(branch) = new
+        .branch
+        .as_deref()
+        .filter(|b| crate::dormant::names_work(b))
+    else {
+        return Ok(());
+    };
+    let since = now - globals::queue_ttl() - globals::gone_after();
+    for old in tx.branch_sessions(&new.project, branch, since)? {
+        if old.handle == handle || !old.ended(now) {
+            continue;
+        }
+        let kept: Vec<i64> = tx
+            .queued(&old.handle)?
+            .iter()
+            .filter(|m| m.kept)
+            .map(|m| m.id)
+            .collect();
+        for id in &kept {
+            tx.queue_message(*id, &[handle.to_string()])?;
+        }
+        tx.drop_queued(&old.handle, &kept)?;
+    }
+    Ok(())
+}
+
 impl Store {
     /// Runs `f` in one transaction. A refusal (an `Err` inside the `Ok`) is decided before
     /// anything is written, so committing it changes nothing. Keep it so: a closure that
@@ -493,6 +522,7 @@ impl Store {
                 let project = (role != "coordinator").then_some(new.project.as_str());
                 tx.queue_role_messages(&handle, project, role, now)?;
             }
+            adopt_kept(tx, &handle, &new, now)?;
             tx.session(&handle)
         })?;
         for ended in &replaced {

@@ -125,21 +125,19 @@ fn the_report_of_a_sent_ask_says_what_became_of_the_wake() {
     };
     let first = "sent #5 to audio-1a2b in demo/general\n";
     assert_eq!(sent_report(&row(None), "ask"), first);
-    assert_eq!(
-        sent_report(&row(Some("not_needed")), "ask"),
-        first,
-        "a working session needs no word"
+    let working = sent_report(&row(Some("not_needed")), "ask");
+    assert!(
+        working.contains("waits for the end of its turn"),
+        "{working}"
     );
     for (wake, says) in [
         ("requested", "the host of its machine was asked to wake it"),
-        ("waiter", "it gets this within seconds"),
+        ("requested", "An open Codex window takes it at once"),
+        ("waiter", "delivered now"),
         ("pending", "a wake is already on its way"),
         ("limit", "woken twice in the last hour"),
         ("no_host", "No host daemon is running on its machine"),
-        (
-            "cannot_wake",
-            "will be read at the next checkpoint, cannot be woken",
-        ),
+        ("cannot_wake", "cannot be reached while idle"),
     ] {
         let report = sent_report(&row(Some(wake)), "ask");
         assert!(

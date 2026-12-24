@@ -45,7 +45,12 @@ The service reads the files every `CHAPPE_FORGES_SYNC_EVERY`. By hand:
 ```sh
 chappe-bus forges sync           # prints the plan
 chappe-bus forges sync --apply
+chappe-bus forges sync --apply --renew-hooks   # after CHAPPE_WEBHOOK_SECRET changed
 ```
+
+Archived repositories are left alone. `--renew-hooks` makes a new hook with the current secret in every
+Gitea repository that has ours, then deletes the old one. The secret of the GitHub App is changed in the
+App's settings on GitHub, and the file in `CHAPPE_GITHUB_APP_DIR` with it.
 
 It takes the same `CHAPPE_*` variables as the service and uses its database.
 
@@ -74,13 +79,15 @@ One webhook for all repositories; no hook and no token per repository.
 `CHAPPE_WEBHOOK_SECRET`.
 
 When nothing can reach the service, set `CHAPPE_GITHUB_MODE=poll`: it asks for the App's deliveries every
-`CHAPPE_GITHUB_POLL_EVERY`, with the same parser and the same events. One poll reads the latest 100 deliveries:
-with more than that between two polls, the older ones are missed.
+`CHAPPE_GITHUB_POLL_EVERY`, with the same parser and the same events. A poll pages back to the last delivery it read, so none is missed while the service was down, as far as
+GitHub keeps them (three days). The App asks for read permissions only.
 
 ## Gitea
 
 Make a bot account, make it an administrator of the repositories, and give the service its token
-(`read:repository` and `write:repository`) in `CHAPPE_GITEA_TOKEN_FILE`, with `CHAPPE_GITEA_URL`,
+(`read:user` to list its repositories, and `write:repository`, which covers reading, to read files
+and manage webhooks) in `CHAPPE_GITEA_TOKEN_FILE`, with `CHAPPE_GITEA_URL`,
 `CHAPPE_HOOKS_URL` and `CHAPPE_WEBHOOK_SECRET`. `sync` creates a webhook to `<url>/hooks/gitea` in every joined
 repository (with `all`: every repository it administers) and removes it when the file goes. A hook with that
-address that was made by hand is taken over, not doubled.
+address that was made by hand is taken over, not doubled. Gitea does not send a delivery again: what it
+sends in the seconds while the service restarts is lost.

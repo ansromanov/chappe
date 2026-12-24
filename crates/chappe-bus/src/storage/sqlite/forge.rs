@@ -31,14 +31,22 @@ fn log_webhook(
     now: i64,
 ) -> rusqlite::Result<()> {
     conn.execute(
-        "DELETE FROM webhook_log WHERE at < ?1",
-        [now - crate::stats::KEEP_LOGS_SECS],
-    )?;
-    conn.execute(
         "INSERT INTO webhook_log (at, forge, repo, event, outcome) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![now, forge, repo, event, outcome],
     )?;
+    conn.execute(
+        "DELETE FROM webhook_log WHERE at < ?1 AND at < (SELECT MAX(w.at) FROM webhook_log AS w WHERE w.repo = webhook_log.repo)",
+        [now - crate::stats::KEEP_LOGS_SECS],
+    )?;
     Ok(())
+}
+
+fn webhook_last(conn: &Connection, repo: &str) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT MAX(at) FROM webhook_log WHERE lower(repo) = ?1",
+        [repo],
+        |r| r.get(0),
+    )
 }
 
 fn note_delivery(conn: &Connection, id: &str, at: i64) -> rusqlite::Result<bool> {
@@ -408,6 +416,9 @@ impl<T: OnConn> ForgeStore for T {
     }
     fn activity_counts(&self, since: i64) -> Result<HashMap<String, (i64, i64)>> {
         self.on(|c| activity_counts(c, since))
+    }
+    fn webhook_last(&self, repo: &str) -> Result<Option<i64>> {
+        self.on(|c| webhook_last(c, repo))
     }
     fn log_webhook(
         &self,

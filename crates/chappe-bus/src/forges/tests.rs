@@ -24,6 +24,7 @@ impl Fake {
             full_name: name.into(),
             default_branch: "main".into(),
             admin: true,
+            archived: false,
         });
         if let Some((path, text)) = file {
             self.files.insert((name.into(), path.into()), text.into());
@@ -153,4 +154,18 @@ fn a_forge_that_cannot_be_read_removes_nothing_and_a_repository_no_longer_seen_g
     f.down = false;
     f.repos.clear();
     assert_eq!(run(&s, &f, true), ["acme/web: remove"]);
+}
+
+#[test]
+fn an_archived_repository_is_left_alone() {
+    let s = store();
+    let mut f = Fake::default()
+        .repo("acme/web", Some((".chappe.yaml", "")))
+        .repo("acme/old", Some((".chappe.yaml", "")));
+    f.repos[1].archived = true;
+    assert_eq!(
+        run(&s, &f, true),
+        ["acme/web: add (.chappe.yaml)", "acme/web: create webhook"]
+    );
+    assert_eq!(*f.hooks.borrow(), ["acme/web"]);
 }

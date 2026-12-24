@@ -22,6 +22,8 @@ pub struct RepoInfo {
     pub default_branch: String,
     /// The account may manage its webhooks.
     pub admin: bool,
+    /// Archived on the forge: read only, so it is left as it is.
+    pub archived: bool,
 }
 
 /// A forge as `sync` reads it.
@@ -41,6 +43,30 @@ pub trait RepoHost {
     ) -> Result<Option<String>, String> {
         Ok(None)
     }
+    /// Gives the webhooks of ours in the repository the current secret; says what it does, or
+    /// would do without `apply`.
+    fn renew(&self, _repo: &RepoInfo, _apply: bool) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+}
+
+/// Makes the webhooks of ours carry the current secret (after `CHAPPE_WEBHOOK_SECRET` changed).
+/// Returns the plan, one line a change.
+pub fn renew(host: &dyn RepoHost, apply: bool) -> Result<Vec<String>, String> {
+    let mut plan = Vec::new();
+    for info in host
+        .repositories()?
+        .iter()
+        .filter(|r| r.admin && !r.archived)
+    {
+        let name = info.full_name.to_ascii_lowercase();
+        match host.renew(info, apply) {
+            Ok(Some(what)) => plan.push(format!("{name}: {what}")),
+            Ok(None) => {}
+            Err(e) => plan.push(format!("{name}: webhook: {e}")),
+        }
+    }
+    Ok(plan)
 }
 
 /// A branch name as a value of a query.
@@ -121,6 +147,10 @@ pub fn sync(
     for info in &repos {
         let name = info.full_name.to_ascii_lowercase();
         seen.push(name.clone());
+        // Nothing can be changed in an archived repository and nothing comes from it.
+        if info.archived {
+            continue;
+        }
         let before = stored.iter().find(|r| r.repo == name);
         let files = host
             .file(info, NAMES[0])

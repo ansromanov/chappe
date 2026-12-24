@@ -31,6 +31,8 @@ pub struct QueuedMessage {
     /// A notice of the service the receiver asked for (a granted lease, a watched pull request,
     /// a quiet request): it wakes, outside the budget.
     pub wakes: bool,
+    /// Sent with `--queue`: kept for later even if the receiver is closed.
+    pub kept: bool,
 }
 
 /// What deciding on a new topic needs to know (see `chat::topic_refusal`).
@@ -249,7 +251,7 @@ pub trait MessageStore {
     fn delivery_handles(&self, id: i64) -> Result<Vec<String>>;
     /// The messages queued for the session, oldest first.
     fn queued(&self, handle: &str) -> Result<Vec<QueuedMessage>>;
-    /// The messages queued for the sessions of `machine` that have not left, by handle,
+    /// The messages queued for the sessions of `machine`, left ones included, by handle,
     /// each handle's oldest first.
     fn queued_on(&self, machine: &str) -> Result<Vec<(String, QueuedMessage)>>;
     /// When the session was last delivered a message, if ever.
@@ -260,6 +262,8 @@ pub trait MessageStore {
     /// [`MessageStore::expire_queue`] for every session at once; says how many
     /// deliveries changed.
     fn sweep_queue(&self, now: i64) -> Result<usize>;
+    /// Takes these messages out of the session's queue: it will not get them.
+    fn drop_queued(&self, handle: &str, message_ids: &[i64]) -> Result<()>;
     /// Closes the asks of the session whose time ran out unanswered, noting each, and
     /// takes the notes left for it, oldest first.
     fn take_notes(&self, handle: &str, now: i64) -> Result<Vec<String>>;
@@ -342,6 +346,7 @@ pub(crate) const METHODS: &[&str] = &[
     "last_delivered",
     "expire_queue",
     "sweep_queue",
+    "drop_queued",
     "take_notes",
     "leave_note",
     "mark_ask_told",

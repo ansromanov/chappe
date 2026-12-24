@@ -458,7 +458,12 @@ fn both_scenarios_of_the_owner_between_two_machines() {
         &format!("ask --to @audio {ASK} --send --handle {browser}"),
     );
     assert_eq!(sent.code, 0, "{}", sent.err);
-    assert_eq!(sent.out, format!("sent #1 to {audio} in demo/general\n"));
+    assert_eq!(
+        sent.out,
+        format!(
+            "sent #1 to {audio} in demo/general\nThe session is working: this waits for the end of its turn.\n"
+        )
+    );
 
     let inbox = chappe(&mac, &format!("inbox --handle {audio}"));
     assert_eq!(inbox.code, 0, "{}", inbox.err);
@@ -1712,5 +1717,10 @@ fn a_lease_is_handed_over_and_a_quiet_is_answered() {
     assert!(inbox.out.contains("all ready"), "{}", inbox.out);
 
     let watched = chappe(&devbox, &format!("watch acme/demo#7 --handle {a}"));
-    assert!(watched.out.starts_with("watching"), "{}", watched.err);
+    assert!(
+        watched.err.contains("webhook"),
+        "{}{}",
+        watched.out,
+        watched.err
+    );
 }

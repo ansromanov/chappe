@@ -1041,7 +1041,7 @@ async fn an_ask_to_an_idle_session_is_woken_by_the_host_over_http() {
 async fn the_third_wake_in_an_hour_is_queued_and_the_sender_is_told_on_the_spot() {
     let (app, state) = app();
     let browser = register(&app, TOKEN, r#"{"roles":["browser"],"project":"demo"}"#).await;
-    register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo"}"#).await;
+    register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo","session_id":"99999999-9999-4999-8999-999999999999"}"#).await;
     post(&app, TOKEN_HOST, "/v1/host/claim", "{}").await;
     for i in 0..3 {
         make_idle(&state);
@@ -1076,7 +1076,7 @@ async fn the_third_wake_in_an_hour_is_queued_and_the_sender_is_told_on_the_spot(
 async fn a_wake_that_cannot_be_done_leaves_a_note_in_the_senders_inbox() {
     let (app, state) = app();
     let browser = register(&app, TOKEN, r#"{"roles":["browser"],"project":"demo"}"#).await;
-    let audio = register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo"}"#).await;
+    let audio = register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo","session_id":"99999999-9999-4999-8999-999999999999"}"#).await;
     make_idle(&state);
     post(&app, TOKEN_HOST, "/v1/host/claim", "{}").await;
     let ask = format!(
@@ -1126,7 +1126,7 @@ async fn a_wake_that_cannot_be_done_leaves_a_note_in_the_senders_inbox() {
 async fn without_a_host_the_sender_is_told_there_is_nobody_to_wake_the_session() {
     let (app, state) = app();
     let browser = register(&app, TOKEN, r#"{"roles":["browser"],"project":"demo"}"#).await;
-    register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo"}"#).await;
+    register(&app, TOKEN_MAC, r#"{"roles":["audio"],"project":"demo","session_id":"99999999-9999-4999-8999-999999999999"}"#).await;
     make_idle(&state);
     let ask = format!(
         r#"{{"handle":"{browser}","kind":"ask","to":"@audio","what":"x","why":"w","expect":"e","by":"2h"}}"#

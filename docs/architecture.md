@@ -42,7 +42,7 @@ owner message; an agent that is stuck can ask the owner (`chappe owner`).
 An `answer` is one per ask, final. An answer is never dropped for coming after the ask's deadline: it
 reaches the asker with a last line `Late: the deadline was HH:MM UTC`, which the inbox and the board show.
 If the asker has ended, the answer goes to the session that took its place (the same session id, or
-the same name and role), with a line `<asker> has ended; forwarded to <handle>` above any `Late:`
+the same project and branch), with a line `<asker> has ended; forwarded to <handle>` above any `Late:`
 line; with no such session it is refused.
 
 Messages are addressed to a handle, a role (`@dev`), a project, or a branch

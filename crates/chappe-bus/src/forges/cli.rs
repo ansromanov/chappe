@@ -18,13 +18,19 @@ pub fn sync_args(args: &[&str]) -> Result<bool, String> {
     match args {
         [] => Ok(false),
         ["--apply"] => Ok(true),
-        _ => Err("usage: chappe-bus forges sync [--apply]".into()),
+        _ => Err("usage: chappe-bus forges sync [--apply] [--renew-hooks]".into()),
     }
 }
 
 /// Prints the plan, and carries it out with `--apply`.
 pub fn run_sync(args: &[&str]) -> Result<(), String> {
-    let apply = sync_args(args)?;
+    let renew_hooks = args.contains(&"--renew-hooks");
+    let rest: Vec<&str> = args
+        .iter()
+        .copied()
+        .filter(|a| *a != "--renew-hooks")
+        .collect();
+    let apply = sync_args(&rest)?;
     let config = Config::from_env()?;
     let mut store = Store::open_db(&config.db).map_err(|e| e.to_string())?;
     store.set_repositories_mode(config.forges.repositories);
@@ -37,7 +43,10 @@ pub fn run_sync(args: &[&str]) -> Result<(), String> {
     if hosts.is_empty() {
         return Err("no forge to sync: set CHAPPE_GITHUB_APP_DIR or CHAPPE_GITEA_URL".into());
     }
-    let (plan, failed) = hosts.sync_all(&store, apply);
+    let (mut plan, mut failed) = hosts.sync_all(&store, apply);
+    if renew_hooks {
+        hosts.renew_hooks(apply, &mut plan, &mut failed);
+    }
     if plan.is_empty() {
         println!("nothing to change");
     }

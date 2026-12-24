@@ -18,6 +18,7 @@ use decide::{Decision, decide};
 mod quiet;
 pub use quiet::QuietAsked;
 mod watch;
+pub use watch::Watched;
 pub(crate) use watch::on_forge_in;
 
 /// The prefix of a resource that is a machine.
@@ -128,6 +129,17 @@ fn tell_one(
         Some(s) => tell(tx, &[s], text, urgent, now, policy, pages),
         None => Ok(()),
     }
+}
+
+/// Tells the session `handle` something that concerns a message it sent, waking it if idle.
+pub(crate) fn notify_in(
+    tx: &dyn Tx,
+    handle: &str,
+    text: &str,
+    now: i64,
+    policy: &Policy,
+) -> StoreResult<()> {
+    tell_one(tx, handle, text, true, now, policy, &mut Pages::default())
 }
 
 /// The session making a request: its own, and not ended. It counts as a signal of it.

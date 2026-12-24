@@ -15,6 +15,8 @@ use crate::http::{HttpClient, Request, Response};
 
 /// At most this many pages of a list, or of deliveries, are read in one run.
 const MAX_PAGES: usize = 20;
+/// Pages of deliveries read in one poll (100 each): three days of a busy installation.
+const DELIVERY_PAGES: usize = 100;
 
 /// The App's id and private key.
 pub struct AppCreds {
@@ -150,21 +152,46 @@ impl GitHubApp {
     }
 
     /// The deliveries newer than number `after`, oldest first, and the newest number seen.
+    /// The list is paged back until `after` (GitHub keeps them for three days), so what came
+    /// while nobody asked is not missed.
     pub fn deliveries(&self, after: i64) -> Result<(Vec<Delivered>, i64), String> {
         let jwt = self.creds.jwt((self.clock)())?;
-        let list = self.json("GET", "/app/hook/deliveries?per_page=100", &jwt)?;
-        let mut new: Vec<i64> = list
-            .as_array()
-            .ok_or("GET /app/hook/deliveries: not a list")?
-            .iter()
-            .filter_map(|d| d["id"].as_i64())
-            .filter(|id| *id > after)
-            .collect();
+        let mut path = "/app/hook/deliveries?per_page=100".to_string();
+        let mut new: Vec<i64> = Vec::new();
+        for _ in 0..DELIVERY_PAGES {
+            let response = self.send("GET", &path, &jwt, "application/vnd.github+json")?;
+            if response.status != 200 {
+                return Err(format!("GET {path}: status {}", response.status));
+            }
+            let list: Vec<Value> = serde_json::from_str(&response.body)
+                .map_err(|_| format!("GET {path}: not a list"))?;
+            let ids: Vec<i64> = list.iter().filter_map(|d| d["id"].as_i64()).collect();
+            new.extend(ids.iter().copied().filter(|id| *id > after));
+            let older_seen = ids.iter().any(|id| *id <= after);
+            // The link is a full address; `send` wants the part after the API's own.
+            match response
+                .next
+                .as_deref()
+                .and_then(|n| n.strip_prefix(&self.api))
+            {
+                Some(next) if !older_seen => path = next.to_string(),
+                _ => break,
+            }
+        }
         new.sort_unstable();
+        new.dedup();
         let mut out = Vec::new();
         let mut last = after;
         for id in new {
-            let mut d = self.json("GET", &format!("/app/hook/deliveries/{id}"), &jwt)?;
+            let mut d = match self.json("GET", &format!("/app/hook/deliveries/{id}"), &jwt) {
+                Ok(d) => d,
+                // What was read is taken; the rest at the next poll (a rate limit, say).
+                Err(e) if out.is_empty() => return Err(e),
+                Err(e) => {
+                    eprintln!("chappe-bus: poll: {e}");
+                    break;
+                }
+            };
             if let (Some(guid), Some(event)) = (d["guid"].as_str(), d["event"].as_str()) {
                 out.push(Delivered {
                     id: guid.to_string(),
@@ -207,6 +234,7 @@ impl RepoHost for GitHubApp {
                         .unwrap_or("main")
                         .to_string(),
                     admin: false,
+                    archived: repo["archived"].as_bool() == Some(true),
                 });
             }
         }

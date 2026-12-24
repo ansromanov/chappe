@@ -16,7 +16,9 @@ use std::collections::HashSet;
 use rusqlite::params;
 use serde::Deserialize;
 
+use crate::coord::notify_in;
 use crate::dormant::{claim_waits, ended_at_of};
+use crate::message::{Kind, OWNER};
 use crate::messaging::InboxItem;
 use crate::policy::{Policy, WAKES_PER_HOUR, globals};
 use crate::registry::{Session, SessionError, State, owned_in};
@@ -96,6 +98,8 @@ pub(crate) fn decide_wake_in(
         wakes_lately: tx.wakes_since(handle, now - WAKES_WINDOW)?,
         max_wakes: policy.get(&receiver.project, WAKES_PER_HOUR),
         blocked: tx.wake_blocked(handle)?.is_some(),
+        // An idle Codex that never told its session id has no door: nothing can wake it.
+        unreachable: receiver.tool == "codex" && receiver.session_id.is_none(),
         answer_waiting: answer,
         // A session that ended is woken only as a dormant claim, once since it ended.
         claim_woken: receiver.ended(now) && tx.wakes_since(handle, ended_at_of(receiver))? > 0,
@@ -123,8 +127,14 @@ fn request_missed_wakes(
 ) -> crate::store::Result<()> {
     let queued = tx.queued_on(machine)?;
     for handle in missed_wakes(&queued, now) {
-        if let Some(session) = tx.session(handle)? {
-            let queue = tx.queued(handle)?;
+        if let Some(session) = tx.session(handle)?.filter(|s| s.left_at.is_none()) {
+            let mut queue = tx.queued(handle)?;
+            if session.ended(now) {
+                queue.retain(|m| !m.kept);
+                if !wake_worthy(&queue, now) {
+                    continue;
+                }
+            }
             // A message gets one missed wake: what was given up stays in the queue, and asking
             // again at every poll of the host would add and expire wakes for ever.
             if tx
@@ -150,6 +160,61 @@ fn tell_senders(tx: &dyn Tx, handle: &str, text: &str, now: i64) -> crate::store
     // The sender has heard about these asks: their time running out need not say it again.
     for id in asks {
         tx.mark_ask_told(id, now)?;
+    }
+    Ok(())
+}
+
+/// An ask that waits for a session that closed is not going to be read: it leaves the queue,
+/// and its sender hears it at once (woken for it when idle). What was sent with `--queue`, and
+/// what came after the close (to a dormant claim), stays.
+fn refuse_closed_in(
+    tx: &dyn Tx,
+    machine: &str,
+    now: i64,
+    policy: &Policy,
+) -> crate::store::Result<()> {
+    let queued = tx.queued_on(machine)?;
+    let mut handles: Vec<&str> = queued.iter().map(|(h, _)| h.as_str()).collect();
+    handles.dedup();
+    for handle in handles {
+        let Some(session) = tx.session(handle)? else {
+            continue;
+        };
+        // A session that left and came right back (`/clear`) is not closed.
+        if !session.ended(now)
+            || session
+                .left_at
+                .is_some_and(|left| now - left < globals::process_gone_after())
+        {
+            continue;
+        }
+        let closed_at = ended_at_of(&session);
+        let asks: Vec<_> = queued
+            .iter()
+            .filter(|(h, _)| h == handle)
+            .map(|(_, m)| m)
+            .filter(|m| {
+                m.kind == Kind::Ask && m.sender != OWNER && !m.kept && m.created_at < closed_at
+            })
+            .collect();
+        if asks.is_empty() {
+            continue;
+        }
+        let ids: Vec<i64> = asks.iter().map(|m| m.id).collect();
+        tx.drop_queued(handle, &ids)?;
+        for ask in asks {
+            tx.mark_ask_told(ask.id, now)?;
+            notify_in(
+                tx,
+                &ask.sender,
+                &format!(
+                    "Not delivered: #{} to {handle}, the session is closed. Write to a live session or to @role; --queue keeps an ask for later.",
+                    ask.id
+                ),
+                now,
+                policy,
+            )?;
+        }
     }
     Ok(())
 }
@@ -258,6 +323,7 @@ impl Store {
         self.atomic(|tx| {
             tx.host_seen(&host.machine, now)?;
             expire_wakes_in(tx, now)?;
+            refuse_closed_in(tx, &host.machine, now, &policy)?;
             request_missed_wakes(tx, &host.machine, now, &policy)?;
             let mut jobs = Vec::new();
             for wake in tx.due_wakes(&host.machine, now, CLAIM_AT_ONCE)? {
@@ -267,7 +333,12 @@ impl Store {
                 // A session that ended is resumed only for a message that came to its dormant
                 // claim, not for one that was waiting when it left.
                 let session = tx.session(handle)?.filter(|s| {
-                    !s.ended(now) || claim_waits(s, queue.iter().map(|m| m.created_at), now)
+                    !s.ended(now)
+                        || claim_waits(
+                            s,
+                            queue.iter().filter(|m| !m.kept).map(|m| m.created_at),
+                            now,
+                        )
                 });
                 let Some(session) = session else {
                     tell_senders(
@@ -356,6 +427,21 @@ impl Store {
                             ..to_state(WakeState::Expired, reason)
                         },
                     )?;
+                }
+                FinishStep::Unsupported { reason } if is_idle_unreachable(reason) => {
+                    // Not blocked for good: it is only that the window is open and idle.
+                    let queue = tx.queued(handle)?;
+                    let (senders, asks) = senders_to_tell(&queue);
+                    let text = format!(
+                        "Not woken: {handle} is {reason}. The request stays in its queue."
+                    );
+                    for sender in senders {
+                        notify_in(tx, sender, &text, now, &self.policy())?;
+                    }
+                    for ask in asks {
+                        tx.mark_ask_told(ask, now)?;
+                    }
+                    tx.update_wake(id, to_state(WakeState::Expired, reason))?;
                 }
                 FinishStep::Unsupported { reason } => {
                     tx.set_wake_blocked(handle, Some(reason))?;

@@ -12,6 +12,7 @@ use std::error::Error;
 use postgres::types::{FromSql, ToSql, Type};
 use postgres::{Client, Row};
 
+use super::message_expiry::{drop_queued, expire_queue, sweep_queue};
 use super::{OnClient, on_both};
 use crate::chat::{AskInfo, Message, TopicInfo};
 use crate::message::{GENERAL, Kind};
@@ -383,7 +384,7 @@ const QUEUED_COLUMNS: &str =
      m.created_at, m.reply_by,
      m.kind = 'answer' AND EXISTS (SELECT 1 FROM messages q WHERE q.id = m.answers AND q.wait = 1),
      EXISTS (SELECT 1 FROM pull_offers o WHERE o.message_id = m.id
-             AND o.taken_by IS NULL AND o.fell_back_at IS NULL), m.wakes";
+             AND o.taken_by IS NULL AND o.fell_back_at IS NULL), m.wakes, COALESCE(m.route = 'kept', FALSE)";
 
 fn row_to_queued(r: &Row, at: usize) -> Result<QueuedMessage> {
     let tool: Option<String> = r.try_get(at + 4)?;
@@ -402,6 +403,7 @@ fn row_to_queued(r: &Row, at: usize) -> Result<QueuedMessage> {
         answers_waiting_ask: r.try_get(at + 11)?,
         open_offer: r.try_get(at + 12)?,
         wakes: r.try_get::<_, i64>(at + 13)? != 0,
+        kept: r.try_get(at + 14)?,
     })
 }
 
@@ -427,7 +429,7 @@ fn queued_on(c: &mut Client, machine: &str) -> Result<Vec<(String, QueuedMessage
              FROM deliveries d JOIN messages m ON m.id = d.message_id
              JOIN sessions r ON r.handle = d.handle
              LEFT JOIN sessions s ON s.handle = m.sender
-             WHERE d.state = 'queued' AND r.machine = $1 AND r.left_at IS NULL
+             WHERE d.state = 'queued' AND r.machine = $1
              ORDER BY r.handle COLLATE \"C\", m.id"
         ),
         &[&machine],
@@ -497,7 +499,7 @@ fn last_delivered(c: &mut Client, handle: &str) -> Result<Option<i64>> {
 /// A handover the hook never acknowledged was lost with it: back to the queue, unless it is
 /// an ask handed twice already ([`gives_up_unseen`]): that one is given up and its sender
 /// told. Says how many deliveries changed; `only` limits it to one session's.
-fn lapse_handed(c: &mut Client, only: Option<&str>, now: i64) -> Result<usize> {
+pub(super) fn lapse_handed(c: &mut Client, only: Option<&str>, now: i64) -> Result<usize> {
     let lapsed = c.query(
         "SELECT d.message_id, d.handle, d.hands, m.kind, m.sender, COALESCE(m.to_handle, m.target, d.handle)
          FROM deliveries d JOIN messages m ON m.id = d.message_id
@@ -522,30 +524,6 @@ fn lapse_handed(c: &mut Client, only: Option<&str>, now: i64) -> Result<usize> {
         }
     }
     Ok(lapsed.len())
-}
-
-/// Drops what nobody read in time: an ask the sender stopped waiting for, and
-/// anything older than a day.
-fn expire_queue(c: &mut Client, handle: &str, now: i64) -> Result<()> {
-    lapse_handed(c, Some(handle), now)?;
-    c.execute(
-        "UPDATE deliveries SET state = 'expired'
-         WHERE handle = $1 AND state = 'queued' AND message_id IN (
-             SELECT id FROM messages WHERE (reply_by IS NOT NULL AND reply_by < $2) OR created_at < $3)",
-        &[&handle, &now, &(now - crate::policy::globals::queue_ttl())],
-    )?;
-    Ok(())
-}
-
-fn sweep_queue(c: &mut Client, now: i64) -> Result<usize> {
-    let back = lapse_handed(c, None, now)?;
-    let expired = c.execute(
-        "UPDATE deliveries SET state = 'expired'
-         WHERE state = 'queued' AND message_id IN (
-             SELECT id FROM messages WHERE (reply_by IS NOT NULL AND reply_by < $1) OR created_at < $2)",
-        &[&now, &(now - crate::policy::globals::queue_ttl())],
-    )?;
-    Ok(back + expired as usize)
 }
 
 /// Asks of `handle` whose time ran out without an answer are closed, once, and
@@ -686,6 +664,10 @@ on_both! {
         fn last_delivered(&self, handle: &str) -> Result<Option<i64>> {
             let handle = handle.to_owned();
             self.on(move |c| last_delivered(c, &handle))
+        }
+        fn drop_queued(&self, handle: &str, ids: &[i64]) -> Result<()> {
+            let (handle, ids) = (handle.to_string(), ids.to_vec());
+            self.in_tx(move |c| drop_queued(c, &handle, &ids))
         }
         fn expire_queue(&self, handle: &str, now: i64) -> Result<()> {
             let handle = handle.to_owned();

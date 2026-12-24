@@ -6,6 +6,8 @@ pub mod activity;
 pub mod api;
 pub mod auth;
 pub mod chat;
+#[cfg(test)]
+mod closed_tests;
 pub mod collision;
 pub mod config;
 pub mod coord;

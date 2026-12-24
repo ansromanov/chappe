@@ -291,6 +291,13 @@ pub(super) fn route_facts(
                     ..Filter::default()
                 };
                 facts.successors = live(tx, filter, now)?;
+                if let Some(branch) = ended
+                    .branch
+                    .as_deref()
+                    .filter(|b| crate::dormant::names_work(b))
+                {
+                    facts.dormant = crate::dormant::claim_on(tx, &ended.project, branch, now)?;
+                }
             }
         }
         Address::Answer(id) => {
@@ -487,8 +494,8 @@ pub(super) fn decide_route(
             Some(s) if s.steward => Err(SendError::Unavailable(format!(
                 "{to} is a steward (a bot that follows pull requests) and takes no messages; nothing was posted"
             ))),
-            // Its successor is the live session of its own project with its session id, else
-            // its name and a role (the sender's project does not matter; never the owner).
+            // Its successor is the live session with its session id, else one of its
+            // project on its branch (never another of its role, never the owner).
             Some(s) if s.ended(now) && successor(s, &me.handle, &facts.successors).is_some() => {
                 let next =
                     successor(s, &me.handle, &facts.successors).expect("checked in the guard");
@@ -497,49 +504,70 @@ pub(super) fn decide_route(
                     ..to_sessions(next.handle.clone(), vec![next.clone()])
                 })
             }
-            Some(s) if s.ended(now) && s.project == me.project && !s.roles.is_empty() => {
-                let role = s.roles.iter().find(|r| *r != "dev").unwrap_or(&s.roles[0]);
-                // The ask stays addressed to that handle, so whoever comes back under it can answer.
+            // It holds a branch: its host resumes it, as for a message to the branch.
+            Some(s)
+                if s.ended(now)
+                    && !f.queue
+                    && facts.dormant.as_ref().is_some_and(|d| d.handle == s.handle) =>
+            {
                 Ok(Route {
-                    to_handle: Some(s.handle.clone()),
-                    ..queued_for_role(me, f, role)
+                    branch_route: Some(BranchRoute::Dormant),
+                    ..to_sessions(s.handle.clone(), vec![s.clone()])
                 })
             }
-            Some(s) if s.ended(now) => Err(SendError::Unavailable(format!(
-                "{to} has ended; nothing was posted"
+            Some(s) if s.ended(now) && f.queue => Ok(Route {
+                branch_route: Some(BranchRoute::Kept),
+                to_handle: Some(s.handle.clone()),
+                ..to_sessions(s.handle.clone(), vec![])
+            }),
+            Some(s) if s.ended(now) => Err(SendError::Unavailable(closed_refusal(
+                to,
+                &s.project,
+                &facts.successors,
+                &me.handle,
             ))),
-            Some(s) => Ok(to_sessions(s.handle.clone(), vec![s.clone()])),
+            Some(s) => Ok(Route {
+                branch_route: f.queue.then_some(BranchRoute::Kept),
+                ..to_sessions(s.handle.clone(), vec![s.clone()])
+            }),
         },
         Address::Answer(id) => answer_route(me, id, facts, now),
     }
 }
 
-/// The live session that took the place of `ended`: the one with its session id, else the one
-/// with its name and a role of it (the same project is the caller's to ensure); the latest
-/// signal first. A session without either has no identity to follow.
+/// The live session that took the place of `ended`: the one with its session id, else one
+/// on its branch (the same project is the caller's to ensure); the latest signal first.
+/// A default branch names no piece of work and makes nobody a successor.
 pub(super) fn successor<'a>(
     ended: &Session,
     sender: &str,
     live: &'a [Session],
 ) -> Option<&'a Session> {
-    let same = |s: &&Session| {
-        s.handle != ended.handle
-            && s.handle != sender
-            && !s.steward
-            && match (&ended.session_id, &ended.name) {
-                (Some(id), _) if s.session_id.is_some() => s.session_id.as_ref() == Some(id),
-                (_, Some(name)) => {
-                    s.name.as_ref() == Some(name) && s.roles.iter().any(|r| ended.roles.contains(r))
-                }
-                _ => false,
-            }
+    let same_id = |s: &Session| ended.session_id.is_some() && s.session_id == ended.session_id;
+    let branch = ended
+        .branch
+        .as_deref()
+        .filter(|b| crate::dormant::names_work(b));
+    live.iter()
+        .filter(|s| s.handle != ended.handle && s.handle != sender && !s.steward)
+        .filter(|s| same_id(s) || (branch.is_some() && s.branch.as_deref() == branch))
+        .max_by_key(|s| (same_id(s), s.last_seen))
+}
+
+/// Why nothing was posted to the closed session `to`, and whom to write to instead.
+pub(super) fn closed_refusal(to: &str, project: &str, live: &[Session], sender: &str) -> String {
+    let there: Vec<&str> = live
+        .iter()
+        .filter(|s| !s.steward && s.handle != sender && s.handle != to)
+        .map(|s| s.handle.as_str())
+        .collect();
+    let there = match there.is_empty() {
+        true => "none".to_string(),
+        false => there.join(", "),
     };
-    live.iter().filter(same).max_by_key(|s| {
-        (
-            s.session_id == ended.session_id && s.session_id.is_some(),
-            s.last_seen,
-        )
-    })
+    format!(
+        "{to}: the session is closed; nothing was posted. Live sessions of {project}: {there}; or write to @role (anybody of a role). --queue keeps it for later."
+    )
 }
 
 /// A message nobody can take now: kept for the next session that registers with `role` in the

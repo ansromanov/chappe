@@ -146,3 +146,44 @@ fn the_deliveries_since_the_last_one_are_fetched_oldest_first() {
     assert_eq!(seen, [("b", "release"), ("c", "issues")]);
     assert_eq!(got[0].payload, json!({"n": "b"}));
 }
+
+#[test]
+fn deliveries_that_piled_up_are_read_page_by_page() {
+    let detail = |guid: &str| {
+        json!({"guid": guid, "event": "release", "request": {"payload": {}}}).to_string()
+    };
+    let first = format!("{API}/app/hook/deliveries?per_page=100");
+    let second = format!("{API}/app/hook/deliveries?per_page=100&cursor=c2");
+    let http = FakeHttp::default()
+        .on_page(
+            &format!("GET {first}"),
+            200,
+            r#"[{"id": 4}, {"id": 3}]"#,
+            &second,
+        )
+        .on(&format!("GET {second}"), 200, r#"[{"id": 2}, {"id": 1}]"#)
+        .on(
+            &format!("GET {API}/app/hook/deliveries/2"),
+            200,
+            &detail("b"),
+        )
+        .on(
+            &format!("GET {API}/app/hook/deliveries/3"),
+            200,
+            &detail("c"),
+        )
+        .on(
+            &format!("GET {API}/app/hook/deliveries/4"),
+            200,
+            &detail("d"),
+        );
+    let (app, _) = app(http, &key());
+    let (got, last) = app.deliveries(1).unwrap();
+    assert_eq!(last, 4);
+    let ids: Vec<&str> = got.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["b", "c", "d"],
+        "none that came while nobody asked is missed"
+    );
+}

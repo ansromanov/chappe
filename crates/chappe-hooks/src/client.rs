@@ -168,6 +168,8 @@ pub(super) struct MessageBody<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) wait: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) queue: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) dry_run: bool,
 }
 

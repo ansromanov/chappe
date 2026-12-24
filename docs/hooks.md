@@ -213,7 +213,8 @@ not updated if the agent switches branches.
 The wrapper does not feed messages to Codex: add
 [`adapters/codex/AGENTS.snippet.md`](https://github.com/ansromanov/chappe/blob/main/adapters/codex/AGENTS.snippet.md)
 to the `AGENTS.md` of the project so that the agent runs `chappe inbox` at its checkpoints (it finds
-its handle in `CHAPPE_HANDLE`). A Codex session that is idle is woken by the [host daemon](host.md).
+its handle in `CHAPPE_HANDLE`). A Codex session that is idle gets the message in its open window from the [host daemon](host.md)
+(`codex queue`); a plain notice does not wake a session, it is read at the next turn.
 
 ## Any other agent
 

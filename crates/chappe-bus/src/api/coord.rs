@@ -8,7 +8,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
 use super::{ApiError, Authenticated};
-use crate::coord::{LeaseRequest, Lent};
+use crate::coord::{LeaseRequest, Lent, Watched};
 use crate::message::format_hm;
 use crate::policy::duration;
 use crate::registry::Session;
@@ -278,6 +278,15 @@ struct Watch {
     pull: String,
 }
 
+/// `3d`, `5h`, `12m`: how long ago something was.
+fn ago(secs: i64) -> String {
+    match secs {
+        s if s >= 86_400 => format!("{}d", s / 86_400),
+        s if s >= 3600 => format!("{}h", s / 3600),
+        s => format!("{}m", s / 60),
+    }
+}
+
 async fn watch(
     State(state): State<Shared>,
     Authenticated(agent): Authenticated,
@@ -285,10 +294,17 @@ async fn watch(
 ) -> Result<Json<Said>, ApiError> {
     let req = read(body)?;
     let text = match state.store.watch(&agent, &req.handle, &req.pull, now())? {
-        Some(state) => format!("{} is {state} already; nothing to wait for", req.pull),
-        None => format!(
+        Watched::Already(state) => format!("{} is {state} already; nothing to wait for", req.pull),
+        Watched::Waiting { quiet_since: None } => format!(
             "watching {}: you are told once, when it is merged, closed or red",
             req.pull
+        ),
+        Watched::Waiting {
+            quiet_since: Some(last),
+        } => format!(
+            "watching {}: you are told once, when it is merged, closed or red. Note: the last webhook of its repository came {} ago, so nothing may come",
+            req.pull,
+            ago(now() - last)
         ),
     };
     Ok(said(true, text))

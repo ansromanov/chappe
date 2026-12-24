@@ -315,7 +315,7 @@ const QUEUED_COLUMNS: &str =
      m.created_at, m.reply_by,
      m.kind = 'answer' AND EXISTS (SELECT 1 FROM messages q WHERE q.id = m.answers AND q.wait = 1),
      EXISTS (SELECT 1 FROM pull_offers o WHERE o.message_id = m.id
-             AND o.taken_by IS NULL AND o.fell_back_at IS NULL), m.wakes";
+             AND o.taken_by IS NULL AND o.fell_back_at IS NULL), m.wakes, COALESCE(m.route = 'kept', 0)";
 
 fn row_to_queued(r: &Row<'_>, at: usize) -> rusqlite::Result<QueuedMessage> {
     let kind: String = r.get(at + 1)?;
@@ -339,6 +339,7 @@ fn row_to_queued(r: &Row<'_>, at: usize) -> rusqlite::Result<QueuedMessage> {
         answers_waiting_ask: r.get(at + 11)?,
         open_offer: r.get(at + 12)?,
         wakes: r.get(at + 13)?,
+        kept: r.get(at + 14)?,
     })
 }
 
@@ -357,7 +358,7 @@ fn queued_on(conn: &Connection, machine: &str) -> rusqlite::Result<Vec<(String, 
          FROM deliveries d JOIN messages m ON m.id = d.message_id
          JOIN sessions r ON r.handle = d.handle
          LEFT JOIN sessions s ON s.handle = m.sender
-         WHERE d.state = 'queued' AND r.machine = ?1 AND r.left_at IS NULL
+         WHERE d.state = 'queued' AND r.machine = ?1
          ORDER BY r.handle, m.id"
     ))?;
     stmt.query_map([machine], |r| Ok((r.get(0)?, row_to_queued(r, 1)?)))?
@@ -474,6 +475,17 @@ fn expire_queue(conn: &Connection, handle: &str, now: i64) -> rusqlite::Result<(
              SELECT id FROM messages WHERE (reply_by IS NOT NULL AND reply_by < ?2) OR created_at < ?3)",
         params![handle, now, now - crate::policy::globals::queue_ttl()],
     )?;
+    Ok(())
+}
+
+fn drop_queued(conn: &Connection, handle: &str, ids: &[i64]) -> rusqlite::Result<()> {
+    for id in ids {
+        conn.execute(
+            "UPDATE deliveries SET state = 'expired'
+             WHERE message_id = ?1 AND handle = ?2 AND state = 'queued'",
+            params![id, handle],
+        )?;
+    }
     Ok(())
 }
 
@@ -605,6 +617,9 @@ impl<T: OnConn> MessageStore for T {
     }
     fn last_delivered(&self, handle: &str) -> Result<Option<i64>> {
         self.on(|c| last_delivered(c, handle))
+    }
+    fn drop_queued(&self, handle: &str, ids: &[i64]) -> Result<()> {
+        self.in_tx(|c| drop_queued(c, handle, ids))
     }
     fn expire_queue(&self, handle: &str, now: i64) -> Result<()> {
         self.in_tx(|c| expire_queue(c, handle, now))

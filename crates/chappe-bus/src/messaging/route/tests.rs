@@ -615,8 +615,7 @@ mod decide {
     }
 
     #[test]
-    fn a_message_to_an_ended_session_of_the_senders_project_is_queued_for_its_role() {
-        let f = fields(Kind::Notice, Some("kernel-1"));
+    fn a_message_to_an_ended_session_without_successor_is_refused_unless_queued() {
         let ended = Session {
             left_at: Some(T0),
             roles: vec!["kernel".into(), "dev".into()],
@@ -626,28 +625,25 @@ mod decide {
             session: Some(ended),
             ..facts(vec![])
         };
-        let r = decide_route(Kind::Notice, &me(), &f, &with, T0 + 1).unwrap();
-        assert_eq!(
-            (r.branch_route, r.target.as_str(), r.receivers.len()),
-            (Some(crate::messaging::BranchRoute::Queued), "@kernel", 0)
-        );
-    }
-
-    #[test]
-    fn an_ask_queued_for_an_ended_handle_keeps_that_handle_as_its_addressee() {
-        let f = fields(Kind::Ask, Some("kernel-1"));
-        let ended = Session {
-            left_at: Some(T0),
-            roles: vec!["kernel".into()],
-            ..session("kernel-1", "demo", T0)
-        };
-        let with = RouteFacts {
-            session: Some(ended),
-            ..facts(vec![])
-        };
-        let r = decide_route(Kind::Ask, &me(), &f, &with, T0 + 1).unwrap();
-        assert_eq!(r.to_handle.as_deref(), Some("kernel-1"));
-        assert_eq!(r.target, "@kernel");
+        for kind in [Kind::Notice, Kind::Ask] {
+            let f = fields(kind, Some("kernel-1"));
+            let said = refusal(decide_route(kind, &me(), &f, &with, T0 + 1));
+            assert!(
+                said.contains("closed") && said.contains("--queue"),
+                "{said}"
+            );
+            let queued = Fields { queue: true, ..f };
+            let r = decide_route(kind, &me(), &queued, &with, T0 + 1).unwrap();
+            assert_eq!(
+                (r.branch_route, r.to_handle.as_deref(), r.target.as_str()),
+                (
+                    Some(crate::messaging::BranchRoute::Kept),
+                    Some("kernel-1"),
+                    "kernel-1"
+                )
+            );
+            assert!(r.receivers.is_empty());
+        }
     }
 
     fn ended_with(session_id: Option<&str>, name: Option<&str>) -> Session {
@@ -723,82 +719,54 @@ mod decide {
             ..me()
         };
         let with = forwarded(ended_with(Some("sid-1"), None), vec![own]);
-        let r = decide_route(Kind::Notice, &me(), &f, &with, T0 + 6).unwrap();
-        assert_ne!(r.to_handle.as_deref(), Some("audio-1"));
-        assert!(r.receivers.is_empty());
+        let said = refusal(decide_route(Kind::Notice, &me(), &f, &with, T0 + 6));
+        assert!(said.contains("closed"), "{said}");
     }
 
     #[test]
-    fn the_successor_is_found_by_session_id_else_by_role_and_name() {
-        let live = |id: Option<&str>, name: Option<&str>, handle: &str, seen: i64| Session {
+    fn the_successor_is_found_by_session_id_else_by_branch() {
+        let live = |id: Option<&str>, branch: Option<&str>, handle: &str, seen: i64| Session {
             session_id: id.map(Into::into),
-            name: name.map(Into::into),
+            branch: branch.map(Into::into),
             ..session(handle, "demo", seen)
+        };
+        let ended = |id: Option<&str>, branch: Option<&str>| Session {
+            branch: branch.map(Into::into),
+            ..ended_with(id, None)
         };
         let pick = |ended: Session, live: Vec<Session>| {
             successor(&ended, "audio-1", &live).map(|s| s.handle.clone())
         };
-        // The session id wins over a newer session of the same name.
+        // The session id wins over a newer session on the branch.
         let both = vec![
-            live(None, Some("music"), "by-name", T0 + 9),
+            live(None, Some("feat/a"), "on-branch", T0 + 9),
             live(Some("sid"), None, "by-id", T0 + 1),
         ];
         assert_eq!(
-            pick(ended_with(Some("sid"), Some("music")), both),
+            pick(ended(Some("sid"), Some("feat/a")), both),
             Some("by-id".into())
         );
-        // Without a session id: same name and a shared role, the latest signal first.
-        let named = vec![
-            live(None, Some("music"), "old", T0 + 1),
-            live(None, Some("music"), "new", T0 + 3),
-            live(None, Some("other"), "else", T0 + 9),
+        let on_branch = vec![
+            live(None, Some("feat/a"), "old", T0 + 1),
+            live(None, Some("feat/a"), "new", T0 + 3),
+            live(None, Some("feat/b"), "else", T0 + 9),
         ];
         assert_eq!(
-            pick(ended_with(None, Some("music")), named),
+            pick(ended(None, Some("feat/a")), on_branch),
             Some("new".into())
         );
-        // No identity at all: no successor, however alike the role.
-        assert_eq!(
-            pick(ended_with(None, None), vec![live(None, None, "x", T0)]),
-            None
-        );
+        // A default branch is shared, and no identity at all has no successor.
+        for branch in [Some("main"), None] {
+            assert_eq!(
+                pick(ended(None, branch), vec![live(None, branch, "x", T0)]),
+                None
+            );
+        }
         // A different session id is another session.
         assert_eq!(
-            pick(
-                ended_with(Some("a"), None),
-                vec![live(Some("b"), None, "x", T0)]
-            ),
+            pick(ended(Some("a"), None), vec![live(Some("b"), None, "x", T0)]),
             None
         );
-    }
-
-    #[test]
-    fn without_a_successor_the_ended_session_still_waits_in_the_role_queue() {
-        let f = fields(Kind::Notice, Some("audio-old"));
-        let with = forwarded(ended_with(Some("sid-1"), None), vec![]);
-        let r = decide_route(Kind::Notice, &me(), &f, &with, T0 + 6).unwrap();
-        assert_eq!(r.branch_route, Some(crate::messaging::BranchRoute::Queued));
-    }
-
-    #[test]
-    fn an_ended_session_is_queued_for_its_specific_role_whatever_the_order() {
-        let target = |roles: &[&str]| {
-            let ended = Session {
-                left_at: Some(T0),
-                roles: roles.iter().map(|r| r.to_string()).collect(),
-                ..session("x-1", "demo", T0)
-            };
-            let with = RouteFacts {
-                session: Some(ended),
-                ..facts(vec![])
-            };
-            let f = fields(Kind::Notice, Some("x-1"));
-            decide_route(Kind::Notice, &me(), &f, &with, T0 + 1)
-                .unwrap()
-                .target
-        };
-        assert_eq!(target(&["dev", "audio"]), "@audio");
-        assert_eq!(target(&["dev"]), "@dev");
     }
 
     #[test]
@@ -859,8 +827,7 @@ mod decide {
             ..session("kernel-1", "core", T0)
         };
         assert!(
-            refusal(decide_route(Kind::Ask, &me(), &f, &with(Some(left)), T0))
-                .contains("has ended")
+            refusal(decide_route(Kind::Ask, &me(), &f, &with(Some(left)), T0)).contains("closed")
         );
         let bot = Session {
             steward: true,

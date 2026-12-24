@@ -6,7 +6,7 @@ use std::time::Instant;
 use super::config::{ForgesConfig, read_secret};
 use super::gitea::Gitea;
 use super::github::{AppCreds, GitHubApp};
-use super::{RepoHost, sync};
+use super::{RepoHost, renew, sync};
 use crate::forge::{Delivery, GitHub};
 use crate::http::UreqClient;
 use crate::store::{Store, now};
@@ -42,6 +42,17 @@ impl Hosts {
 
     pub fn is_empty(&self) -> bool {
         self.github.is_none() && self.gitea.is_none()
+    }
+
+    /// Gives the webhooks of ours in every Gitea repository the current secret. A GitHub App
+    /// has one webhook, whose secret is changed in the App's settings.
+    pub fn renew_hooks(&self, apply: bool, plan: &mut Vec<String>, failed: &mut Vec<String>) {
+        if let Some(gitea) = &self.gitea {
+            match renew(gitea, apply) {
+                Ok(lines) => plan.extend(lines.iter().map(|l| format!("gitea {l}"))),
+                Err(e) => failed.push(format!("gitea: {e}")),
+            }
+        }
     }
 
     /// One `sync` of every forge: the lines of the plan, and why a forge could not be read.

@@ -38,14 +38,22 @@ fn log_webhook(
     now: i64,
 ) -> Result<()> {
     c.execute(
-        "DELETE FROM webhook_log WHERE at < $1",
-        &[&(now - KEEP_LOGS_SECS)],
-    )?;
-    c.execute(
         "INSERT INTO webhook_log (at, forge, repo, event, outcome) VALUES ($1, $2, $3, $4, $5)",
         &[&now, &forge, &repo, &event, &outcome],
     )?;
+    c.execute(
+        "DELETE FROM webhook_log WHERE at < $1 AND at < (SELECT MAX(w.at) FROM webhook_log AS w WHERE w.repo = webhook_log.repo)",
+        &[&(now - KEEP_LOGS_SECS)],
+    )?;
     Ok(())
+}
+
+fn webhook_last(c: &mut Client, repo: &str) -> Result<Option<i64>> {
+    let row = c.query_one(
+        "SELECT MAX(at) FROM webhook_log WHERE lower(repo) = $1",
+        &[&repo],
+    )?;
+    Ok(row.try_get(0)?)
 }
 
 fn note_delivery(c: &mut Client, id: &str, at: i64) -> Result<bool> {
@@ -499,6 +507,10 @@ on_both! {
         }
         fn activity_counts(&self, since: i64) -> Result<HashMap<String, (i64, i64)>> {
             self.in_tx(move |c| activity_counts(c, since))
+        }
+        fn webhook_last(&self, repo: &str) -> Result<Option<i64>> {
+            let repo = repo.to_string();
+            self.on(move |c| webhook_last(c, &repo))
         }
         fn log_webhook(
             &self,

@@ -53,4 +53,6 @@ chappe watch acme/app#42
 One message when it is merged, closed or red, then the watch ends. The session registered on the
 branch of a pull request is told, without asking, when it is merged, red (once until the next push
 or green run) or in conflict. All of this comes from [forge webhooks](forges.md): without them
-nothing is told.
+nothing is told. A pull request known to be merged or closed is answered at once, with no watch.
+A repository no webhook ever came from is refused (`chappe-bus forges add` connects it); one silent
+for longer than `watch.stale_after` is accepted with a note of when it was last heard.

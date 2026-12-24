@@ -58,9 +58,10 @@ Times are seconds, or a string ending in `s`, `m`, `h` or `d`.
 | `topics.per_day` | 3 | yes |
 | `topics.per_project` | 50 | yes |
 | `sessions.gone_after` | 1d | no |
-| `sessions.process_gone_after` | 10m | no |
+| `sessions.process_gone_after` | 30s | no |
 | `sessions.ephemeral_ttl` | 30m | no |
 | `sessions.dormant` | 1d | no |
+| `watch.stale_after` | 7d | no |
 | `collisions.tell_again` | 1h | no |
 | `retention.keep` | 14d | no |
 | `leases.max_for` | 1d | no |
@@ -209,5 +210,7 @@ touch it. Anything written on PostgreSQL in the meantime stays there only.
 | `CHAPPE_HOST_WAKE_TIMEOUT_SECS` | How long one wake may run. |
 | `CHAPPE_HOST_CLAUDE`, `CHAPPE_HOST_CLAUDE_MODEL`, `CHAPPE_HOST_CLAUDE_SESSIONS` | The `claude` program, the model to wake sessions with, and where Claude Code keeps its sessions. |
 | `CHAPPE_HOST_CODEX`, `CHAPPE_HOST_CODEX_MODEL`, `CHAPPE_HOST_CODEX_LOCKS` | The same for Codex. |
+| `CHAPPE_HOST_REPORT_SECS` | How often the daemon reports which sessions have a live process, so a closed one is noticed. Default 5. |
+| `CHAPPE_HOST_CLIENT` | The installed `chappe`, which a woken run may call by its path. Default: the one beside `chappe-host`. |
 
 `chappe doctor` checks what it can of all this on the machine where you run it and prints no token.

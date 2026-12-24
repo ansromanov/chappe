@@ -576,10 +576,6 @@ fn ask_state(s: &Store, id: i64, now: i64) -> crate::chat::AskState {
         .state(now)
 }
 
-fn texts(inbox: &Inbox) -> Vec<&str> {
-    inbox.messages.iter().map(|m| m.text.as_str()).collect()
-}
-
 #[test]
 fn a_role_nobody_holds_queues_the_message_for_the_next_holder_not_the_owner() {
     let w = world();
@@ -651,18 +647,18 @@ fn a_queued_message_older_than_the_ttl_is_not_given_to_a_new_holder() {
 }
 
 #[test]
-fn a_message_to_an_ended_session_waits_for_the_next_of_its_role() {
+fn a_message_to_an_ended_session_is_not_given_to_the_next_of_its_role() {
     let w = world();
     w.s.leave(&mac(), &w.audio, T0 + 1).unwrap();
-    let sent =
-        w.s.send(&gm(), notice(&w.browser, &w.audio, "for audio"), T0 + 2)
-            .unwrap();
-    assert_eq!(sent.route, Some(BranchRoute::Queued));
-    assert!(sent.receivers.is_empty());
+    let said = unavailable_text(w.s.send(&gm(), notice(&w.browser, &w.audio, "for audio"), T0 + 2));
+    assert!(said.contains("closed"), "{said}");
     let next = session(&w.s, &mac(), &["audio"], "demo", T0 + 3);
-    let inbox = w.s.inbox(&mac(), &next, T0 + 4).unwrap();
-    assert_eq!(texts(&inbox).len(), 1, "{inbox:?}");
-    assert!(inbox.messages[0].text.contains("for audio"));
+    assert!(
+        w.s.inbox(&mac(), &next, T0 + 4)
+            .unwrap()
+            .messages
+            .is_empty()
+    );
 }
 
 #[test]
@@ -706,9 +702,16 @@ fn a_session_that_comes_back_under_its_handle_gets_what_was_queued_while_it_was_
     let audio = s.register(&mac(), named("music"), T0).unwrap().handle;
     s.leave(&mac(), &audio, T0 + 1).unwrap();
     let sent = s
-        .send(&gm(), notice(&sender, &audio, "hi"), T0 + 2)
+        .send(
+            &gm(),
+            Outgoing {
+                queue: true,
+                ..notice(&sender, &audio, "hi")
+            },
+            T0 + 2,
+        )
         .unwrap();
-    assert_eq!(sent.route, Some(BranchRoute::Queued));
+    assert_eq!(sent.route, Some(BranchRoute::Kept));
     let again = s.register(&mac(), named("music"), T0 + 3).unwrap();
     assert_eq!(again.handle, audio, "same name, same identity");
     assert_eq!(s.inbox(&mac(), &audio, T0 + 4).unwrap().messages.len(), 1);
@@ -727,9 +730,16 @@ fn an_ask_queued_for_an_ended_handle_is_answered_by_the_session_that_comes_back(
     let audio = s.register(&mac(), named("music"), T0).unwrap().handle;
     s.leave(&mac(), &audio, T0 + 1).unwrap();
     let sent = s
-        .send(&gm(), ask(&sender, &audio, "still there?"), T0 + 2)
+        .send(
+            &gm(),
+            Outgoing {
+                queue: true,
+                ..ask(&sender, &audio, "still there?")
+            },
+            T0 + 2,
+        )
         .unwrap();
-    assert_eq!(sent.route, Some(BranchRoute::Queued));
+    assert_eq!(sent.route, Some(BranchRoute::Kept));
     let id = sent.id.unwrap();
     let again = s.register(&mac(), named("music"), T0 + 3).unwrap();
     assert_eq!(again.handle, audio);
@@ -752,8 +762,7 @@ fn an_ended_session_of_another_project_and_an_unknown_one_are_still_refused() {
     let w = world();
     w.s.leave(&mac(), &w.ci, T0 + 1).unwrap();
     assert!(
-        unavailable_text(w.s.send(&gm(), ask(&w.browser, &w.ci, "x"), T0 + 2))
-            .contains("has ended")
+        unavailable_text(w.s.send(&gm(), ask(&w.browser, &w.ci, "x"), T0 + 2)).contains("closed")
     );
     assert!(
         unavailable_text(w.s.send(&gm(), ask(&w.browser, "audio-zzzz", "x"), T0 + 2))

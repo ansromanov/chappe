@@ -95,6 +95,34 @@ impl CodexAdapter {
         }
     }
 
+    /// Puts the messages into the open thread with `codex queue` (the text has to be an
+    /// argument there: the command takes it no other way).
+    fn queue(&self, job: &Job, thread_id: &str, worktree: PathBuf) -> Outcome {
+        let ran = self.runner.run(&Spec {
+            program: self.program.clone(),
+            args: [
+                "queue",
+                "--thread",
+                thread_id,
+                "--message",
+                job.text.as_str(),
+            ]
+            .map(String::from)
+            .to_vec(),
+            cwd: Some(worktree),
+            env: vec![],
+            stdin: String::new(),
+            timeout: self.timeout,
+        });
+        match (&ran.spawn_error, ran.timed_out, ran.code) {
+            (None, false, Some(0)) => Outcome::Delivered("queued into the open session".into()),
+            (spawn, _, _) => {
+                let why = spawn.clone().unwrap_or_else(|| first_line(&ran.stderr));
+                unreachable_while_idle(&format!("codex queue: {why}"))
+            }
+        }
+    }
+
     /// The command that resumes the thread; the text goes on standard input.
     fn spec(&self, job: &Job, thread_id: &str, worktree: PathBuf) -> Spec {
         let mut args: Vec<String> = [
@@ -136,6 +164,14 @@ fn first_line(s: &str) -> String {
         .chars()
         .take(160)
         .collect()
+}
+
+/// Nothing can reach the session while it is idle. The wording is what the service looks for
+/// (`not reachable while idle`).
+fn unreachable_while_idle(why: &str) -> Outcome {
+    Outcome::Unsupported(format!(
+        "not reachable while idle, reads at its next turn ({why})"
+    ))
 }
 
 /// What `codex exec --json` printed: the tokens of the finished turn, or why it failed.
@@ -182,7 +218,7 @@ impl Adapter for CodexAdapter {
 
     fn wake(&self, job: &Job) -> Outcome {
         let Some(thread_id) = job.session_id.as_deref() else {
-            return Outcome::Unsupported("the session registered without a session id".into());
+            return unreachable_while_idle("the session registered without a session id");
         };
         if !thread_id
             .chars()
@@ -198,10 +234,10 @@ impl Adapter for CodexAdapter {
         else {
             return Outcome::Failed("the worktree of the session is gone".into());
         };
+        // A process has the thread open (an idle window): `codex queue` adds a message to it.
+        // A second process is never started on it.
         if thread_is_held(&self.locks_dir, thread_id) {
-            return Outcome::Deferred(
-                "the session is open in a process: not resumed in a second one".into(),
-            );
+            return self.queue(job, thread_id, worktree);
         }
         let Ran {
             code,
@@ -370,12 +406,36 @@ mod tests {
         let holder = File::create(&lock).unwrap();
         holder.lock().unwrap();
         assert!(thread_is_held(&dir, THREAD));
+        // An open window: the message is queued into it, not a second process started.
         let (a, seen) = adapter(ok(), &dir);
-        match a.wake(&job("x")) {
-            Outcome::Deferred(why) => assert!(why.contains("not resumed in a second"), "{why}"),
+        assert!(matches!(
+            a.wake(&job("hello\nthere")),
+            Outcome::Delivered(_)
+        ));
+        {
+            let spec = &seen.lock().unwrap()[0];
+            assert_eq!(
+                spec.args,
+                ["queue", "--thread", THREAD, "--message", "hello\nthere"]
+            );
+        }
+        // A Codex without `queue` leaves nothing to reach it with.
+        let (old, _) = adapter(
+            Ran {
+                code: Some(2),
+                stderr: "error: unrecognized subcommand 'queue'".into(),
+                ..Ran::default()
+            },
+            &dir,
+        );
+        match old.wake(&job("x")) {
+            Outcome::Unsupported(why) => {
+                assert!(why.contains("not reachable while idle"), "{why}");
+                assert!(why.contains("next turn"), "{why}");
+            }
             other => panic!("{other:?}"),
         }
-        assert!(seen.lock().unwrap().is_empty(), "nothing was run");
+        let (a, _) = adapter(ok(), &dir);
         // The process ends: the lock is released and the thread is free again.
         drop(holder);
         // A child that another test forks meanwhile holds a copy of the
@@ -445,7 +505,7 @@ mod tests {
         let mut j = job("x");
         j.session_id = None;
         assert!(
-            matches!(a.wake(&j), Outcome::Unsupported(w) if w.contains("without a session id"))
+            matches!(a.wake(&j), Outcome::Unsupported(w) if w.contains("without a session id") && w.contains("not reachable while idle"))
         );
         j.session_id = Some("../../etc".into());
         assert!(matches!(a.wake(&j), Outcome::Failed(w) if w.contains("odd session id")));

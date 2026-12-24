@@ -51,6 +51,10 @@ and a missing binary exits silently (#248).
    to the next registrant that matches. The sender is told where the message went: delivered to
    a successor, queued, or expired (#246). A steward's notice for a branch nobody works on ends
    the same way: queued for `@coordinator`, never the owner (#264).
+   *Amended 2026-12-23 (#326):* a successor is a session with the same `session_id`, or the same
+   project and branch; the same role or name is not enough, and nothing is queued for another
+   session of a role. A message to a closed handle without a successor is refused unless sent
+   with `--queue`; a closed session that holds a branch is resumed.
 
 4. **Ephemeral and cloud runners.** A token scoped to a tool with a variable machine name (a new
    kind next to the per-machine token), provisioned once as an environment secret and labelled

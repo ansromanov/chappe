@@ -440,6 +440,7 @@ fn message(client: &Client, m: Message, env: &Env) -> Result<Reply, String> {
         action: m.action.as_deref(),
         target: m.target.as_deref(),
         wait: m.wait,
+        queue: m.queue,
         dry_run: m.kind == "ask" && !m.send,
     };
     Ok(client.post_json("/v1/messages", &body))
